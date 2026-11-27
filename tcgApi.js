@@ -105,6 +105,43 @@ export async function getProductSkus(productId) {
 }
 
 /**
+ * Searches the TCGplayer product catalog for a given product line.
+ * Used for manual card lookup in non-MTG product lines (e.g. ONE = id 4).
+ *
+ * GET /catalog/products?productLineId={id}&setAbbreviation={set}
+ *                       &cardNumber={num}&productName={name}&limit={n}
+ *
+ * Returns a normalised array of card result objects compatible with the
+ * shape returned by searchScryfall() in pos.js.
+ *
+ * NOTE: The printingId values in the returned SKU data are product-line
+ * specific. Build the printId→name map from getProductLineVariants() at
+ * runtime rather than hard-coding them here.
+ */
+export async function searchProductCatalog(setCode, cardNum, cardName, productLineId = 4, limit = 12) {
+  const params = new URLSearchParams({ limit: String(limit), productLineId: String(productLineId) });
+  if (setCode?.trim()) params.set("setAbbreviation", setCode.trim().toUpperCase());
+  if (cardNum?.trim())  params.set("cardNumber",      cardNum.trim());
+  if (cardName?.trim()) params.set("productName",     cardName.trim());
+
+  const data    = await qlFetch(`/catalog/products?${params}`);
+  const results = data?.results ?? (Array.isArray(data) ? data : []);
+
+  return results.slice(0, limit).map(r => ({
+    name:        r.name        || r.productName || "Unknown",
+    set:         (r.setAbbreviation || r.set || "").toUpperCase(),
+    setName:     r.setName     || r.set         || "",
+    num:         r.cardNumber  || r.number       || "0",
+    tcgplayerId: r.productId   || r.id           || null,
+    baseSku:     0,
+    marketPrice: r.marketPrice || r.price        || 1.00,
+    img:         r.imageUrl    || r.imageUri     ||
+                 `https://placehold.co/96x134/1c212e/94a3b8?text=${encodeURIComponent(
+                   (r.setAbbreviation || "ONE").toUpperCase())}`
+  }));
+}
+
+/**
  * Builds the `options` array required by createScanBatch from the
  * result of getProductLineVariants, picking the first value of each
  * option type (Near Mint, English, Normal for MTG).

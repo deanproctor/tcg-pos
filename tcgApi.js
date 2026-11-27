@@ -1,0 +1,635 @@
+/**
+ * tcgApi.js — TCGplayer Seller Portal API adapter
+ *
+ * All endpoints captured via Chrome DevTools Protocol from a live
+ * authenticated Seller Portal session. No public API key required.
+ *
+ * AUTH: Both APIs rely entirely on the browser's existing session
+ * cookies. The extension page calls fetch() with credentials:'include'
+ * and the cookies are forwarded automatically.
+ *
+ * ── PRICING API  (store.tcgplayer.com/admin/pricing) ──────────────
+ * Uses cookie auth + X-Requested-With: XMLHttpRequest header.
+ * Returns JSON for most calls; CSV text for the export.
+ *
+ * ── SCAN & IDENTIFY API  (ql-api.tcgplayer.com) ───────────────────
+ * Uses cookie auth + Content-Type: application/json.
+ * Images are uploaded via pre-signed S3 URLs returned by add-upload-items.
+ */
+
+"use strict";
+
+const QL_BASE    = "https://ql-api.tcgplayer.com";
+const STORE_BASE = "https://store.tcgplayer.com";
+const STORE_HOST = "https://store.tcgplayer.com";   // root (no /admin) for SignalR paths
+
+/* ── Low-level helpers ───────────────────────────────────────────── */
+
+async function qlFetch(path, opts = {}) {
+  const url = QL_BASE + (path.startsWith("/") ? path : "/" + path);
+  const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+  const r = await fetch(url, { credentials: "include", ...opts, headers });
+  if (r.status === 401 || r.status === 403) throw Object.assign(new Error("SessionExpired"), { status: r.status });
+  if (r.status === 204 || r.headers.get("content-length") === "0") return {};
+  const text = await r.text();
+  let body;
+  try { body = JSON.parse(text); } catch { body = text; }
+  if (!r.ok) {
+    const msg = (typeof body === "object" && (body?.title || body?.message || body?.error))
+      || (typeof body === "string" && body)
+      || `ql-api ${r.status}`;
+    throw Object.assign(new Error(msg), { status: r.status, body });
+  }
+  return body;
+}
+
+async function storeFetch(path, opts = {}) {
+  const url = STORE_BASE + (path.startsWith("/") ? path : "/" + path);
+  const headers = {
+    "X-Requested-With": "XMLHttpRequest",
+    ...(opts.headers || {})
+  };
+  const r = await fetch(url, { credentials: "include", ...opts, headers });
+  if (r.status === 401 || r.status === 403) throw Object.assign(new Error("SessionExpired"), { status: r.status });
+  const text = await r.text();
+  let body;
+  try { body = JSON.parse(text); } catch { body = text; }
+  if (!r.ok) {
+    const msg = (typeof body === "object" && (body?.title || body?.message || body?.error))
+      || (typeof body === "string" && body)
+      || `store ${r.status}`;
+    throw Object.assign(new Error(msg), { status: r.status, body });
+  }
+  return body;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   SCAN & IDENTIFY  (ql-api.tcgplayer.com)
+   ═══════════════════════════════════════════════════════════════════ */
+
+/**
+ * Returns the available TCG product lines.
+ * [ {id, name, label}, … ]
+ * MTG = id 1, YGO = 2, PKM = 3, ONE = 4, LOR = 5
+ */
+export async function getProductLines() {
+  return qlFetch("/catalog/product-lines");
+}
+
+/**
+ * Returns the option types and their allowed values for a product line.
+ * GET /catalog/product-line-variants/{productLineId}
+ * Returns: { options: [{id, title, values: [{id, description, rank}]}] }
+ *
+ * Example for MTG (productLineId=1):
+ *   Condition (optionId 1):  Near Mint=1, LP=2, MP=3, HP=4, Damaged=5
+ *   Language  (optionId 4):  English=16
+ *   Printing  (optionId 7):  Normal=19, Foil=20, Nontraditional Foil=60
+ */
+export async function getProductLineVariants(productLineId) {
+  return qlFetch(`/catalog/product-line-variants/${productLineId}`);
+}
+
+/**
+ * Returns all condition/printing SKUs for a TCGplayer product.
+ * GET /catalog/products/{productId}/skus
+ * Returns: { results: [{ skuId, productId, conditionId, printingId, languageId }, …] }
+ *
+ * conditionId uses the same optionValueIds as product-line-variants (MTG):
+ *   Near Mint=1, LP=2, MP=3, HP=4, Damaged=5
+ * printingId uses the same optionValueIds as product-line-variants (MTG):
+ *   Normal=19, Foil=20, Nontraditional Foil=60
+ */
+export async function getProductSkus(productId) {
+  return qlFetch(`/catalog/products/${productId}/skus`);
+}
+
+/**
+ * Builds the `options` array required by createScanBatch from the
+ * result of getProductLineVariants, picking the first value of each
+ * option type (Near Mint, English, Normal for MTG).
+ *
+ * Override specific values by passing a map of title→valueName:
+ *   buildBatchOptions(variants, { Condition: "Lightly Played", Printing: "Foil" })
+ */
+export function buildBatchOptions(variants, overrides = {}) {
+  const opts = [];
+  for (const opt of (variants?.options ?? [])) {
+    const title = opt.title;
+    const wantName = overrides[title];
+    const val = wantName
+      ? opt.values.find(v => v.description === wantName) ?? opt.values[0]
+      : opt.values[0];
+    if (val) opts.push({ optionId: opt.id, optionValueId: val.id });
+  }
+  return opts;
+}
+
+/**
+ * Hardcoded MTG fallback options (Near Mint / English / Normal).
+ * Used when getProductLineVariants cannot be called (e.g. offline).
+ */
+export const MTG_DEFAULT_OPTIONS = [
+  { optionId: 1, optionValueId: 1  },   // Condition: Near Mint
+  { optionId: 4, optionValueId: 16 },   // Language:  English
+  { optionId: 7, optionValueId: 19 }    // Printing:  Normal
+];
+
+/**
+ * Creates a new scan batch.
+ * POST /batch
+ * Body: { productLineId, options, name? }
+ *   options = [{optionId, optionValueId}, …]  (condition + printing selections)
+ * Returns: { id, externalId }
+ */
+export async function createScanBatch({ productLineId = 1, options = [], name = "POS Batch" } = {}) {
+  return qlFetch("/batch", {
+    method: "POST",
+    body: JSON.stringify({ productLineId, options, ...(name ? { name } : {}) })
+  });
+}
+
+/**
+ * Requests pre-signed S3 upload URLs for a list of image files.
+ * POST /batch/{batchId}/add-upload-items
+ * Body: { fileDescriptors: [{name, key, contentLength, source}], options? }
+ * Returns: { uploadUrls: [{uploadId, url, key, sequenceId}] }
+ *
+ * IMPORTANT: options must be the same array passed to createScanBatch.
+ * The server validates them again here and returns 0 results without them.
+ *
+ * source: "Import" for web file uploads (webcam canvas JPEGs count as imports).
+ * "LiveCapture" is the enum value used ONLY by the Roca hardware scanner device.
+ */
+export async function getUploadUrls(batchId, files, options = []) {
+  const fileDescriptors = files.map((f, i) => ({
+    filename:      f.name || `scan-${i + 1}.jpg`,
+    key:           String(i),
+    contentLength: f.size,
+    source:        "LiveCapture"   // auto-stages items so matched-items search returns them
+  }));
+  const body = { fileDescriptors };
+  if (options.length) body.options = options;
+  return qlFetch(`/batch/${batchId}/add-upload-items`, {
+    method: "POST",
+    body:   JSON.stringify(body)
+  });
+}
+
+/**
+ * Uploads one image file to its pre-signed S3 URL (no credentials needed).
+ */
+export async function uploadFileToS3(presignedUrl, file) {
+  const r = await fetch(presignedUrl, {
+    method:  "PUT",
+    body:    file,
+    headers: { "Content-Type": file.type || "image/jpeg" }
+  });
+  if (!r.ok) throw new Error(`S3 upload failed ${r.status}: ${presignedUrl}`);
+}
+
+/**
+ * Polls Roca Vision processing status for a batch.
+ * GET /batch/{batchId}/status
+ * Returns: { identifiedCount, unidentifiedCount, totalBatchImportItems,
+ *            statusCounts, errorCode }
+ */
+export async function getBatchStatus(batchId) {
+  return qlFetch(`/batch/${batchId}/status`);
+}
+
+/**
+ * Fetches matched (identified) items in a batch.
+ * POST search/batch/{batchId}/matched-items
+ * Returns: { results: [{skus, productCatalogId, activeSku, …}], paging }
+ *
+ * Each activeSku has: { productCatalogId, marketPrice, condition, printing, … }
+ */
+export async function getMatchedBatchItems(batchId, {
+  page = 1, pageSize = 50, q = "", filters = [],
+  sortColumn = "", sortDirection = ""
+} = {}) {
+  return qlFetch(`search/batch/${batchId}/matched-items`, {
+    method: "POST",
+    body:   JSON.stringify({ page, pageSize, q, filters, sortColumn, sortDirection })
+  });
+}
+
+/**
+ * Returns unidentified items in a batch.
+ * POST /search/batch/{batchId}/unidentified-items
+ */
+export async function getUnidentifiedBatchItems(batchId, opts = {}) {
+  return qlFetch(`/search/batch/${batchId}/unidentified-items`, {
+    method: "POST",
+    body:   JSON.stringify({ page: 1, pageSize: 50, ...opts })
+  });
+}
+
+/**
+ * Permanently deletes a scan batch from Manage Scans.
+ * DELETE /batch/{batchId}
+ */
+export async function deleteScanBatch(batchId) {
+  return qlFetch(`/batch/${batchId}`, { method: "DELETE" });
+}
+
+/**
+ * Lists existing scan batches (Manage Scans view).
+ * POST /search/batch/summaries
+ */
+export async function listScanBatches({ pageIndex = 0, pageSize = 25 } = {}) {
+  return qlFetch("/search/batch/summaries", {
+    method: "POST",
+    body:   JSON.stringify({ pageIndex, pageSize, sortBy: "createdAt", isAscending: false })
+  });
+}
+
+/**
+ * Full webcam-to-cart pipeline:
+ *   1. Create batch
+ *   2. Get upload URLs
+ *   3. Upload all frames to S3
+ *   4. Poll until Roca Vision finishes (or timeout)
+ *   5. Return matched items
+ *
+ * onProgress(step, detail) is called at each stage.
+ * Returns: { batchId, matched: [item, …], unidentified: [item, …] }
+ */
+export async function runScanPipeline(files, { productLineId = 1, options = [], onProgress = () => {} } = {}) {
+  // Step 1 — create batch
+  onProgress("create", { total: files.length });
+  const batch = await createScanBatch({ productLineId, options });
+  if (!batch.id) throw new Error("Failed to create scan batch");
+  const batchId = batch.id;
+
+  // Step 2 — get upload URLs
+  onProgress("uploading", { batchId, count: files.length });
+  const { uploadUrls } = await getUploadUrls(batchId, files, options);
+  if (!uploadUrls || !uploadUrls.length) throw new Error("No upload URLs returned");
+
+  // Step 3 — upload files to S3
+  for (let i = 0; i < uploadUrls.length; i++) {
+    await uploadFileToS3(uploadUrls[i].url, files[i]);
+    onProgress("uploaded", { i: i + 1, total: files.length });
+  }
+
+  // Step 4 — poll until done (up to 60 s, 2 s intervals)
+  onProgress("processing", { batchId });
+  const TIMEOUT_MS = 60_000;
+  const POLL_MS    = 2_000;
+  const deadline   = Date.now() + TIMEOUT_MS;
+  let status;
+  while (Date.now() < deadline) {
+    status = await getBatchStatus(batchId);
+    const done = status.totalBatchImportItems > 0 &&
+                 (status.identifiedCount + status.unidentifiedCount) >= status.totalBatchImportItems;
+    if (done) break;
+    await new Promise(r => setTimeout(r, POLL_MS));
+    onProgress("polling", status);
+  }
+
+  // Step 5 — fetch results
+  onProgress("fetching", { batchId });
+  const matchedResp = await getMatchedBatchItems(batchId, { pageSize: 100 });
+  const unidentResp = await getUnidentifiedBatchItems(batchId);
+
+  return {
+    batchId,
+    matched:     matchedResp.results || [],
+    unidentified: unidentResp.results || []
+  };
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   PRICING IMPORT  (store.tcgplayer.com/admin/pricing)
+   ═══════════════════════════════════════════════════════════════════ */
+
+/**
+ * Downloads the seller's full Live Inventory as CSV text.
+ * Columns: TCGplayer Id, Product Line, Set Name, Product Name,
+ *          Title, Number, Rarity, Condition, TCG Market Price,
+ *          TCG Direct Low, Low Price With Shipping, TCG Low Price,
+ *          Total Quantity, Add to Quantity, TCG Marketplace Price
+ *
+ * GET /Admin/Pricing/DownloadMyExportCSV?type=Pricing
+ */
+export async function downloadLiveExportCSV() {
+  const r = await fetch(
+    `${STORE_BASE}/Admin/Pricing/DownloadMyExportCSV?type=Pricing`,
+    { credentials: "include" }
+  );
+  if (!r.ok) throw new Error(`Export failed: ${r.status}`);
+  return r.text();
+}
+
+/**
+ * Splits one CSV row into fields, handling double-quoted fields correctly.
+ * "field with, comma","quotes ""inside"""  →  ["field with, comma", 'quotes "inside"']
+ */
+function splitCsvRow(line) {
+  const out = []; let field = ""; let inQ = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"') {
+      if (inQ && line[i + 1] === '"') { field += '"'; i++; }
+      else inQ = !inQ;
+    } else if (c === "," && !inQ) { out.push(field); field = ""; }
+    else field += c;
+  }
+  out.push(field);
+  return out;
+}
+
+/**
+ * Parses the Live Export CSV downloaded from
+ * GET /Admin/Pricing/DownloadMyExportCSV?type=Pricing
+ *
+ * Returns a Map with two kinds of keys:
+ *
+ *   Numeric SKU key (string)   "116551"           → { qty, price }
+ *     Used by scan-pipeline items whose baseSku === productConditionId.
+ *
+ *   Secondary name key (string) "Forest|347|Near Mint|Normal"  → { qty, price, skuId }
+ *     Used by Scryfall-sourced items that only know card name + number.
+ *     Key format: "{cardName}|{number}|{condition}|{foilType}"
+ *     foilType is inferred from the Product Name column:
+ *       " - Foil"              → "Foil"
+ *       " - Etched Foil"       → "Etched Foil"
+ *       " - Nontraditional Foil" → "Surge Foil"
+ *       (none)                 → "Normal"
+ *
+ * The file header varies, so columns are located by name rather than position.
+ */
+export function parseLiveExportCSV(csvText) {
+  const lines = csvText.trim().split(/\r?\n/);
+  if (lines.length < 2) return new Map();
+
+  const headers    = splitCsvRow(lines[0]).map(h => h.trim());
+  const iId        = headers.indexOf("TCGplayer Id");
+  const iQty       = headers.indexOf("Total Quantity");
+  const iPrice     = headers.indexOf("TCG Marketplace Price");
+  const iProduct   = headers.indexOf("Product Name");
+  const iNumber    = headers.indexOf("Number");
+  const iCondition = headers.indexOf("Condition");
+
+  if (iId === -1) {
+    console.warn("[POS] Live Export CSV header not recognised:", headers.slice(0, 5));
+    return new Map();
+  }
+
+  const map = new Map();
+  for (let n = 1; n < lines.length; n++) {
+    const cols = splitCsvRow(lines[n]);
+    const id = (cols[iId] ?? "").trim();
+    if (!id) continue;
+    const qty   = iQty   >= 0 ? (parseInt(cols[iQty],   10) || 0) : 0;
+    const price = iPrice >= 0 ? (parseFloat(cols[iPrice]) || 0)   : 0;
+
+    // Primary key: numeric SKU string (for scan-pipeline items)
+    map.set(id, { qty, price });
+
+    // Secondary key: "cardName|number|condition|foilType" (for Scryfall-sourced items)
+    if (iProduct >= 0 && iNumber >= 0 && iCondition >= 0) {
+      const productName = (cols[iProduct]   ?? "").trim();
+      const number      = (cols[iNumber]    ?? "").trim();
+      const condition   = (cols[iCondition] ?? "").trim();
+      if (productName && number && condition) {
+        // Determine foil type from product name suffix
+        let foilType = "Normal";
+        if      (productName.includes(" - Nontraditional Foil")) foilType = "Surge Foil";
+        else if (productName.includes(" - Etched Foil"))         foilType = "Etched Foil";
+        else if (productName.includes(" - Foil"))                foilType = "Foil";
+
+        // Extract card name: strip " ({number})…" suffix
+        const parenIdx = productName.indexOf(` (${number})`);
+        const cardName = (parenIdx > 0 ? productName.slice(0, parenIdx) : productName).trim();
+
+        const secKey = `${cardName}|${number}|${condition}|${foilType}`;
+        map.set(secKey, { qty, price, skuId: parseInt(id, 10) });
+      }
+    }
+  }
+  return map;
+}
+
+/**
+ * Builds a negative-quantity deduction CSV from a cart.
+ * Aggregates duplicate SKUs into one row (TCGplayer rejects duplicates).
+ * Floors resulting qty at 0 (never negative total).
+ *
+ * cartItems: [{ sku, unitPrice, qty }, …]
+ * Returns: { csv: string, rows: Map<sku, {sku, qty, price}> }
+ */
+export function buildDeductionCSV(cartItems) {
+  const skuMap = new Map();
+  for (const item of cartItems) {
+    const key = String(item.sku);
+    if (skuMap.has(key)) {
+      skuMap.get(key).qty += item.qty;
+    } else {
+      skuMap.set(key, { sku: key, qty: item.qty, price: item.unitPrice });
+    }
+  }
+  const lines = ["TCGplayer Id,Add to Quantity,TCG Marketplace Price"];
+  for (const entry of skuMap.values()) {
+    lines.push(`${entry.sku},-${entry.qty},${entry.price.toFixed(2)}`);
+  }
+  return { csv: lines.join("\n"), rows: skuMap };
+}
+
+/**
+ * Step 1 of 3 — initialises a staged pricing upload session.
+ * POST /admin/pricing/initializeexportcsv
+ * Body (URL-encoded): filename=X&type=Pricing
+ * Returns: { StagedPricingUploadId: number }
+ */
+async function initializeImport(filename = "pos_deduction.csv") {
+  return storeFetch("/admin/pricing/initializeexportcsv", {
+    method:  "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+    body:    new URLSearchParams({ filename, type: "Pricing" }).toString()
+  });
+}
+
+/**
+ * Step 2 of 3 — uploads the parsed rows to the staged session.
+ * POST /admin/pricing/uploadexportcsv
+ * Body (URL-encoded): data[0][ProductConditionId]=SKU&data[0][AddToQuantity]=-N&
+ *                     data[0][MyPrice]=P.PP&…&stagedPricingUploadId=ID
+ * Returns: { Success: bool, SuccessfulProductCount, … }
+ *
+ * NOTE: TCGplayer's field name for the SKU column is "ProductConditionId"
+ *       even though the CSV header says "TCGplayer Id".
+ */
+async function uploadImportRows(stagedPricingUploadId, rows) {
+  // rows: [{ sku, qty (negative), price }]
+  const params = new URLSearchParams();
+  rows.forEach(({ sku, qty, price }, i) => {
+    params.append(`data[${i}][Id]`,                 String(i + 1));
+    params.append(`data[${i}][ProductConditionId]`, String(sku));
+    params.append(`data[${i}][AddToQuantity]`,      String(qty));
+    params.append(`data[${i}][MyPrice]`,            price.toFixed(2));
+    // Optional descriptive columns (empty is fine)
+    params.append(`data[${i}][CategoryName]`,  "");
+    params.append(`data[${i}][SetName]`,       "");
+    params.append(`data[${i}][ProductName]`,   "");
+    params.append(`data[${i}][ConditionName]`, "");
+  });
+  params.append("stagedPricingUploadId", String(stagedPricingUploadId));
+
+  return storeFetch("/admin/pricing/uploadexportcsv", {
+    method:  "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+    body:    params.toString()
+  });
+}
+
+/**
+ * Step 3 of 3 — finalises the upload and commits rows to Staged Inventory.
+ * POST /admin/pricing/finalizeexportcsv
+ * Body: stagedPricingUploadId=ID&productCount=N&type=Pricing
+ * Returns: { success: bool }
+ */
+async function finalizeImport(stagedPricingUploadId, productCount) {
+  return storeFetch("/admin/pricing/finalizeexportcsv", {
+    method:  "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+    body:    new URLSearchParams({
+      stagedPricingUploadId: String(stagedPricingUploadId),
+      productCount:          String(productCount),
+      type:                  "Pricing"
+    }).toString()
+  });
+}
+
+/**
+ * Negotiates AND starts an ASP.NET SignalR connection for the Pricing Manager
+ * hub, then returns the connectionId.
+ *
+ * Two-step protocol (SignalR 2.x):
+ *   1. GET {hub}/negotiate  → ConnectionId + ConnectionToken
+ *   2. GET {hub}/start?transport=longPolling&connectionToken=…
+ *      → {"Response":"started"}  (registers the connection in the server hub
+ *         registry so movetolive can push to it without throwing a 500)
+ *
+ * We try several likely hub root paths in order.  If every path fails we fall
+ * back to a random UUID — better than "" but may still 500 if the server
+ * validates against its registry.  In that case the soft-error handler in
+ * runDeductionPipeline keeps the pipeline from blowing up.
+ */
+async function getPricingHubConnectionId() {
+  // Hub URL and name confirmed from live negotiate request:
+  //   GET /admin/signalr/negotiate?clientProtocol=1.5&connectionData=[{"name":"pricinghub"}]
+  const HUB_PATH = "admin/signalr";           // URL path of the hub endpoint
+  const HUB_NAME = "pricinghub";              // SignalR hub class name (all-lowercase)
+  const cdEnc    = encodeURIComponent(JSON.stringify([{ name: HUB_NAME }]));
+  const common   = { credentials: "include", headers: { "X-Requested-With": "XMLHttpRequest" } };
+
+  // [negotiateUrl, startBase]  — tried in order
+  const candidates = [
+    // Correct path discovered from the pricing manager page bundle
+    [`${STORE_HOST}/${HUB_PATH}/negotiate?clientProtocol=1.5&connectionData=${cdEnc}`, `${STORE_HOST}/${HUB_PATH}`],
+    // Fallbacks in case TCGPlayer moves the hub
+    [`${STORE_HOST}/signalr/negotiate?clientProtocol=1.5&connectionData=${cdEnc}`,     `${STORE_HOST}/signalr`],
+  ];
+
+  for (const [negUrl, startBase] of candidates) {
+    try {
+      const rNeg = await fetch(negUrl, common);
+      if (!rNeg.ok) continue;
+      const neg = await rNeg.json().catch(() => null);
+      const connectionId    = neg?.ConnectionId;
+      const connectionToken = neg?.ConnectionToken;
+      if (!connectionId) continue;
+
+      // Start the connection so the server registers it as active
+      const tok      = encodeURIComponent(connectionToken ?? connectionId);
+      const startUrl = `${startBase}/start?transport=longPolling&clientProtocol=1.5` +
+                       `&connectionToken=${tok}&connectionData=${cdEnc}`;
+      await fetch(startUrl, common).catch(() => { /* best-effort */ });
+
+      return connectionId;
+    } catch { /* try next candidate */ }
+  }
+
+  // All paths failed — fall back to UUID (soft-error handler will catch any
+  // remaining 500 and prompt the user to click Move to Live manually)
+  return crypto.randomUUID();
+}
+
+/**
+ * Commits Staged Inventory to Live.
+ * POST /admin/pricing/movetolive
+ * Body (URL-encoded): searchModel={}&scope=3&connectionId=ID&
+ *                     stagedPricingUploadId=ID&type=Pricing
+ *
+ * connectionId must match a registered SignalR connection so the server can
+ * push progress events back; an empty/invalid ID causes a 500.
+ * scope=3 tells the server to use stagedPricingUploadId to identify the batch.
+ *
+ * Returns: { success: bool } or the error text on failure.
+ */
+export async function moveToLive(stagedPricingUploadId) {
+  const connectionId = await getPricingHubConnectionId();
+  return storeFetch("/admin/pricing/movetolive", {
+    method:  "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+    body:    new URLSearchParams({
+      searchModel:           "",
+      scope:                 "3",
+      connectionId,
+      stagedPricingUploadId: String(stagedPricingUploadId),
+      type:                  "Pricing"
+    }).toString()
+  });
+}
+
+/**
+ * Complete 4-step inventory deduction pipeline.
+ * onStep(stepNumber, 'running' | 'done' | 'error', detail?)
+ *
+ * cartItems: [{ sku, unitPrice, qty }, …]
+ * Returns: { csv, stagedPricingUploadId, moveResult }
+ */
+export async function runDeductionPipeline(cartItems, onStep = () => {}) {
+  // Step 1 — build CSV & lock prices
+  onStep(1, "running");
+  const { csv, rows } = buildDeductionCSV(cartItems);
+  onStep(1, "done");
+
+  // Step 2 — aggregate & import to Staged
+  onStep(2, "running");
+  const { StagedPricingUploadId } = await initializeImport();
+  const negRows = [...rows.values()].map(r => ({ ...r, qty: -r.qty }));
+  const uploadResult = await uploadImportRows(StagedPricingUploadId, negRows);
+  if (!uploadResult.Success && uploadResult.Success !== undefined) {
+    onStep(2, "error", uploadResult);
+    throw new Error("Upload rows failed: " + JSON.stringify(uploadResult));
+  }
+  await finalizeImport(StagedPricingUploadId, negRows.length);
+  onStep(2, "done");
+
+  // Step 3 — move Staged → Live
+  // A 500 here almost always means the SignalR notification failed after the
+  // operation itself succeeded (staging is already committed).  Treat it as a
+  // soft error so the user can manually click Move to Live rather than seeing
+  // the whole pipeline blow up.
+  onStep(3, "running");
+  let moveResult;
+  let moveToLiveFailed = false;
+  try {
+    moveResult = await moveToLive(StagedPricingUploadId);
+    onStep(3, "done");
+  } catch(e) {
+    if (e.status === 500) {
+      moveResult        = { success: false, error: e.message };
+      moveToLiveFailed  = true;
+      onStep(3, "done");   // staging succeeded; don't mark as error
+    } else {
+      throw e;             // auth error, network error, etc. — still fatal
+    }
+  }
+
+  return { csv, stagedPricingUploadId: StagedPricingUploadId, moveResult, moveToLiveFailed };
+}

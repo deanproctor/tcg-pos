@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "TCGplayer Invisible POS",
+  "version": "0.1.0",
+  "description": "Full-screen POS terminal — reuses live Seller Portal session for Roca Vision scanning and automatic inventory deduction.",
+
+  "permissions": ["storage", "tabs", "scripting"],
+  "host_permissions": [
+    "https://*.tcgplayer.com/*",
+    "https://tcgplayer-ims-image-upload-bucket-prd-us-east-1.s3.us-east-1.amazonaws.com/*"
+  ],
+
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+
+  "action": {
+    "default_title": "Open TCGplayer POS",
+    "default_icon": {
+      "16":  "icons/icon16.png",
+      "48":  "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+
+  "web_accessible_resources": [{
+    "resources": ["pos.html", "pos.js", "tcgApi.js"],
+    "matches": ["<all_urls>"]
+  }]
+}

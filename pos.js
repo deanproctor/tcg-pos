@@ -70,17 +70,21 @@ const PRODUCT_LINE_CONFIGS = {
   },
   89: {
     label:            "RFT",
-    qlProductLineId:  null,    // not in Roca Vision ql-api; scanning not supported
+    qlProductLineId:  null,    // Riftbound not yet in Roca Vision ql-api; scanning not supported
     fallback:         "https://placehold.co/96x134/1c212e/94a3b8?text=RFT",
-    overridePrintings: false,
+    // Riftbound SKUs are distinct per printing — no sequential skuOff applies.
+    // Both Normal and Foil are assigned unique SKU IDs by TCGplayer directly.
+    overridePrintings: true,
     printingConfig: {
-      "Normal": { mult:1.00, skuOff:0 }
+      "Normal": { mult:1.00, skuOff:0 },
+      "Foil":   { mult:1.50, skuOff:0 }
     },
     showSetCode:     false,
+    // The productLineName must match the "Product Line" column in the live export CSV exactly.
     productLineName: "Riftbound League of Legends Trading Card Game",
     categoryId:      89,
     setPlaceholder:  "",
-    numPlaceholder:  "001",
+    numPlaceholder:  "045/298",
     chips: []
   }
 };

@@ -64,11 +64,13 @@ tcg-pos/
 | Python | 3.9+ | Functional test suite |
 | `websocket-client` | 1.6+ | Required by test suite |
 
-Install dev dependencies:
+Install dev dependencies and register git hooks:
 
 ```bash
 npm install                          # ESLint and friends
-pip install -r requirements.txt      # Python test deps
+pip install -r requirements.txt      # Python test deps + pre-commit
+pre-commit install                   # register pre-commit hook (runs lint on every commit)
+pre-commit install --hook-type pre-push   # register pre-push hook (runs test suite on push)
 ```
 
 ### Load as an unpacked extension
@@ -129,6 +131,31 @@ The ESLint config (`eslint.config.js`) uses:
 - [`@eslint/js`](https://www.npmjs.com/package/@eslint/js) recommended rules
 - [`globals`](https://www.npmjs.com/package/globals) `browser` + `webextensions` for Chrome extension globals
 - Project-specific rules: `no-console` (allow `warn`/`error`), `eqeqeq`, `no-await-in-loop`
+
+### Git hooks
+
+The hooks are managed by [pre-commit](https://pre-commit.com) and configured in `.pre-commit-config.yaml`.
+
+| Hook | Stage | What it runs | When it fires |
+|---|---|---|---|
+| `lint` | pre-commit | `eslint background.js pos.js tcgApi.js` | Every `git commit` |
+| `run-tests` | pre-push | `python3 tests/pos_functional_tests.py` | Every `git push` |
+
+The hook scripts live in `.githooks/` and are committed to the repo, so the same checks apply to every contributor once they run `pre-commit install`.
+
+**Skipping hooks** (use sparingly):
+```bash
+git commit --no-verify          # skip lint for one commit
+SKIP=run-tests git push         # push without running the test suite
+git push --no-verify            # skip all pre-push hooks
+```
+
+The test suite hook self-disables gracefully if Chrome is not reachable at the configured CDP address — it prints a clear error and exits non-zero so the push is blocked, but you can override with `SKIP=run-tests`.
+
+The CDP host and port can be overridden via environment variables:
+```bash
+POS_CDP_HOST=localhost POS_CDP_PORT=9222 git push
+```
 
 ### Functional test suite
 

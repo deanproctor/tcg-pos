@@ -380,7 +380,7 @@ async function switchProductLine(newId) {
   el.manualSetWrap.style.display = showSet ? "" : "none";
   el.verifySetWrap.style.display = showSet ? "" : "none";
   el.manualForm.style.gridTemplateColumns = showSet
-    ? "" : "84px 1fr 118px 140px auto";
+    ? "" : "84px 1fr 118px 140px 72px 80px 56px";
 
   // Update set/num placeholders
   el.manualSet.placeholder = cfg.setPlaceholder;

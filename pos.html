@@ -100,6 +100,8 @@
     .btn-success { background:#16a34a; border-color:#16a34a; color:#fff; }
     .btn-success:hover:not(:disabled) { background:#15803d; }
     .btn-sm { padding:5px 9px; font-size:12px; }
+    .btn-danger { background:transparent; border-color:#ef4444; color:#ef4444; }
+    .btn-danger:hover:not(:disabled) { background:rgba(239,68,68,.15); }
     .btn-remove { width:32px; height:32px; padding:0; display:flex; align-items:center;
                   justify-content:center; font-size:18px; line-height:1;
                   color:#f87171; background:rgba(239,68,68,.12);
@@ -112,8 +114,13 @@
                  border-radius:8px; padding:12px; display:flex; flex-direction:column; gap:10px; }
     .queue-thumbs { display:grid; grid-template-columns:repeat(5,1fr); gap:6px; min-height:52px; }
     .thumb { aspect-ratio:3/4; background:#10141f; border:1px solid var(--border);
-             border-radius:4px; font-size:10px; color:var(--muted);
+             border-radius:4px; font-size:10px; color:var(--muted); position:relative;
              display:flex; align-items:center; justify-content:center; overflow:hidden; }
+    .thumb-remove { position:absolute; top:2px; right:2px; background:rgba(0,0,0,0.65);
+                    color:#fff; border:none; border-radius:50%; width:16px; height:16px;
+                    font-size:13px; line-height:1; cursor:pointer; padding:0;
+                    display:flex; align-items:center; justify-content:center; z-index:1; }
+    .thumb-remove:hover { background:rgba(220,38,38,0.9); }
     .cart-col { display:flex; flex-direction:column; overflow:hidden; min-width:0; }
     .cart-toolbar { padding:12px 20px; border-bottom:1px solid var(--border);
                     display:flex; justify-content:space-between; align-items:center;
@@ -260,7 +267,7 @@
     .error-box.visible { display:block; }
     @media (max-width:1120px) {
       main { grid-template-columns:320px 1fr; }
-      .manual-form-grid { grid-template-columns:repeat(4,1fr) 72px 80px 56px; }
+      .manual-form-grid { grid-template-columns:88px 76px 1fr 108px 130px 68px 72px 48px; }
       .cart-row { grid-template-columns:44px 1.4fr 115px 100px 108px 115px 80px; gap:8px; }
     }
     @media (max-width:820px) {
@@ -268,7 +275,32 @@
       main { grid-template-columns:1fr; overflow:visible; }
       .scanner-col { border-right:none; border-bottom:1px solid var(--border); }
       .cart-row { grid-template-columns:44px 1fr; }
+      .manual-bar { padding:8px 12px; }
+      .manual-form-grid { grid-template-columns:1fr 1fr 1fr; gap:6px; }
+      .manual-form-grid > button[type="submit"] { width:100%; max-width:none; }
     }
+    .pl-switcher { position:relative; display:inline-flex; }
+    .pl-dropdown { display:none; position:absolute; top:calc(100% + 6px); right:0;
+                   background:var(--panel); border:1px solid var(--border); border-radius:8px;
+                   min-width:220px; overflow:hidden; z-index:200;
+                   box-shadow:0 8px 24px rgba(0,0,0,.55); }
+    .pl-dropdown.open { display:block; }
+    .pl-option { padding:9px 14px; cursor:pointer; font-size:13px; font-weight:600;
+                 display:flex; align-items:center; gap:8px; transition:background .12s; }
+    .pl-option:hover { background:var(--panel-alt); }
+    .pl-option.active { color:var(--accent); }
+    .pl-opt-sub { font-size:11px; font-weight:400; color:var(--muted); margin-left:auto; }
+    .footer-inputs { display:flex; gap:14px; align-items:center; }
+    .undo-toast { padding:10px 14px; background:rgba(245,158,11,.12); border:1px solid rgba(245,158,11,.35);
+                  border-radius:8px; font-size:13px; color:#fcd34d; display:flex;
+                  align-items:center; gap:8px; margin-bottom:4px; }
+    .undo-toast strong { color:var(--text); }
+    .undo-toast-btn { background:transparent; border:1px solid rgba(245,158,11,.5); color:#fcd34d;
+                      padding:3px 10px; font-size:12px; border-radius:5px; cursor:pointer;
+                      margin-left:auto; }
+    .undo-toast-btn:hover { background:rgba(245,158,11,.2); }
+    .inventory-status { font-size:11px; color:var(--muted); padding:4px 12px 0;
+                        min-height:16px; line-height:1.4; }
   </style>
 </head>
 <body>
@@ -280,10 +312,19 @@
     <span>TCGplayer Invisible POS</span>
   </div>
   <div class="header-right">
-    <span id="product-line-pill" class="pill" title="Click to switch product line" style="cursor:pointer">
-      <span class="dot-blue"></span>
-      <span id="product-line-text">MTG</span>
-    </span>
+    <div class="pl-switcher" id="pl-switcher">
+      <span id="product-line-pill" class="pill" title="Switch product line" style="cursor:pointer" aria-haspopup="listbox" aria-expanded="false">
+        <span class="dot-blue"></span>
+        <span id="product-line-text">MTG</span>
+        <span style="font-size:10px;color:var(--muted);margin-left:2px">▾</span>
+      </span>
+      <div class="pl-dropdown" id="pl-dropdown" role="listbox" aria-label="Product line">
+        <div class="pl-option" data-plid="1" role="option">MTG <span class="pl-opt-sub">Magic: The Gathering</span></div>
+        <div class="pl-option" data-plid="3" role="option">PKM <span class="pl-opt-sub">Pokémon</span></div>
+        <div class="pl-option" data-plid="4" role="option">ONE <span class="pl-opt-sub">One Piece Card Game</span></div>
+        <div class="pl-option" data-plid="89" role="option">RFT <span class="pl-opt-sub">Riftbound (no scanning)</span></div>
+      </div>
+    </div>
     <button id="session-pill" class="pill" title="Click to test session connectivity">
       <span class="dot"></span>
       <span id="session-pill-text">Checking session…</span>
@@ -325,18 +366,19 @@
 
     <div class="queue-box">
       <div class="section-title">
-        <span>Roca Vision Batch Queue</span>
+        <span>Card Scan Queue</span>
         <span id="queue-count">0 / 20</span>
       </div>
       <div id="queue-thumbs" class="queue-thumbs"></div>
       <div style="display:flex;gap:8px;">
         <button id="send-batch-btn" class="btn-primary" style="flex:1;" disabled>
-          Send Batch to Scan &amp; Identify
+          Identify Cards
         </button>
         <button id="clear-queue-btn" class="btn-sm" disabled>Clear</button>
       </div>
     </div>
 
+    <div id="inventory-status" class="inventory-status">Inventory loading…</div>
     <div id="scanner-status" class="status-line">
       Ready. Press Space or click Capture to queue card frames.
     </div>
@@ -346,16 +388,6 @@
   <section class="cart-col">
     <div class="cart-toolbar">
       <div class="section-title"><span>Active Checkout Cart</span></div>
-      <div class="toolbar-controls">
-        <div class="toolbar-field">
-          <label for="credit-input">Apply Credit ($)</label>
-          <input id="credit-input" type="number" min="0" step="0.01" value="0.00" style="width:92px;" />
-        </div>
-        <div class="toolbar-field">
-          <label for="tax-input">Tax %</label>
-          <input id="tax-input" type="number" min="0" max="20" step="0.25" value="7" style="width:70px;" />
-        </div>
-      </div>
     </div>
 
     <!-- Manual Add Bar -->
@@ -390,13 +422,13 @@
             <option>Damaged</option>
           </select>
         </div>
-        <div class="field" style="display:flex;flex-direction:column;justify-content:flex-end;">
-          <label style="visibility:hidden;font-size:11px">Token</label>
-          <button type="button" id="btn-token-toggle" class="btn-token">Token</button>
+        <div id="token-toggle-field" class="field" style="display:flex;flex-direction:column;justify-content:flex-end;">
+          <label for="btn-token-toggle" style="font-size:11px;color:var(--muted)">Token</label>
+          <button type="button" id="btn-token-toggle" class="btn-token" aria-pressed="false" title="Toggle to filter for token cards only">Token</button>
         </div>
         <div class="field" style="display:flex;flex-direction:column;justify-content:flex-end;">
-          <label style="visibility:hidden;font-size:11px">In Stock</label>
-          <button type="button" id="btn-instock-toggle" class="btn-token active">In Stock</button>
+          <label for="btn-instock-toggle" style="font-size:11px;color:var(--muted)">In Stock Only</label>
+          <button type="button" id="btn-instock-toggle" class="btn-token active" aria-pressed="true" title="Toggle to show all cards including out-of-stock">In Stock</button>
         </div>
         <button type="submit" class="btn-primary">Add</button>
       </form>
@@ -418,6 +450,16 @@
     <div id="cart-list" class="cart-list"></div>
 
     <div class="cart-footer">
+      <div class="footer-inputs">
+        <div class="toolbar-field">
+          <label for="credit-input">Credit ($)</label>
+          <input id="credit-input" type="text" inputmode="decimal" value="0.00" style="width:80px;" />
+        </div>
+        <div class="toolbar-field">
+          <label for="tax-input">Tax %</label>
+          <input id="tax-input" type="number" min="0" max="20" step="0.25" value="7" style="width:60px;" />
+        </div>
+      </div>
       <div class="totals">
         <div class="total-item">
           <label>Items</label>
@@ -440,15 +482,18 @@
           <div id="total-grand" class="val">$0.00</div>
         </div>
       </div>
-      <button id="checkout-btn" class="btn-success" style="padding:12px 20px;font-size:14px;" disabled>
-        Complete Sale &amp; Deduct Inventory
-      </button>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button id="clear-cart-btn" class="btn-sm btn-danger" style="display:none" title="Clear all items from cart">Clear Cart</button>
+        <button id="checkout-btn" class="btn-success" style="padding:12px 20px;font-size:14px;" disabled>
+          Complete Sale &amp; Deduct Inventory
+        </button>
+      </div>
     </div>
   </section>
 </main>
 
 <!-- ── Verify Flagged Card Modal ─────────────────────────────────── -->
-<div id="verify-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+<div id="verify-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="verify-modal-title">
   <div class="modal">
     <div class="modal-header">
       <strong id="verify-modal-title">Verify Flagged Card</strong>
@@ -475,10 +520,10 @@
 </div>
 
 <!-- ── Checkout Pipeline Modal ───────────────────────────────────── -->
-<div id="checkout-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+<div id="checkout-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="checkout-modal-title">
   <div class="modal">
     <div class="modal-header">
-      <strong>Invisible Inventory Deduction Pipeline</strong>
+      <strong id="checkout-modal-title">Completing Sale</strong>
       <button id="close-checkout-x" class="btn-sm" disabled>Close</button>
     </div>
     <div class="modal-body">
@@ -487,32 +532,47 @@
 
       <div class="step-list">
         <div class="step-item" id="step-1">
-          <span>1. Build deduction CSV &amp; lock seller prices</span>
+          <span>1. Preparing inventory update</span>
           <span class="step-status">Pending</span>
         </div>
         <div class="step-item" id="step-2">
-          <span>2. POST CSV → Import to Staged (3-step pipeline)</span>
+          <span>2. Submitting changes to TCGplayer</span>
           <span class="step-status">Pending</span>
         </div>
         <div class="step-item" id="step-3">
-          <span>3. Move Staged → Live inventory</span>
+          <span>3. Applying changes to live listings</span>
           <span class="step-status">Pending</span>
         </div>
         <div class="step-item" id="step-4">
-          <span>4. Delete temporary Roca Vision scan batch</span>
+          <span>4. Finishing up</span>
           <span class="step-status">Pending</span>
         </div>
       </div>
 
-      <div class="section-title">
-        <span>Generated Deduction CSV</span>
+      <div class="section-title" style="cursor:pointer;user-select:none" id="csv-disclosure" aria-expanded="false">
+        <span>▶ Audit CSV</span>
         <span id="csv-row-count">0 SKU rows</span>
       </div>
-      <pre id="csv-preview" class="csv-preview">TCGplayer Id,Add to Quantity,TCG Marketplace Price</pre>
+      <pre id="csv-preview" class="csv-preview" style="display:none">TCGplayer Id,Add to Quantity,TCG Marketplace Price</pre>
     </div>
     <div class="modal-footer">
       <button id="copy-csv-btn" disabled>Copy CSV</button>
       <button id="finish-checkout-btn" class="btn-success" disabled>Finish &amp; Clear Cart</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Sale Confirm Modal ──────────────────────────────────────────── -->
+<div id="confirm-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+  <div class="modal" style="max-width:440px">
+    <div class="modal-header">
+      <strong id="confirm-modal-title">Confirm Sale</strong>
+    </div>
+    <div class="modal-body" id="confirm-modal-body" style="font-size:14px;line-height:1.7">
+    </div>
+    <div class="modal-footer">
+      <button id="confirm-cancel-btn" class="btn-sm">Cancel</button>
+      <button id="confirm-proceed-btn" class="btn-primary" style="padding:9px 20px">Complete Sale</button>
     </div>
   </div>
 </div>

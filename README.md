@@ -215,7 +215,7 @@ Pure functions; no DOM access, no global state. Everything the extension sends t
 | `searchSellerInventory(name, num, set, productLineId)` | Searches the seller's listed inventory |
 | `parseLiveExportCSV(csv)` | Parses the full inventory export into a `Map<skuId, {qty, price}>` |
 | `downloadLiveExportCSV()` | Downloads the live export CSV from the Pricing hub |
-| `searchInventoryMap(map, num, name, set, isToken)` | In-memory fuzzy search over the inventory map |
+| `searchInventoryMap(map, num, name, set, isToken, productLineName)` | In-memory fuzzy search over the inventory map, filtered to the active product line |
 | `buildDeductionCSV(cartItems)` | Builds the deduction CSV from resolved cart rows |
 | `runDeductionPipeline(cartItems, onStep)` | Full checkout pipeline: stage → move-to-live |
 | `createScanBatch(…)` | Creates a Roca Vision scan batch |

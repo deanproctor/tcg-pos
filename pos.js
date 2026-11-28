@@ -7,6 +7,7 @@ import {
   downloadLiveExportCSV, parseLiveExportCSV,
   buildDeductionCSV, runDeductionPipeline,
   searchSellerInventory, searchInventoryMap,
+  scryfallCardLookup, scryfallImageUrl, scryfallSearch,
 } from "./tcgApi.js";
 
 "use strict";
@@ -126,6 +127,8 @@ function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 /* ── State ─────────────────────────────────────────────────────── */
 let nextRowId   = 1;
 let sessionOk   = false;
+let _verifyTrapCleanup   = null;
+let _checkoutTrapCleanup = null;
 let productLineId = 1;          // Magic: The Gathering (see PRODUCT_LINE_CONFIGS)
 let activeConfig  = PRODUCT_LINE_CONFIGS[1];
 let batchOptions  = [];         // ql-api batch creation options (fetched at startup)
@@ -170,6 +173,7 @@ const el = {
   queueThumbs:    document.getElementById("queue-thumbs"),
   sendBatchBtn:   document.getElementById("send-batch-btn"),
   clearQueueBtn:  document.getElementById("clear-queue-btn"),
+  inventoryStatus: document.getElementById("inventory-status"),
   scannerStatus:  document.getElementById("scanner-status"),
   creditInput:    document.getElementById("credit-input"),
   taxInput:       document.getElementById("tax-input"),
@@ -213,12 +217,37 @@ const el = {
   csvPreview:     document.getElementById("csv-preview"),
   copyCsvBtn:        document.getElementById("copy-csv-btn"),
   finishCheckoutBtn: document.getElementById("finish-checkout-btn"),
+  confirmModal:      document.getElementById("confirm-modal"),
+  confirmCancelBtn:  document.getElementById("confirm-cancel-btn"),
+  confirmProceedBtn: document.getElementById("confirm-proceed-btn"),
   chipsContainer:    document.getElementById("chip-container"),
   manualSetWrap:     document.getElementById("manual-set-wrap"),
   btnTokenToggle:    document.getElementById("btn-token-toggle"),
   btnInStockToggle:  document.getElementById("btn-instock-toggle"),
-  verifySetWrap:     document.getElementById("verify-set-wrap")
+  verifySetWrap:     document.getElementById("verify-set-wrap"),
+  clearCartBtn:      document.getElementById("clear-cart-btn"),
 };
+
+// ── Focus trap for modals ────────────────────────────────────────────
+function trapFocus(modalEl) {
+  const focusable = modalEl.querySelectorAll(
+    'a[href],button:not([disabled]),input,select,textarea,[tabindex]:not([tabindex="-1"])'
+  );
+  if (!focusable.length) return () => {};
+  const first = focusable[0];
+  const last  = focusable[focusable.length - 1];
+  function handler(e) {
+    if (e.key !== "Tab") return;
+    if (e.shiftKey) {
+      if (document.activeElement === first) { e.preventDefault(); last.focus(); }
+    } else {
+      if (document.activeElement === last)  { e.preventDefault(); first.focus(); }
+    }
+  }
+  modalEl.addEventListener("keydown", handler);
+  first.focus();
+  return () => modalEl.removeEventListener("keydown", handler);
+}
 
 /* ── Card hover preview ─────────────────────────────────────────────────── */
 {
@@ -333,9 +362,29 @@ async function checkSession() {
   }
 }
 
-el.sessionPill.addEventListener("click", () => {
-  chrome.tabs.create({ url: "https://sellerportal.tcgplayer.com/scan-identify" });
-  el.scannerStatus.textContent = "Opened Seller Portal — log in and return here.";
+el.sessionPill.addEventListener("click", async () => {
+  if (!sessionOk) {
+    chrome.tabs.create({ url: "https://store.tcgplayer.com/admin" });
+    el.scannerStatus.textContent = "Opened Seller Portal — log in and return to this tab.";
+    // Poll for re-authentication every 8 seconds (up to ~3 minutes)
+    let attempts = 0;
+    const maxAttempts = 22;
+    const poll = setInterval(async () => {
+      attempts++;
+      try {
+        await checkSession();
+        if (sessionOk) {
+          clearInterval(poll);
+          el.inventoryStatus.textContent = "Re-authenticated.";
+          el.scannerStatus.textContent = "Session restored — reloading inventory…";
+          loadInventory();
+        } else if (attempts >= maxAttempts) {
+          clearInterval(poll);
+          el.scannerStatus.textContent = "Auto-check stopped. Click the pill again after logging in.";
+        }
+      } catch { /* ignore poll errors */ }
+    }, 8000);
+  }
 });
 
 /* ── Product-line switching ─────────────────────────────────────── */
@@ -370,6 +419,15 @@ async function switchProductLine(newId) {
   const cfg = PRODUCT_LINE_CONFIGS[newId];
   if (!cfg) return;
 
+  // Warn if cart has items — switching resets foil-type selections on existing rows.
+  if (state.cart.length > 0 && newId !== productLineId) {
+    const lineLabel = cfg.label;
+    const proceed = await showConfirmModal(
+      `Switch to <strong>${lineLabel}</strong>?<br><small style="color:var(--muted)">Existing cart items will keep their condition but printing options will reset to ${lineLabel} defaults.</small>`
+    );
+    if (!proceed) return;
+  }
+
   productLineId = newId;
   activeConfig  = cfg;
 
@@ -381,6 +439,10 @@ async function switchProductLine(newId) {
   el.verifySetWrap.style.display = showSet ? "" : "none";
   el.manualForm.style.gridTemplateColumns = showSet
     ? "" : "84px 1fr 118px 140px 72px 80px 56px";
+
+  // Token toggle only applies to MTG
+  const tokenField = document.getElementById("token-toggle-field");
+  if (tokenField) tokenField.style.display = (newId === 1) ? "" : "none";
 
   // Update set/num placeholders
   el.manualSet.placeholder = cfg.setPlaceholder;
@@ -413,11 +475,39 @@ async function switchProductLine(newId) {
   el.scannerStatus.textContent = `Switched to ${cfg.label}. Ready.`;
 }
 
-el.productLinePill?.addEventListener("click", async () => {
-  const ids     = Object.keys(PRODUCT_LINE_CONFIGS).map(Number);
-  const nextId  = ids[(ids.indexOf(productLineId) + 1) % ids.length];
-  await switchProductLine(nextId);
-});
+{
+  const switcher   = document.getElementById("pl-switcher");
+  const dropdown   = document.getElementById("pl-dropdown");
+  const pill       = el.productLinePill;
+
+  function openDropdown() {
+    // Mark active option
+    dropdown.querySelectorAll(".pl-option").forEach(opt => {
+      opt.classList.toggle("active", Number(opt.dataset.plid) === productLineId);
+    });
+    dropdown.classList.add("open");
+    pill.setAttribute("aria-expanded", "true");
+  }
+  function closeDropdown() {
+    dropdown.classList.remove("open");
+    pill.setAttribute("aria-expanded", "false");
+  }
+
+  pill.addEventListener("click", e => {
+    e.stopPropagation();
+    dropdown.classList.contains("open") ? closeDropdown() : openDropdown();
+  });
+
+  dropdown.addEventListener("click", async e => {
+    const opt = e.target.closest(".pl-option");
+    if (!opt) return;
+    closeDropdown();
+    const newId = Number(opt.dataset.plid);
+    if (newId !== productLineId) await switchProductLine(newId);
+  });
+
+  document.addEventListener("click", () => closeDropdown());
+}
 
 /* ── Webcam & capture ───────────────────────────────────────────── */
 async function toggleCamera() {
@@ -544,9 +634,11 @@ function renderQueue() {
   el.queueThumbs.innerHTML = state.queue.length === 0
     ? `<div class="thumb">—</div>`
     : state.queue.map(f =>
-        f.thumbImgUrl
-          ? `<div class="thumb"><img src="${f.thumbImgUrl}" style="width:100%;height:100%;object-fit:cover;"/></div>`
-          : `<div class="thumb">${f.label}</div>`
+        `<div class="thumb">${
+          f.thumbImgUrl
+            ? `<img src="${f.thumbImgUrl}" style="width:100%;height:100%;object-fit:cover;"/>`
+            : f.label
+        }<button class="thumb-remove" data-qid="${f.id}" title="Remove from queue" aria-label="Remove ${f.label} from queue">\u00d7</button></div>`
       ).join("");
 }
 
@@ -567,9 +659,9 @@ async function sendBatchToRocaVision() {
   try {
     if (hasRealFiles) {
       /* ── LIVE PATH: real ql-api calls ── */
-      el.scannerStatus.textContent = "Creating Roca Vision scan batch…";
+      el.scannerStatus.textContent = "Creating scan batch…";
       if (activeConfig.qlProductLineId == null) {
-        el.scannerStatus.textContent = `${activeConfig.label} does not support Roca Vision scanning.`;
+        el.scannerStatus.textContent = `${activeConfig.label} does not support card scanning.`;
         return;
       }
       const batch = await createScanBatch({ productLineId: activeConfig.qlProductLineId, options: batchOptions, name:"POS Scan" });
@@ -592,8 +684,8 @@ async function sendBatchToRocaVision() {
       // For LiveCapture batches, totalBatchImportItems may stay 0 (it's an Import-wizard
       // field). Fall back to comparing identifiedCount + unidentifiedCount against the
       // number of files we actually uploaded.
-      el.sendBatchBtn.textContent = "Polling Roca Vision…";
-      el.scannerStatus.textContent = "Roca Vision processing… (up to 60 s)";
+      el.sendBatchBtn.textContent = "Identifying cards…";
+      el.scannerStatus.textContent = "Identifying cards… (up to 60 s)";
       const uploadedCount = realFiles.length;
       const deadline = Date.now() + 60_000;
       // Polling loop — sequential awaits are required by design.
@@ -607,7 +699,7 @@ async function sendBatchToRocaVision() {
           : uploadedCount;
         const done = processed >= total && total > 0;
         el.scannerStatus.textContent =
-          `Roca Vision processing… ${processed}/${total} (up to 60 s)`;
+          `Identifying cards… ${processed}/${total} (up to 60 s)`;
         if (done) break;
         // eslint-disable-next-line no-await-in-loop
         await sleep(2000);
@@ -661,10 +753,10 @@ async function sendBatchToRocaVision() {
       }
 
       el.scannerStatus.textContent =
-        `Roca Vision: ${matched.length} matched, ${unidentified.length} unidentified.`;
+        `Scan complete: ${matched.length} matched, ${unidentified.length} unidentified.`;
       state.queue = [];
       state.isScanningBatch = false;
-      el.sendBatchBtn.textContent = "Send Batch to Scan & Identify";
+      el.sendBatchBtn.textContent = "Identify Cards";
       renderQueue();
       persistCart();
       renderCart();
@@ -691,10 +783,10 @@ async function sendBatchToRocaVision() {
         state.cart.unshift(row);
         newIds.push(row.rowId);
       }
-      el.scannerStatus.textContent = `Simulated Roca Vision: ${frames.length} cards matched.`;
+      el.scannerStatus.textContent = `Simulated scan: ${frames.length} cards matched.`;
       state.queue = [];
       state.isScanningBatch = false;
-      el.sendBatchBtn.textContent = "Send Batch to Scan & Identify";
+      el.sendBatchBtn.textContent = "Identify Cards";
       renderQueue();
       renderCart();
       setTimeout(() => {
@@ -705,7 +797,7 @@ async function sendBatchToRocaVision() {
   } catch (err) {
     state.isScanningBatch = false;
     el.sendBatchBtn.disabled = false;
-    el.sendBatchBtn.textContent = "Send Batch to Scan & Identify";
+    el.sendBatchBtn.textContent = "Identify Cards";
     if (err.message === "SessionExpired") {
       sessionOk = false;
       el.sessionPill.classList.add("expired");
@@ -726,6 +818,13 @@ el.sendBatchBtn.addEventListener("click", sendBatchToRocaVision);
 el.clearQueueBtn.addEventListener("click", () => {
   state.queue = [];
   el.scannerStatus.textContent = "Queue cleared.";
+  renderQueue();
+});
+el.queueThumbs.addEventListener("click", e => {
+  const btn = e.target.closest(".thumb-remove");
+  if (!btn || state.isScanningBatch) return;
+  const qid = Number(btn.dataset.qid);
+  state.queue = state.queue.filter(f => f.id !== qid);
   renderQueue();
 });
 window.addEventListener("keydown", e => {
@@ -771,19 +870,81 @@ async function handleManualSubmit(e) {
     return;
   }
 
+  // Hoisted so the Scryfall background enrichment block (after the try/catch) can
+  // reference them — `const` inside a try block is block-scoped and not visible outside.
+  let mySeq       = 0;
+  let sfCard      = null;
+  let resolvedName = "";
+
   let results;
   try {
     el.manualStatus.textContent = "Searching…";
-    const mySeq = ++_searchSeq;  // capture sequence; stale searches exit early
+    mySeq = ++_searchSeq;  // capture sequence; stale searches exit early
+
+    // ── Scryfall pre-resolution (MTG set + number only) ───────────────────────
+    // When a set code and collector number are both provided for MTG, Scryfall
+    // uniquely identifies the exact printing.  We use it to:
+    //   1. Resolve the canonical card name so the TCGplayer catalog search
+    //      finds the right card even when the name field was left empty.
+    //   2. Obtain the full set name ("Double Masters 2022") so the inventory
+    //      map filter can match against the CSV's "Set Name" column — the set
+    //      CODE ("2XM") alone never matches the full set name in the CSV.
+    //   3. Provide a high-quality image fallback (cards.scryfall.io) for any
+    //      result that the TCGplayer catalog returns without an image.
+    let sfImg     = "";
+    let sfSetName = "";   // full set name, e.g. "Double Masters 2022"
+    if (setCode && cardNum && activeConfig.categoryId === 1 /* MTG */) {
+      el.manualStatus.textContent = "Searching Scryfall…";
+      sfCard    = await scryfallCardLookup(setCode, cardNum);
+      if (_searchSeq !== mySeq) return;
+      sfImg     = sfCard ? scryfallImageUrl(sfCard) : "";
+      sfSetName = sfCard?.set_name ?? "";
+    }
+
+    // Resolved search inputs: Scryfall name overrides an empty name field, but
+    // the user's explicit name is kept if they typed one (Scryfall is a fallback).
+    resolvedName          = cardName || sfCard?.name || "";
+    const resolvedSetName = sfSetName || setCode;    // prefer full set name for inventory filter
 
     // Run catalog search and inventory scan in parallel.
-    // All product lines use the TCGplayer catalog API.
     // Token toggle appends " Token" to the search name so TCGplayer filters to tokens.
-    const searchName = isToken && cardName ? `${cardName} Token` : isToken ? "Token" : cardName;
-    const catalogPromise = searchSellerInventory(searchName, cardNum, activeConfig.categoryId);
+    const searchName = isToken && resolvedName
+      ? `${resolvedName} Token`
+      : isToken ? "Token" : resolvedName;
+
+    // TCGplayer's catalog endpoint does a full-text search on product names, not on
+    // the Number field.  When name is empty a bare number like "46" only finds cards
+    // that happen to embed "46" in their product name (e.g. art cards, "(46/54)").
+    // Modern sets use zero-padded collector numbers in product names ("Ransom Note (0046)"),
+    // so a second query with the zero-padded form recovers those.
+    // Both queries are run in parallel and merged, with duplicates removed by tcgplayerId.
+    // (When a name was resolved from Scryfall this fallback is not needed — skip it.)
+    const zeroPad = (n) => {
+      if (!n || n.includes("/") || n.includes("-")) return null;   // PKM/ONE — not applicable
+      const stripped = n.replace(/^0+/, "");
+      if (!stripped || !/^\d+$/.test(stripped)) return null;       // non-numeric
+      if (n.startsWith("0")) return null;                           // already padded
+      return stripped.padStart(4, "0");                             // "46" → "0046"
+    };
+    const paddedNum = !searchName ? zeroPad(cardNum) : null;       // only when no name given
+
+    const catalogPromise = paddedNum
+      ? Promise.all([
+          searchSellerInventory(searchName, cardNum,    activeConfig.categoryId),
+          searchSellerInventory(searchName, paddedNum,  activeConfig.categoryId),
+        ]).then(([a, b]) => {
+          // Merge, deduplicate by tcgplayerId (use Map to keep insertion order).
+          const seen = new Map();
+          for (const c of [...a, ...b]) {
+            const key = c.tcgplayerId ?? `${c.name}|${c.num}`;
+            if (!seen.has(key)) seen.set(key, c);
+          }
+          return [...seen.values()];
+        })
+      : searchSellerInventory(searchName, cardNum, activeConfig.categoryId);
 
     const invPromise = inventory.size > 0
-      ? Promise.resolve(searchInventoryMap(inventory, cardNum, cardName, setCode, isToken))
+      ? Promise.resolve(searchInventoryMap(inventory, cardNum, resolvedName, resolvedSetName, isToken, activeConfig.productLineName))
       : Promise.resolve([]);
 
     const [catalogRaw, invRaw] = await Promise.all([catalogPromise, invPromise]);
@@ -798,20 +959,34 @@ async function handleManualSubmit(e) {
       const firstNum  = c.num.includes(" // ")  ? c.num.split(" // ")[0].trim()  : c.num;
       return `${firstName}|${bareNum(firstNum)}`.toLowerCase();
     };
-    // baseNameKey: strips variant parens from name and ★ from num for loose matching
+    // baseNameKey: strips the trailing paren variant from name + normalises num.
     // e.g. "Sanguinary Priest (Surge Foil)|53" → "sanguinary priest|53"
     //      "Sanguinary Priest|53★"             → "sanguinary priest|53"
     const baseNameKey = c => {
       const baseName = c.name.replace(/\s*\([^)]+\)\s*$/, "").trim();
       return `${baseName}|${bareNum(c.num)}`.toLowerCase();
     };
+    // coreNameKey: strips ALL paren groups and any " - Variant" suffix so that a
+    // catalog entry "Forest (254) - Full Art" matches inventory item "Forest" #254.
+    // This is a last-resort fallback; it is intentionally lossy.
+    const coreNameKey = c => {
+      const cn = c.name
+        .replace(/\s*\([^)]+\)/g, "")    // strip ALL paren groups
+        .replace(/\s*-\s+\S.*$/, "")     // strip " - Variant suffix"
+        .trim();
+      return `${cn}|${bareNum(c.num)}`.toLowerCase();
+    };
 
     // Build two lookups from catalog results:
     //   catalogByKey: exact dedup key (preserves ★) — primary lookup
-    //   catalogByBareKey: base name + bareNum — fallback for inventory entries like
-    //     "Sanguinary Priest (Surge Foil)|53" matching "Sanguinary Priest|53★"
+    //   catalogByBareKey: base name + bareNum — fallback for trailing-paren variants
+    //   Also seed with coreNameKey so "Forest (254) - Full Art" is found by "forest|254"
     const catalogByKey     = new Map(catalogRaw.map(c => [dedupKey(c), c]));
     const catalogByBareKey = new Map(catalogRaw.map(c => [baseNameKey(c), c]));
+    for (const c of catalogRaw) {
+      const ck = coreNameKey(c);
+      if (!catalogByBareKey.has(ck)) catalogByBareKey.set(ck, c);
+    }
 
     // For inventory hits with no matching catalog entry, fetch real images.
     // For Scryfall mode: do a targeted Scryfall search by name.
@@ -822,7 +997,11 @@ async function handleManualSubmit(e) {
     if (invNeedingImages.length > 0) {
       // Search per unique name+num pair so basic lands (many sets, same name) each
       // get the right printing image (TCGplayer returns images directly).
-      const uniquePairs = [...new Map(invNeedingImages.map(c => [baseNameKey(c), c])).values()];
+      // Deduplicate by dedupKey (not baseNameKey) so that two inventory items with the
+      // same base name but different full names — e.g. "Forest (0286)" and "Forest (B)"
+      // both with num 286 — each get their own targeted catalog search.  Using baseNameKey
+      // here would collapse them to one entry and run only the last one's search.
+      const uniquePairs = [...new Map(invNeedingImages.map(c => [dedupKey(c), c])).values()];
       const extraResults = (await Promise.all(
         uniquePairs.map(c => {
           // Convert inventory product name to a plain-text search query:
@@ -833,14 +1012,51 @@ async function handleManualSubmit(e) {
             .replace(/\(\d[^)]*\)/g, "")        // remove (number...) groups
             .replace(/[()]/g, " ")               // replace remaining parens with spaces
             .replace(/\s+/g, " ").trim();
-          const num = bareNum(c.num.split(" // ")[0]);
-          return searchSellerInventory(searchName, num, activeConfig.categoryId).catch(() => []);
+          // MTG products embed a zero-padded collector number in the product name
+          // ("Island (0284)", "Mountain (0276) - Full Art").  TCGplayer's catalog
+          // text search matches "(0284)" against "0284" but NOT against "284", so
+          // we must preserve the leading zero in the search value.
+          // Extract it only when the paren group is an all-digit string starting with 0
+          // (e.g. "(0284)" → "0284") and confirmed by c.num after stripping its own zeros.
+          const paddedMatch = c.name.match(/\(0(\d+)\)/);
+          const num = (() => {
+            if (paddedMatch) {
+              const padded   = "0" + paddedMatch[1];
+              const stripped = paddedMatch[1].replace(/^0+/, "") || "0";
+              const cStripped = String(c.num || "").split("/")[0].replace(/^0+/, "") || "0";
+              if (stripped === cStripped) return padded;   // "0284" confirmed by num "284"
+            }
+            return bareNum(c.num.split(" // ")[0]);
+          })();
+          // First attempt: number prepended to SearchValue (helps server narrow results).
+          // Some product names with keyword suffixes like "(Showcase)" or "(Borderless)"
+          // return 0 when the number is part of the SearchValue string — TCGplayer's
+          // search engine treats the combined string differently.  In that case, retry
+          // with name only in the SearchValue and filter by number on the client side.
+          return searchSellerInventory(searchName, num, activeConfig.categoryId)
+            .catch(() => [])
+            .then(async hits => {
+              if (hits.length > 0) return hits;
+              if (!searchName) return hits;
+              // Retry: name only in SearchValue, number applied only as client filter.
+              const nameOnly = await searchSellerInventory(searchName, "", activeConfig.categoryId)
+                .catch(() => []);
+              if (!num) return nameOnly;
+              const normN = s => s.replace(/^0+/, "") || "0";
+              const qNorm = normN(num.toUpperCase());
+              return nameOnly.filter(h => {
+                const pNum  = (h.num || "").toUpperCase();
+                const pBase = pNum.includes("/") ? pNum.split("/")[0] : pNum;
+                return normN(pNum) === qNorm || normN(pBase) === qNorm;
+              });
+            });
         })
       )).flat();
       if (_searchSeq !== mySeq) return;  // newer search started during image fetch
       for (const ec of extraResults) {
-        if (!catalogByKey.has(dedupKey(ec)))        catalogByKey.set(dedupKey(ec), ec);
-        if (!catalogByBareKey.has(baseNameKey(ec))) catalogByBareKey.set(baseNameKey(ec), ec);
+        if (!catalogByKey.has(dedupKey(ec)))         catalogByKey.set(dedupKey(ec), ec);
+        if (!catalogByBareKey.has(baseNameKey(ec)))  catalogByBareKey.set(baseNameKey(ec), ec);
+        if (!catalogByBareKey.has(coreNameKey(ec)))  catalogByBareKey.set(coreNameKey(ec), ec);
       }
     }
 
@@ -848,7 +1064,8 @@ async function handleManualSubmit(e) {
     const invEnriched = invRaw.map(c => {
       const hit = catalogByKey.get(dedupKey(c))
                ?? catalogByKey.get(firstFaceKey(c))
-               ?? catalogByBareKey.get(baseNameKey(c));
+               ?? catalogByBareKey.get(baseNameKey(c))
+               ?? catalogByBareKey.get(coreNameKey(c));
       if (!hit) return c;
       // Keep the inventory result's own variantTags (they come from the CSV foilType
       // and are authoritative).  Only take image, tcgplayerId, setName from the catalog.
@@ -877,6 +1094,36 @@ async function handleManualSubmit(e) {
     results = inStockOnly
       ? invEnriched                                  // only inventory hits
       : [...invEnriched, ...catalogOnly];            // everything
+
+    // Apply Scryfall image as fallback for any result that has no TCGplayer image.
+    // This covers the common case where the seller doesn't have the specific printing
+    // listed yet but the user wants to identify/price it from a set+number scan.
+    if (sfImg) {
+      for (const r of results) {
+        if (!r.img || r.img.includes("placehold.co")) r.img = sfImg;
+      }
+    }
+
+    // If Scryfall identified the card but no TCGplayer listings or inventory entries
+    // exist for it, synthesise a single result from the Scryfall data so the cashier
+    // still sees the correct card identity and image.  Scryfall's prices.usd is
+    // sourced from TCGplayer market data so it is an appropriate price fallback.
+    if (results.length === 0 && sfCard) {
+      const sfPrice = parseFloat(sfCard.prices?.usd ?? sfCard.prices?.usd_foil ?? 0) || 0;
+      results = [{
+        name:          sfCard.name,
+        num:           sfCard.collector_number,
+        set:           sfCard.set.toUpperCase(),
+        setName:       sfCard.set_name,
+        tcgplayerId:   null,
+        baseSku:       0,
+        marketPrice:   sfPrice,
+        img:           sfImg,
+        fromInventory: false,
+        variantTags:   [],
+        fromScryfall:  true,
+      }];
+    }
   } catch(err) {
     el.manualStatus.textContent = `Lookup error: ${err.message}`;
     return;
@@ -923,14 +1170,108 @@ async function handleManualSubmit(e) {
   }).join("");
   el.manualTray.classList.add("open");
   el.manualStatus.textContent = `${results.length} matches found.`;
+
+  // ── Background Scryfall image enrichment (MTG only) ─────────────────────
+  // After the tray renders with whatever images the TCGplayer catalog returned,
+  // fire a Scryfall search for every unique Oracle name in the results that
+  // still has a placeholder image.  When results come back we patch the <img>
+  // src attributes and the _results data array so the preview handler also
+  // picks up real images.  The sequence guard ensures a stale enrichment from
+  // a previous search never overwrites a newer one.
+  if (activeConfig.categoryId === 1 /* MTG */ && resolvedName) {
+    const enrichSeq   = mySeq;
+    const searchName  = sfCard?.name ?? resolvedName; // prefer canonical Scryfall name
+
+    ;(async () => {
+      // Group results that still need an image by their base Oracle name
+      // (strip the parenthetical variant suffix TCGplayer appends, e.g. "(Borderless)").
+      const stripParen = n => n.replace(/\s*\([^)]*\)\s*$/, "").trim();
+      const needsImg   = (el.manualResultsGrid._results ?? [])
+        .filter(r => !r.img || r.img.includes("placehold.co"));
+
+      if (!needsImg.length) return;
+
+      // Build the set of base names, then fetch one Scryfall page per unique name.
+      // For typical MTG searches all results share one base name (one Scryfall call).
+      const baseNames = [...new Set(needsImg.map(r => stripParen(r.name)))];
+      const sfCards   = (await Promise.all(
+        baseNames.map(n => scryfallSearch(`!"${n}"`))
+      )).flat();
+
+      if (_searchSeq !== enrichSeq || !sfCards.length) return;
+
+      // Build two lookups from the Scryfall results:
+      //
+      //   nameMap:  "oracle_name/collector_number" → image URL
+      //             Uses the Oracle name (no parentheticals) so it matches both
+      //             inventory items (bare name) and catalog items ("Name (Borderless)").
+      //
+      //   setMap:   "scryfall_set_code/collector_number" → image URL
+      //             Secondary match for the rare case where two sets have the same
+      //             oracle name + number (e.g. basic lands).  TCGplayer's `set` field
+      //             on catalog results often matches Scryfall's lowercase set code.
+      //
+      // We prefer nameMap because TCGplayer's `c.set` for inventory items is
+      // derived from the collector number (e.g. "149" for MTG) and doesn't match
+      // Scryfall's actual set code, so setMap alone would miss them.
+      // Three lookup tiers, most specific to least:
+      //
+      //   nameMap:     "oracle_name/collector_number" → image URL
+      //                Works when Scryfall's collector_number matches TCGplayer's Number field
+      //                (true for modern sets, may differ for pre-numbering-era sets).
+      //
+      //   setMap:      "scryfall_set_code/collector_number" → image URL
+      //                Secondary match for catalog results whose `set` happens to match
+      //                Scryfall's lowercase set code.
+      //
+      //   nameOnly:    "oracle_name" → image URL (newest printing's image)
+      //                Last resort for old cards where TCGplayer's internal numbering
+      //                doesn't match Scryfall's collector number at all — the user at
+      //                least sees a recognisable card image instead of a placeholder.
+      //
+      // We prefer nameMap because TCGplayer's `c.set` on inventory items is derived
+      // from the collector number string ("149" → set "149") and doesn't match Scryfall.
+      const nameMap  = new Map();
+      const setMap   = new Map();
+      const nameOnly = new Map();
+      for (const sf of sfCards) {
+        const img = scryfallImageUrl(sf);
+        if (!img) continue;
+        const oracleName = sf.name.toLowerCase();
+        const nk = `${oracleName}/${sf.collector_number}`;
+        if (!nameMap.has(nk))   nameMap.set(nk, img);        // newest-first (order=released)
+        setMap.set(`${sf.set}/${sf.collector_number}`, img);
+        if (!nameOnly.has(oracleName)) nameOnly.set(oracleName, img); // first = newest
+      }
+
+      // Patch any result that still has a placeholder image.
+      const list = el.manualResultsGrid._results ?? [];
+      const imgs = el.manualResultsGrid.querySelectorAll(".card-img-fallback");
+      for (let i = 0; i < list.length; i++) {
+        const r = list[i];
+        if (r.img && !r.img.includes("placehold.co")) continue;
+        // Strip trailing parenthetical variant suffix so "Lightning Bolt (Borderless)"
+        // matches Scryfall's Oracle name "Lightning Bolt".
+        const baseName = r.name.replace(/\s*\([^)]+\)\s*$/, "").trim().toLowerCase();
+        const url = nameMap.get(`${baseName}/${r.num}`)
+                 ?? setMap.get(`${(r.set ?? "").toLowerCase()}/${r.num}`)
+                 ?? nameOnly.get(baseName);  // last resort: any image of this card
+        if (!url) continue;
+        r.img = url;                     // keep _results in sync for the preview handler
+        if (imgs[i]) imgs[i].src = url;  // update live DOM <img> without re-rendering
+      }
+    })().catch(() => {});
+  }
 }
 
 el.btnTokenToggle.addEventListener("click", () => {
   el.btnTokenToggle.classList.toggle("active");
+  el.btnTokenToggle.setAttribute("aria-pressed", String(el.btnTokenToggle.classList.contains("active")));
 });
 
 el.btnInStockToggle.addEventListener("click", () => {
   el.btnInStockToggle.classList.toggle("active");
+  el.btnInStockToggle.setAttribute("aria-pressed", String(el.btnInStockToggle.classList.contains("active")));
 });
 
 el.manualForm.addEventListener("submit", handleManualSubmit);
@@ -1057,6 +1398,7 @@ function resolvePrice(item) {
 /* ── Cart rendering ─────────────────────────────────────────────── */
 function renderCart() {
   if (!state.cart.length) {
+    if (el.clearCartBtn) el.clearCartBtn.style.display = "none";
     el.cartList.innerHTML = `<div style="text-align:center;color:var(--muted);padding:48px 20px;font-size:13px;">
       Cart is empty — scan cards or use the Manual Add bar above.</div>`;
     updateTotals(); return;
@@ -1111,10 +1453,10 @@ function renderCart() {
           `<option${item.foilType===f?" selected":""}>${f}</option>`).join("")}
       </select>
       <div class="qty-control">
-        <button data-action="dec" data-id="${item.rowId}">−</button>
+        <button data-action="dec" data-id="${item.rowId}" aria-label="Decrease quantity">−</button>
         <span class="qty-val">${item.qty}</span>
-        <button data-action="inc" data-id="${item.rowId}">+</button>
-        <button class="btn-remove" data-action="remove" data-id="${item.rowId}" title="Remove">
+        <button data-action="inc" data-id="${item.rowId}" aria-label="Increase quantity">+</button>
+        <button class="btn-remove" data-action="remove" data-id="${item.rowId}" title="Remove" aria-label="Remove ${esc(item.name)} from cart">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
                style="pointer-events:none">
@@ -1134,6 +1476,7 @@ function renderCart() {
       </div>
     </div>`;
   }).join("");
+  if (el.clearCartBtn) el.clearCartBtn.style.display = state.cart.length ? "" : "none";
   updateTotals();
 }
 
@@ -1160,7 +1503,24 @@ el.cartList.addEventListener("click", e => {
   if (idx === -1) return;
   if (action === "inc")    { state.cart[idx].qty += 1; persistCart(); renderCart(); }
   if (action === "dec")    { state.cart[idx].qty -= 1; if (state.cart[idx].qty <= 0) state.cart.splice(idx,1); persistCart(); renderCart(); }
-  if (action === "remove") { state.cart.splice(idx,1); persistCart(); renderCart(); }
+  if (action === "remove") {
+    const removed = state.cart.splice(idx, 1)[0];
+    persistCart();
+    renderCart();
+    const toast = document.createElement("div");
+    toast.className = "undo-toast";
+    toast.innerHTML = `Removed <strong>${removed.name}</strong> — <button class="undo-toast-btn">Undo</button>`;
+    el.cartList.prepend(toast);
+    const timer = setTimeout(() => toast.remove(), 4000);
+    toast.querySelector(".undo-toast-btn").addEventListener("click", () => {
+      clearTimeout(timer);
+      toast.remove();
+      state.cart.splice(idx, 0, removed);
+      persistCart();
+      renderCart();
+    });
+    return;
+  }
   if (action === "verify") { openVerifyModal(rowId); }
 });
 el.cartList.addEventListener("change", e => {
@@ -1173,7 +1533,19 @@ el.cartList.addEventListener("change", e => {
   persistCart();
   renderCart();
 });
-el.creditInput.addEventListener("input", updateTotals);
+// Apply credit when the user commits the value (blur or Enter), not on every keystroke.
+// This prevents the totals from recalculating mid-entry (e.g. while typing "1.5" the
+// display would flash through "$1.00", "$1.00", "$1.50" as digits are entered).
+el.creditInput.addEventListener("focus",  () => { el.creditInput.select(); });
+el.creditInput.addEventListener("change", () => {
+  // Normalise to a valid non-negative number; fall back to 0.00 on garbage input.
+  const v = parseFloat(el.creditInput.value);
+  el.creditInput.value = isNaN(v) || v < 0 ? "0.00" : v.toFixed(2);
+  updateTotals();
+});
+el.creditInput.addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); el.creditInput.blur(); }
+});
 el.taxInput.addEventListener("input", updateTotals);
 
 /* ── Verify Flagged Card Modal ──────────────────────────────────── */
@@ -1186,10 +1558,12 @@ function openVerifyModal(rowId) {
   el.verifyName.value = row?.name || "";
   el.verifyFoil.value = row?.foilType || "Normal";
   el.verifyModal.classList.add("open");
+  _verifyTrapCleanup = trapFocus(el.verifyModal);
   runVerifyLookup();
 }
 function closeVerifyModal() {
   el.verifyModal.classList.remove("open");
+  if (_verifyTrapCleanup) { _verifyTrapCleanup(); _verifyTrapCleanup = null; }
   state.verifyingRowId = null;
 }
 async function runVerifyLookup() {
@@ -1239,6 +1613,31 @@ el.verifyResults.addEventListener("click", e => {
 });
 
 /* ── Checkout pipeline ──────────────────────────────────────────── */
+function showConfirmModal(bodyHtml) {
+  return new Promise(resolve => {
+    document.getElementById("confirm-modal-body").innerHTML = bodyHtml;
+    const backdrop = document.getElementById("confirm-modal");
+    const proceedBtn = document.getElementById("confirm-proceed-btn");
+    const cancelBtn  = document.getElementById("confirm-cancel-btn");
+    backdrop.classList.add("open");
+    const _confirmTrapCleanup = trapFocus(backdrop);
+    function cleanup(result) {
+      backdrop.classList.remove("open");
+      _confirmTrapCleanup();
+      proceedBtn.removeEventListener("click", onProceed);
+      cancelBtn.removeEventListener("click", onCancel);
+      backdrop.removeEventListener("click", onBackdrop);
+      resolve(result);
+    }
+    function onProceed()  { cleanup(true); }
+    function onCancel()   { cleanup(false); }
+    function onBackdrop(e) { if (e.target === backdrop) cleanup(false); }
+    proceedBtn.addEventListener("click", onProceed);
+    cancelBtn.addEventListener("click", onCancel);
+    backdrop.addEventListener("click", onBackdrop);
+  });
+}
+
 function setStep(el_, mode, label) {
   el_.classList.remove("running","done","error");
   if (mode) el_.classList.add(mode);
@@ -1259,15 +1658,24 @@ async function runCheckoutPipeline() {
   const _confirmMsg = _deductCount > 0
     ? `Complete sale?\n\n${_confirmCount} item${_confirmCount === 1 ? "" : "s"} — ${fmt(_confirmSubtotal)}\n\nThis will deduct ${_deductCount} SKU${_deductCount === 1 ? "" : "s"} from your live TCGplayer inventory.`
     : `Complete sale?\n\n${_confirmCount} item${_confirmCount === 1 ? "" : "s"} — ${fmt(_confirmSubtotal)}\n\n(No items are listed in your TCGplayer inventory — no deduction will occur.)`;
-  if (!window.confirm(_confirmMsg)) return;
+  const _bodyHtml = _confirmMsg.replace(/\n\n/g, "<br><br>").replace(/\n/g, "<br>");
+  const _confirmed = await showConfirmModal(_bodyHtml);
+  if (!_confirmed) return;
 
   el.checkoutModal.classList.add("open");
+  _checkoutTrapCleanup = trapFocus(el.checkoutModal);
   el.closeCheckoutX.disabled    = true;
   el.copyCsvBtn.disabled        = true;
   el.finishCheckoutBtn.disabled = true;
   el.checkoutError.classList.remove("visible");
-  el.pipelineStatus.textContent = "Running invisible Seller Portal deduction pipeline…";
+  el.pipelineStatus.textContent = "Processing sale…";
   el.csvPreview.textContent     = "TCGplayer Id,Add to Quantity,TCG Marketplace Price";
+  el.csvPreview.style.display   = "none";   // reset disclosure from any previous run
+  const _csvDisc = document.getElementById("csv-disclosure");
+  if (_csvDisc) {
+    _csvDisc.querySelector("span").textContent = "▶ Audit CSV";
+    _csvDisc.setAttribute("aria-expanded", "false");
+  }
   el.csvRowCount.textContent    = "Preparing…";
   ["step-1","step-2","step-3","step-4"].forEach(id =>
     setStep(document.getElementById(id), "", "Pending"));
@@ -1333,8 +1741,8 @@ async function runCheckoutPipeline() {
     el.pipelineStatus.textContent = deductItems.length
       ? (moveToLiveFailed
           ? "Staged successfully — open TCGplayer Pricing Manager and click Move to Live to finish."
-          : "Sale complete — inventory deducted with live prices preserved.")
-      : "Sale complete — no TCGplayer inventory to deduct (items not listed online).";
+          : "Sale complete. Live listings updated.")
+      : "Sale complete. No live listing changes needed.";
   } catch(err) {
     // Find the last running step and mark it as error
     for (const stepEl of [el.step1,el.step2,el.step3,el.step4]) {
@@ -1371,29 +1779,52 @@ function finishAndClear() {
   chrome.storage.session.remove("posCart").catch(() => {});
   el.creditInput.value = "0.00";
   renderCart();
+  if (_checkoutTrapCleanup) { _checkoutTrapCleanup(); _checkoutTrapCleanup = null; }
   el.checkoutModal.classList.remove("open");
   el.scannerStatus.textContent = "Transaction complete. Cart cleared.";
 }
 
+document.getElementById("csv-disclosure")?.addEventListener("click", () => {
+  const pre = el.csvPreview;
+  const disc = document.getElementById("csv-disclosure");
+  const open = pre.style.display !== "none";
+  pre.style.display = open ? "none" : "";
+  disc.querySelector("span").textContent = open ? "▶ Audit CSV" : "▼ Audit CSV";
+  disc.setAttribute("aria-expanded", String(!open));
+});
+
+el.clearCartBtn?.addEventListener("click", async () => {
+  if (!state.cart.length) return;
+  const total = state.cart.reduce((s, r) => s + r.qty, 0);
+  const ok = await showConfirmModal(
+    `Clear all <strong>${total}</strong> item(s) from the cart?<br><small style="color:var(--muted)">This cannot be undone.</small>`
+  );
+  if (!ok) return;
+  state.cart = [];
+  chrome.storage.session.remove("posCart").catch(() => {});
+  renderCart();
+});
+
 el.checkoutBtn.addEventListener("click", runCheckoutPipeline);
 el.copyCsvBtn.addEventListener("click", copyCsvToClipboard);
 el.finishCheckoutBtn.addEventListener("click", finishAndClear);
-el.closeCheckoutX.addEventListener("click", () => el.checkoutModal.classList.remove("open"));
+el.closeCheckoutX.addEventListener("click", () => {
+  if (_checkoutTrapCleanup) { _checkoutTrapCleanup(); _checkoutTrapCleanup = null; }
+  el.checkoutModal.classList.remove("open");
+});
 
 /* ── Inventory load ─────────────────────────────────────────────── */
 async function loadInventory() {
   try {
-    el.scannerStatus.textContent = "Loading live inventory…";
+    el.inventoryStatus.textContent = "Loading inventory…";
     const csv = await downloadLiveExportCSV();
     inventory = parseLiveExportCSV(csv);
     _priceCache.clear();
-    el.scannerStatus.textContent =
-      `Inventory loaded — ${inventory.size} SKUs. Ready.`;
+    el.inventoryStatus.textContent = `Inventory: ${inventory.size} SKUs loaded`;
     renderCart();   // refresh price/stock badges if cart already has items
   } catch (e) {
     console.warn("[POS] Inventory load failed:", e.message);
-    el.scannerStatus.textContent =
-      "Inventory unavailable — prices will show Market rate. " + e.message;
+    el.inventoryStatus.textContent = "Inventory unavailable — Market prices used";
   }
 }
 
@@ -1428,7 +1859,7 @@ async function loadInventory() {
     loadInventory();
   } else {
     batchOptions = MTG_DEFAULT_OPTIONS;
-    el.scannerStatus.textContent = "Session expired — please log into TCGplayer.";
+    el.inventoryStatus.textContent = "Session expired — please log into TCGplayer.";
   }
 
   renderQueue();

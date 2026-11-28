@@ -61,6 +61,86 @@ async function storeFetch(path, opts = {}) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════
+   SCRYFALL  (api.scryfall.com) — MTG card identity lookup
+   ═══════════════════════════════════════════════════════════════════ */
+
+/**
+ * Look up a single MTG card by Scryfall set code + collector number.
+ * Returns the raw Scryfall card object on success, null on any error
+ * (unknown set/number, network failure, rate-limit, …).
+ *
+ * Useful fields on the returned object:
+ *   .name            — canonical card name (DFC: "Front // Back")
+ *   .collector_number — exact collector number string (may contain letters)
+ *   .set             — set code, lowercase ("2xm")
+ *   .set_name        — full set name ("Double Masters 2022")
+ *   .image_uris      — {small, normal, large, …}  (absent for DFCs — use card_faces)
+ *   .card_faces      — [{name, image_uris}, …] for DFCs / MDFCs / Adventures
+ *   .prices          — {usd, usd_foil, …} TCGplayer market price (may be null)
+ *   .layout          — "normal" | "transform" | "modal_dfc" | "adventure" | …
+ */
+export async function scryfallCardLookup(setCode, collectorNumber) {
+  if (!setCode || !collectorNumber) return null;
+  const set = setCode.toLowerCase().trim();
+  const num = collectorNumber.toString().trim();
+  try {
+    const r = await fetch(
+      `https://api.scryfall.com/cards/${encodeURIComponent(set)}/${encodeURIComponent(num)}`,
+      { headers: { Accept: "application/json" } }
+    );
+    if (!r.ok) return null;
+    return await r.json();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Extract the best available card-art image URL from a Scryfall card object.
+ * Prefers the front face of DFCs.  Returns "" if no image is available.
+ * The normal-size image (488 × 680 px) is used to match TCGplayer quality.
+ */
+/**
+ * Search the Scryfall card catalog and return an array of card objects.
+ *
+ * Always requests unique=prints so every distinct printing is returned —
+ * without this the API collapses all printings to a single result per Oracle
+ * name, which means a search for !"Forest" yields only one Forest regardless
+ * of how many sets it has appeared in, making set/collector-number matching
+ * impossible.
+ *
+ * The first page (up to 175 results) is returned.  Pagination is not followed
+ * because the caller only needs images for the ≤25 results already shown.
+ *
+ * Returns [] on any error (network failure, 404, rate-limit, …).
+ *
+ * @param {string} query  - Scryfall search syntax, e.g. '!"Lightning Bolt"'
+ */
+export async function scryfallSearch(query) {
+  if (!query) return [];
+  try {
+    const url = new URL("https://api.scryfall.com/cards/search");
+    url.searchParams.set("q",      query);
+    url.searchParams.set("unique", "prints");   // every distinct printing, not one per name
+    url.searchParams.set("order",  "released"); // newest first so stale images aren't picked
+    const r = await fetch(url.toString(), { headers: { Accept: "application/json" } });
+    if (!r.ok) return [];
+    const data = await r.json();
+    return data.data ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export function scryfallImageUrl(sfCard) {
+  if (!sfCard) return "";
+  if (sfCard.image_uris)                return sfCard.image_uris.normal ?? "";
+  if (sfCard.card_faces?.[0]?.image_uris)
+    return sfCard.card_faces[0].image_uris.normal ?? "";
+  return "";
+}
+
+/* ═══════════════════════════════════════════════════════════════════
    SCAN & IDENTIFY  (ql-api.tcgplayer.com)
    ═══════════════════════════════════════════════════════════════════ */
 
@@ -140,8 +220,15 @@ export async function searchSellerInventory(cardName, cardNum = "",
       ? rawNum.split("/")[0]                 // 71/99    → 71
       : rawNum;
 
-  // SearchValue = bare number + card name, space-separated, both optional.
-  const searchValue = [bareNum, cardName.trim()].filter(Boolean).join(" ");
+  // SearchValue = number token + card name, space-separated, both optional.
+  // For dash-format numbers (e.g. "OP15-092") we include the full raw number
+  // rather than just the bare part ("092"), because TCGplayer product names
+  // embed the full number as a suffix ("Monkey D. Luffy - OP15-092") and the
+  // catalog full-text search will scope the results to that specific set.
+  // Using only "092" would return any card numbered 092 across all OP sets and
+  // the first 25 results might not include the target.
+  const numToken    = rawNum.includes("-") ? rawNum : bareNum;
+  const searchValue = [numToken, cardName.trim()].filter(Boolean).join(" ");
 
   const data = await storeFetch("/admin/product/searchcatalog", {
     method:  "POST",
@@ -175,10 +262,21 @@ export async function searchSellerInventory(cardName, cardNum = "",
   if (rawNum) {
     const rawUpper  = rawNum.toUpperCase();
     const bareUpper = bareNum.toUpperCase();
+    // Strip leading zeros for comparison so "284" matches "0284" and vice-versa.
+    // TCGplayer product names embed zero-padded numbers ("Island (0284)") but the
+    // Number field on the returned product may be non-padded ("284") or vice-versa.
+    const normN = s => s.replace(/^0+/, "") || "0";
+    // When the query already contains a "/" (e.g. "134/182"), the user is specifying
+    // the full set-size notation and wants only that exact number.  Skip the
+    // base-only match that would otherwise also return "134/165", "134/191", etc.
+    const queryHasSlash = rawNum.includes("/");
     products = products.filter(p => {
       const pNum  = (p.Number || p.number || "").toUpperCase();
       const pBase = pNum.includes("/") ? pNum.split("/")[0] : pNum;
-      return pNum === rawUpper || pNum === bareUpper || pBase === bareUpper;
+      return pNum === rawUpper
+          || normN(pNum)  === normN(rawUpper)
+          || normN(pNum)  === normN(bareUpper)
+          || (!queryHasSlash && normN(pBase) === normN(bareUpper));
     });
   }
 
@@ -508,11 +606,12 @@ export function parseLiveExportCSV(csvText) {
   // If none of the dedicated quantity columns exist, fall back to "TCG Market" which
   // in the standard Mass Entry export holds the current in-stock count.
   const iQtyFallback = iQty < 0 ? headers.indexOf("TCG Market") : -1;
-  const iPrice     = headers.indexOf("TCG Marketplace Price");
-  const iSetName   = headers.indexOf("Set Name");
-  const iProduct   = headers.indexOf("Product Name");
-  const iNumber    = headers.indexOf("Number");
-  const iCondition = headers.indexOf("Condition");   // "Near Mint Holofoil" combined
+  const iPrice       = headers.indexOf("TCG Marketplace Price");
+  const iSetName     = headers.indexOf("Set Name");
+  const iProduct     = headers.indexOf("Product Name");
+  const iNumber      = headers.indexOf("Number");
+  const iCondition   = headers.indexOf("Condition");   // "Near Mint Holofoil" combined
+  const iProductLine = headers.indexOf("Product Line");
 
   if (iId === -1) {
     console.warn("[POS] Live Export CSV header not recognised:", headers.slice(0, 5));
@@ -555,10 +654,12 @@ export function parseLiveExportCSV(csvText) {
         }
         const cardName = (parenIdx > 0 ? productName.slice(0, parenIdx) : productName).trim();
 
+        const productLine = iProductLine >= 0 ? (cols[iProductLine] ?? "").trim() : "";
+
         // Keys are stored lowercase so lookups are case-insensitive.
         // Store original-case metadata so searchInventoryMap can reconstruct card objects.
         const secKey = `${cardName}|${number}|${condition}|${foilType}`.toLowerCase();
-        map.set(secKey, { qty, price, skuId: parseInt(id, 10), cardName, number, condition, foilType, setName });
+        map.set(secKey, { qty, price, skuId: parseInt(id, 10), cardName, number, condition, foilType, setName, productLine });
       }
     }
   }
@@ -584,10 +685,11 @@ export function parseLiveExportCSV(csvText) {
  * @param {string} setCode  - optional set abbreviation, e.g. "IKO"
  * @returns {Array} unique product objects (one per product/number)
  */
-export function searchInventoryMap(invMap, cardNum = "", cardName = "", setCode = "", isToken = false) {
+export function searchInventoryMap(invMap, cardNum = "", cardName = "", setCode = "", isToken = false, productLineName = "") {
   const numQ  = cardNum.trim().toLowerCase();
   const nameQ = cardName.trim().toLowerCase();
   const setQ  = setCode.trim().toLowerCase();
+  const plQ   = productLineName.trim().toLowerCase();
   if (!numQ && !nameQ) return [];
 
   // Collect unique in-stock entries keyed by "name|number|foilType" so that
@@ -602,6 +704,11 @@ export function searchInventoryMap(invMap, cardNum = "", cardName = "", setCode 
     const parts = key.split("|");
     if (parts.length < 4) continue;
     const [kName, kNum, , kFoil] = parts;   // already lowercase
+
+    // Filter to the active product line when the inventory entry carries that field.
+    // Entries parsed from older exports without a "Product Line" column have an empty
+    // productLine string and are not filtered out (safe fallback).
+    if (plQ && val.productLine && val.productLine.toLowerCase() !== plQ) continue;
 
     // All supplied criteria must match.
     if (numQ) {

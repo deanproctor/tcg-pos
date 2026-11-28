@@ -1,0 +1,4 @@
+# Python dependencies for the functional test suite
+# Install with: pip install -r requirements.txt
+
+websocket-client>=1.6.0

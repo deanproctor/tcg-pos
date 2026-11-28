@@ -1,0 +1,23 @@
+{
+  "name": "tcgplayer-invisible-pos",
+  "version": "0.1.1",
+  "private": true,
+  "description": "Full-screen POS terminal for TCGplayer sellers — camera scanning, manual search, and automatic inventory deduction via the live Seller Portal session.",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "lint": "eslint background.js pos.js tcgApi.js",
+    "lint:fix": "eslint background.js pos.js tcgApi.js --fix",
+    "test": "python3 tests/pos_functional_tests.py",
+    "test:group": "python3 tests/pos_functional_tests.py --filter",
+    "test:list": "python3 tests/pos_functional_tests.py --list",
+    "pack": "mkdir -p dist && zip -r dist/tcg-pos-$npm_package_version.zip manifest.json background.js pos.html pos.js tcgApi.js icons/ -x '*.DS_Store'"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.19.0",
+    "eslint": "^9.19.0",
+    "globals": "^15.14.0"
+  }
+}

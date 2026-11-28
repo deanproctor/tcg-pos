@@ -17,11 +17,8 @@
  * Images are uploaded via pre-signed S3 URLs returned by add-upload-items.
  */
 
-"use strict";
-
 const QL_BASE    = "https://ql-api.tcgplayer.com";
 const STORE_BASE = "https://store.tcgplayer.com";
-const STORE_HOST = "https://store.tcgplayer.com";   // root (no /admin) for SignalR paths
 
 /* ── Low-level helpers ───────────────────────────────────────────── */
 
@@ -105,40 +102,145 @@ export async function getProductSkus(productId) {
 }
 
 /**
- * Searches the TCGplayer product catalog for a given product line.
+ * Searches the seller's own inventory via the Pricing Manager backend.
  * Used for manual card lookup in non-MTG product lines (e.g. ONE = id 4).
  *
- * GET /catalog/products?productLineId={id}&setAbbreviation={set}
- *                       &cardNumber={num}&productName={name}&limit={n}
+ * POST store.tcgplayer.com/admin/pricing/productsearch
+ *   model[ProductName]     = cardName
+ *   model[SetName]         = setCode   (set abbreviation or name)
+ *   model[CardNumber]      = cardNum
+ *   model[ProductLineName] = productLineName  ("One Piece Card Game", etc.)
+ *   type                   = "Pricing"
  *
  * Returns a normalised array of card result objects compatible with the
  * shape returned by searchScryfall() in pos.js.
- *
- * NOTE: The printingId values in the returned SKU data are product-line
- * specific. Build the printId→name map from getProductLineVariants() at
- * runtime rather than hard-coding them here.
  */
-export async function searchProductCatalog(setCode, cardNum, cardName, productLineId = 4, limit = 12) {
-  const params = new URLSearchParams({ limit: String(limit), productLineId: String(productLineId) });
-  if (setCode?.trim()) params.set("setAbbreviation", setCode.trim().toUpperCase());
-  if (cardNum?.trim())  params.set("cardNumber",      cardNum.trim());
-  if (cardName?.trim()) params.set("productName",     cardName.trim());
 
-  const data    = await qlFetch(`/catalog/products?${params}`);
-  const results = data?.results ?? (Array.isArray(data) ? data : []);
+/**
+ * Searches the TCGplayer catalog via the seller portal's catalog search endpoint.
+ * Used for manual card lookup in non-MTG product lines (e.g. ONE = categoryId 68).
+ *
+ * POST /admin/product/searchcatalog
+ *   { SearchOptions: { SearchValue, CategoryId, OnlyMyInventory, ... } }
+ *
+ * SearchValue matches product names (not card-number facets).
+ * ONE product names include the bare number in parens: "Shiki (047)",
+ * so searching "047" works; the full "OP17-047" does not.
+ */
+export async function searchSellerInventory(cardName, cardNum = "",
+                                            categoryId = 68, limit = 25) {
+  // Normalise the card number for the catalog search query:
+  //   • "OP17-047" (One Piece dash format) → "047" (part after last dash)
+  //   • "71/99"    (Pokémon set notation)  → "71"  (part before the slash)
+  // The full rawNum is kept for filtering after results come back.
+  const rawNum  = cardNum.trim();
+  const bareNum = rawNum.includes("-")
+    ? rawNum.split("-").slice(1).join("-")   // OP17-047 → 047
+    : rawNum.includes("/")
+      ? rawNum.split("/")[0]                 // 71/99    → 71
+      : rawNum;
 
-  return results.slice(0, limit).map(r => ({
-    name:        r.name        || r.productName || "Unknown",
-    set:         (r.setAbbreviation || r.set || "").toUpperCase(),
-    setName:     r.setName     || r.set         || "",
-    num:         r.cardNumber  || r.number       || "0",
-    tcgplayerId: r.productId   || r.id           || null,
-    baseSku:     0,
-    marketPrice: r.marketPrice || r.price        || 1.00,
-    img:         r.imageUrl    || r.imageUri     ||
-                 `https://placehold.co/96x134/1c212e/94a3b8?text=${encodeURIComponent(
-                   (r.setAbbreviation || "ONE").toUpperCase())}`
-  }));
+  // SearchValue = bare number + card name, space-separated, both optional.
+  const searchValue = [bareNum, cardName.trim()].filter(Boolean).join(" ");
+
+  const data = await storeFetch("/admin/product/searchcatalog", {
+    method:  "POST",
+    headers: { "Content-Type": "application/json; charset=UTF-8" },
+    body: JSON.stringify({
+      SearchOptions: {
+        SearchValue:     searchValue,
+        OnlyMyInventory: false,
+        ListingType:     "AllListings",
+        SortColumn:      "GameName",
+        SortDirection:   "ASC",
+        PageIndex:       1,
+        ItemsPerPage:    String(limit),
+        CategoryId:      String(categoryId),
+        SetNameId:       "0",
+        Rarity:          "0",
+        IsSealed:        ""
+      }
+    })
+  });
+
+  let products = data?.products ?? data?.Products ??
+                 data?.results  ?? (Array.isArray(data) ? data : []);
+
+  // Filter to the supplied card number when present.
+  // We accept three forms so that Pokémon "71/99" queries work regardless of
+  // whether TCGplayer stores the number as "71/99" or bare "71":
+  //   1. exact match of rawNum  ("71/99" == "71/99", or "OP17-047" == "OP17-047")
+  //   2. exact match of bareNum ("71" matches a product whose Number is "71")
+  //   3. the product's own base (before "/") matches bareNum ("71/99" matches query "71")
+  if (rawNum) {
+    const rawUpper  = rawNum.toUpperCase();
+    const bareUpper = bareNum.toUpperCase();
+    products = products.filter(p => {
+      const pNum  = (p.Number || p.number || "").toUpperCase();
+      const pBase = pNum.includes("/") ? pNum.split("/")[0] : pNum;
+      return pNum === rawUpper || pNum === bareUpper || pBase === bareUpper;
+    });
+  }
+
+  return products.slice(0, limit).map(p => {
+    // "Number" contains the full card number, e.g. "OP17-047" or "46/83"
+    const fullNum = p.Number || p.number || "";
+    const dash    = fullNum.lastIndexOf("-");
+    const setAbbr = dash > 0
+      ? fullNum.slice(0, dash).toUpperCase()
+      : (p.SetName || "").slice(0, 4).toUpperCase();
+
+    // Some TCGplayer product names embed the number: "Golem ex - 076/165"
+    // Strip any " - {number}" suffix so the name matches the CSV "Product Name" column.
+    let productName = p.ProductName || "Unknown";
+    if (fullNum && productName.endsWith(` - ${fullNum}`)) {
+      productName = productName.slice(0, productName.length - fullNum.length - 3).trim();
+    }
+
+    return {
+      name:        productName,
+      set:         setAbbr,
+      setName:     p.SetName      || "",
+      num:         fullNum,
+      tcgplayerId: p.ProductId    || null,
+      baseSku:     0,
+      marketPrice: +(p.Price || p.MarketPrice || 0) || 1.00,
+      img:         p.Image200 || p.Image75 || p.Image400 ||
+                   `https://placehold.co/96x134/1c212e/94a3b8?text=${encodeURIComponent(setAbbr || "PKM")}`,
+      variantTags: tcgplayerVariantTags(productName),
+    };
+  });
+}
+
+/**
+ * Extract variant tags from a TCGplayer product name.
+ * Names encode variants as parenthesised suffixes, e.g.:
+ *   "Sauron, the Dark Lord (Borderless) (Surge Foil)"
+ *   "Relic of Sauron (Extended Art)"
+ *   "Forest (Showcase Scrolls)"
+ */
+export function tcgplayerVariantTags(productName) {
+  const tags = [];
+  // Extract all (...) groups
+  const parens = [...productName.matchAll(/\(([^)]+)\)/g)].map(m => m[1].trim());
+  for (const p of parens) {
+    const pl = p.toLowerCase();
+    if (pl.includes("surge foil"))     tags.push("Surge Foil");
+    else if (pl.includes("etched"))    tags.push("Etched Foil");
+    else if (pl.includes("foil"))      tags.push("Foil");
+    else if (pl.includes("extended art"))   tags.push("Extended Art");
+    else if (pl.includes("showcase"))       tags.push("Showcase");
+    else if (pl.includes("borderless"))     tags.push("Borderless");
+    else if (pl.includes("alternate art"))  tags.push("Alternate Art");
+    else if (pl.includes("serial"))         tags.push("Serialized");
+    else if (pl.includes("thick stock") || pl.includes("display commander")) { /* skip non-visual */ }
+    else if (pl.includes("gold-stamped"))   tags.push("Gold-Stamped");
+    else if (pl.includes("prerelease"))     tags.push("Prerelease");
+    else if (pl.includes("promo"))          tags.push("Promo");
+    // ignore number-only parens like (46) or (074/165)
+    else if (!/^\d/.test(p))                tags.push(p);  // unknown variant — show as-is
+  }
+  return tags;
 }
 
 /**
@@ -282,62 +384,6 @@ export async function listScanBatches({ pageIndex = 0, pageSize = 25 } = {}) {
   });
 }
 
-/**
- * Full webcam-to-cart pipeline:
- *   1. Create batch
- *   2. Get upload URLs
- *   3. Upload all frames to S3
- *   4. Poll until Roca Vision finishes (or timeout)
- *   5. Return matched items
- *
- * onProgress(step, detail) is called at each stage.
- * Returns: { batchId, matched: [item, …], unidentified: [item, …] }
- */
-export async function runScanPipeline(files, { productLineId = 1, options = [], onProgress = () => {} } = {}) {
-  // Step 1 — create batch
-  onProgress("create", { total: files.length });
-  const batch = await createScanBatch({ productLineId, options });
-  if (!batch.id) throw new Error("Failed to create scan batch");
-  const batchId = batch.id;
-
-  // Step 2 — get upload URLs
-  onProgress("uploading", { batchId, count: files.length });
-  const { uploadUrls } = await getUploadUrls(batchId, files, options);
-  if (!uploadUrls || !uploadUrls.length) throw new Error("No upload URLs returned");
-
-  // Step 3 — upload files to S3
-  for (let i = 0; i < uploadUrls.length; i++) {
-    await uploadFileToS3(uploadUrls[i].url, files[i]);
-    onProgress("uploaded", { i: i + 1, total: files.length });
-  }
-
-  // Step 4 — poll until done (up to 60 s, 2 s intervals)
-  onProgress("processing", { batchId });
-  const TIMEOUT_MS = 60_000;
-  const POLL_MS    = 2_000;
-  const deadline   = Date.now() + TIMEOUT_MS;
-  let status;
-  while (Date.now() < deadline) {
-    status = await getBatchStatus(batchId);
-    const done = status.totalBatchImportItems > 0 &&
-                 (status.identifiedCount + status.unidentifiedCount) >= status.totalBatchImportItems;
-    if (done) break;
-    await new Promise(r => setTimeout(r, POLL_MS));
-    onProgress("polling", status);
-  }
-
-  // Step 5 — fetch results
-  onProgress("fetching", { batchId });
-  const matchedResp = await getMatchedBatchItems(batchId, { pageSize: 100 });
-  const unidentResp = await getUnidentifiedBatchItems(batchId);
-
-  return {
-    batchId,
-    matched:     matchedResp.results || [],
-    unidentified: unidentResp.results || []
-  };
-}
-
 /* ═══════════════════════════════════════════════════════════════════
    PRICING IMPORT  (store.tcgplayer.com/admin/pricing)
    ═══════════════════════════════════════════════════════════════════ */
@@ -352,10 +398,8 @@ export async function runScanPipeline(files, { productLineId = 1, options = [], 
  * GET /Admin/Pricing/DownloadMyExportCSV?type=Pricing
  */
 export async function downloadLiveExportCSV() {
-  const r = await fetch(
-    `${STORE_BASE}/Admin/Pricing/DownloadMyExportCSV?type=Pricing`,
-    { credentials: "include" }
-  );
+  const url = `${STORE_BASE}/Admin/Pricing/DownloadMyExportCSV?type=Pricing`;
+  const r = await fetch(url, { credentials: "include" });
   if (!r.ok) throw new Error(`Export failed: ${r.status}`);
   return r.text();
 }
@@ -379,36 +423,84 @@ function splitCsvRow(line) {
 }
 
 /**
+ * Known printing suffixes that TCGplayer appends to the Condition column value,
+ * most-specific first (Reverse Holofoil before Holofoil, etc.).
+ * Each entry: [ suffixInCSV, ourFoilTypeName ]
+ */
+const CONDITION_PRINTING_SUFFIXES = [
+  ["Reverse Holofoil",    "Reverse Holofoil"],
+  ["Holofoil",            "Holofoil"],
+  ["Alternate Art",       "Alternate Art"],
+  ["Jolly Roger Foil",    "Jolly Roger Foil"],
+  ["Nontraditional Foil", "Surge Foil"],
+  ["Etched Foil",         "Etched Foil"],
+  ["Foil",                "Foil"],
+];
+
+/**
+ * Splits a combined TCGplayer Condition column value like "Near Mint Holofoil"
+ * into { condition: "Near Mint", foilType: "Holofoil" }.
+ *
+ * TCGplayer's standard export does NOT have a separate Printing column —
+ * the printing is appended to the condition string with a space.
+ */
+function splitConditionPrinting(raw) {
+  for (const [suffix, foilType] of CONDITION_PRINTING_SUFFIXES) {
+    if (raw.endsWith(" " + suffix)) {
+      return { condition: raw.slice(0, raw.length - suffix.length - 1).trim(), foilType };
+    }
+  }
+  return { condition: raw, foilType: "Normal" };
+}
+
+/**
  * Parses the Live Export CSV downloaded from
  * GET /Admin/Pricing/DownloadMyExportCSV?type=Pricing
  *
  * Returns a Map with two kinds of keys:
  *
- *   Numeric SKU key (string)   "116551"           → { qty, price }
+ *   Numeric SKU key (string)   "3084039"          → { qty, price }
  *     Used by scan-pipeline items whose baseSku === productConditionId.
  *
- *   Secondary name key (string) "Forest|347|Near Mint|Normal"  → { qty, price, skuId }
- *     Used by Scryfall-sourced items that only know card name + number.
+ *   Secondary name key (string) "Golem EX|46/83|Near Mint|Holofoil" → { qty, price, skuId }
+ *     Used by catalog-search items (baseSku === 0) that only know card name + number.
  *     Key format: "{cardName}|{number}|{condition}|{foilType}"
- *     foilType is inferred from the Product Name column:
- *       " - Foil"              → "Foil"
- *       " - Etched Foil"       → "Etched Foil"
- *       " - Nontraditional Foil" → "Surge Foil"
- *       (none)                 → "Normal"
+ *
+ *   TCGplayer's standard CSV layout (columns located by header name):
+ *     TCGplayer Id, Product Line, Set Name, Product Name, Title, Number, Rarity,
+ *     Condition,  ← combined "Near Mint Holofoil" — no separate Printing column
+ *     Add to Quantity, TCG Direct Low, TCG Low, TCG Mid, TCG Market,
+ *     TCG Direct Market, TCG Marketplace Price, Photo URL
  *
  * The file header varies, so columns are located by name rather than position.
  */
 export function parseLiveExportCSV(csvText) {
-  const lines = csvText.trim().split(/\r?\n/);
+  const lines = csvText.replace(/^\uFEFF/, "").trim().split(/\r?\n/);
   if (lines.length < 2) return new Map();
 
   const headers    = splitCsvRow(lines[0]).map(h => h.trim());
+
+
   const iId        = headers.indexOf("TCGplayer Id");
-  const iQty       = headers.indexOf("Total Quantity");
+  // Quantity column name varies by export type:
+  //   "Total Quantity"  – Live Export / Pricing export
+  //   "Add to Quantity" – Mass Entry export  (the delta column; stock is in "TCG Market")
+  //   "My Quantity"     – some older export variants
+  const iQty = (() => {
+    for (const name of ["Total Quantity", "My Quantity"]) {
+      const i = headers.indexOf(name);
+      if (i >= 0) return i;
+    }
+    return -1;
+  })();
+  // If none of the dedicated quantity columns exist, fall back to "TCG Market" which
+  // in the standard Mass Entry export holds the current in-stock count.
+  const iQtyFallback = iQty < 0 ? headers.indexOf("TCG Market") : -1;
   const iPrice     = headers.indexOf("TCG Marketplace Price");
+  const iSetName   = headers.indexOf("Set Name");
   const iProduct   = headers.indexOf("Product Name");
   const iNumber    = headers.indexOf("Number");
-  const iCondition = headers.indexOf("Condition");
+  const iCondition = headers.indexOf("Condition");   // "Near Mint Holofoil" combined
 
   if (iId === -1) {
     console.warn("[POS] Live Export CSV header not recognised:", headers.slice(0, 5));
@@ -420,34 +512,122 @@ export function parseLiveExportCSV(csvText) {
     const cols = splitCsvRow(lines[n]);
     const id = (cols[iId] ?? "").trim();
     if (!id) continue;
-    const qty   = iQty   >= 0 ? (parseInt(cols[iQty],   10) || 0) : 0;
+    const qty   = iQty >= 0
+      ? (parseInt(cols[iQty], 10) || 0)
+      : iQtyFallback >= 0
+        ? (parseInt(cols[iQtyFallback], 10) || 0)
+        : 0;
     const price = iPrice >= 0 ? (parseFloat(cols[iPrice]) || 0)   : 0;
 
     // Primary key: numeric SKU string (for scan-pipeline items)
     map.set(id, { qty, price });
 
-    // Secondary key: "cardName|number|condition|foilType" (for Scryfall-sourced items)
+    // Secondary key: "cardName|number|condition|foilType" (for catalog-search items)
     if (iProduct >= 0 && iNumber >= 0 && iCondition >= 0) {
-      const productName = (cols[iProduct]   ?? "").trim();
-      const number      = (cols[iNumber]    ?? "").trim();
-      const condition   = (cols[iCondition] ?? "").trim();
-      if (productName && number && condition) {
-        // Determine foil type from product name suffix
-        let foilType = "Normal";
-        if      (productName.includes(" - Nontraditional Foil")) foilType = "Surge Foil";
-        else if (productName.includes(" - Etched Foil"))         foilType = "Etched Foil";
-        else if (productName.includes(" - Foil"))                foilType = "Foil";
+      const productName  = (cols[iProduct]   ?? "").trim();
+      const setName      = iSetName >= 0 ? (cols[iSetName] ?? "").trim() : "";
+      const number       = (cols[iNumber]    ?? "").trim();
+      const conditionRaw = (cols[iCondition] ?? "").trim();
 
-        // Extract card name: strip " ({number})…" suffix
-        const parenIdx = productName.indexOf(` (${number})`);
+      if (productName && number && conditionRaw) {
+        // The Condition column combines condition + printing, e.g. "Near Mint Holofoil"
+        const { condition, foilType } = splitConditionPrinting(conditionRaw);
+
+        // ── Card name extraction ───────────────────────────────────
+        // The Product Name column contains just the bare name ("Golem EX"),
+        // not "Golem EX (46/83)" — so no stripping is needed.  But handle the
+        // case where it does include a parenthesised number, just in case.
+        let parenIdx = productName.indexOf(` (${number})`);
+        if (parenIdx < 0 && !number.includes("/")) {
+          parenIdx = productName.indexOf(` (${number}/`);
+        }
         const cardName = (parenIdx > 0 ? productName.slice(0, parenIdx) : productName).trim();
 
-        const secKey = `${cardName}|${number}|${condition}|${foilType}`;
-        map.set(secKey, { qty, price, skuId: parseInt(id, 10) });
+        // Keys are stored lowercase so lookups are case-insensitive.
+        // Store original-case metadata so searchInventoryMap can reconstruct card objects.
+        const secKey = `${cardName}|${number}|${condition}|${foilType}`.toLowerCase();
+        map.set(secKey, { qty, price, skuId: parseInt(id, 10), cardName, number, condition, foilType, setName });
       }
     }
   }
   return map;
+}
+
+/**
+ * Scans the inventory map for entries whose number or name match the query,
+ * returning synthetic card objects suitable for the search-results tray.
+ *
+ * Matching rules:
+ *   - cardNum:  matches if the inventory number equals numQ, starts with "numQ/",
+ *               or the part before "/" equals numQ.
+ *   - cardName: case-insensitive substring match — "beast" matches "Beast Token".
+ *               Use setCode to narrow results when the name is broad.
+ *   - setCode:  when provided, only entries whose setName contains the code
+ *               (case-insensitive) are returned.
+ *   - A result must satisfy ALL supplied criteria (AND, not OR).
+ *
+ * @param {Map}    invMap   - the map returned by parseLiveExportCSV
+ * @param {string} cardNum  - raw card number typed by the user, e.g. "46/83"
+ * @param {string} cardName - card name typed by the user (may be empty)
+ * @param {string} setCode  - optional set abbreviation, e.g. "IKO"
+ * @returns {Array} unique product objects (one per product/number)
+ */
+export function searchInventoryMap(invMap, cardNum = "", cardName = "", setCode = "", isToken = false) {
+  const numQ  = cardNum.trim().toLowerCase();
+  const nameQ = cardName.trim().toLowerCase();
+  const setQ  = setCode.trim().toLowerCase();
+  if (!numQ && !nameQ) return [];
+
+  // Collect unique in-stock entries keyed by "name|number|foilType" so that
+  // different printings of the same card (nonfoil vs surge foil) each get their
+  // own result row.  Condition is NOT part of the key — the user picks it from
+  // the dropdown, so we show the highest-qty entry for each name+num+foilType.
+  const seen = new Map();   // "name|num|foilType" → best matching inv entry
+  for (const [key, val] of invMap) {
+    // Secondary keys look like "golem ex|46/83|near mint|holofoil"
+    // Primary keys are bare numeric strings — skip them.
+    if (!/\|/.test(key)) continue;
+    const parts = key.split("|");
+    if (parts.length < 4) continue;
+    const [kName, kNum, , kFoil] = parts;   // already lowercase
+
+    // All supplied criteria must match.
+    if (numQ) {
+      const numMatch = kNum === numQ || kNum.startsWith(numQ + "/") || kNum.split("/")[0] === numQ;
+      if (!numMatch) continue;
+    }
+    if (nameQ && !kName.includes(nameQ)) continue;
+    // In token mode only return entries whose product name contains "token".
+    if (isToken && !kName.includes("token")) continue;
+    if (setQ) {
+      const sn = (val.setName || "").toLowerCase();
+      if (!sn.includes(setQ)) continue;
+    }
+
+    const productKey = `${kName}|${kNum}|${kFoil}`;
+    // Keep the entry with the highest qty for each unique name+num+foilType.
+    if (!seen.has(productKey) || val.qty > seen.get(productKey).qty) {
+      seen.set(productKey, val);
+    }
+  }
+
+  return [...seen.values()]
+    .filter(val => val.qty > 0)   // only show products actually in stock
+    .map(val => ({
+      name:          val.cardName,
+      num:           val.number,
+      set:           val.number.includes("-")
+                       ? val.number.slice(0, val.number.lastIndexOf("-")).toUpperCase()
+                       : val.number.split("/")[0],
+      setName:       val.setName || "",
+      tcgplayerId:   null,
+      baseSku:       0,
+      marketPrice:   val.price || 1.00,
+      img:           `https://placehold.co/96x134/1c212e/94a3b8?text=${encodeURIComponent(val.cardName.slice(0,6))}`,
+      fromInventory: true,
+      // foilType from inventory (e.g. "Holofoil", "Foil") is itself a variant tag
+      variantTags:   val.foilType && val.foilType !== "Normal" ? [val.foilType] : [],
+    }));
 }
 
 /**
@@ -566,15 +746,18 @@ async function getPricingHubConnectionId() {
   // [negotiateUrl, startBase]  — tried in order
   const candidates = [
     // Correct path discovered from the pricing manager page bundle
-    [`${STORE_HOST}/${HUB_PATH}/negotiate?clientProtocol=1.5&connectionData=${cdEnc}`, `${STORE_HOST}/${HUB_PATH}`],
+    [`${STORE_BASE}/${HUB_PATH}/negotiate?clientProtocol=1.5&connectionData=${cdEnc}`, `${STORE_BASE}/${HUB_PATH}`],
     // Fallbacks in case TCGPlayer moves the hub
-    [`${STORE_HOST}/signalr/negotiate?clientProtocol=1.5&connectionData=${cdEnc}`,     `${STORE_HOST}/signalr`],
+    [`${STORE_BASE}/signalr/negotiate?clientProtocol=1.5&connectionData=${cdEnc}`,     `${STORE_BASE}/signalr`],
   ];
 
+  // Sequential fallback candidates — must try each URL in order and stop on success.
   for (const [negUrl, startBase] of candidates) {
     try {
+      // eslint-disable-next-line no-await-in-loop
       const rNeg = await fetch(negUrl, common);
       if (!rNeg.ok) continue;
+      // eslint-disable-next-line no-await-in-loop
       const neg = await rNeg.json().catch(() => null);
       const connectionId    = neg?.ConnectionId;
       const connectionToken = neg?.ConnectionToken;
@@ -584,6 +767,7 @@ async function getPricingHubConnectionId() {
       const tok      = encodeURIComponent(connectionToken ?? connectionId);
       const startUrl = `${startBase}/start?transport=longPolling&clientProtocol=1.5` +
                        `&connectionToken=${tok}&connectionData=${cdEnc}`;
+      // eslint-disable-next-line no-await-in-loop
       await fetch(startUrl, common).catch(() => { /* best-effort */ });
 
       return connectionId;

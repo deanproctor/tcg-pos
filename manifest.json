@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TCGplayer Invisible POS",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Full-screen POS terminal — reuses live Seller Portal session for Roca Vision scanning and automatic inventory deduction.",
 
   "permissions": ["storage", "tabs", "scripting"],
@@ -26,6 +26,6 @@
 
   "web_accessible_resources": [{
     "resources": ["pos.html", "pos.js", "tcgApi.js"],
-    "matches": ["<all_urls>"]
+    "matches": ["chrome-extension://*/*"]
   }]
 }

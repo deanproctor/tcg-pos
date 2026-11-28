@@ -3,10 +3,10 @@ import {
   getProductLineVariants, buildBatchOptions, MTG_DEFAULT_OPTIONS,
   createScanBatch, getUploadUrls, uploadFileToS3,
   getBatchStatus, getMatchedBatchItems, getUnidentifiedBatchItems,
-  deleteScanBatch, listScanBatches,
+  deleteScanBatch,
   downloadLiveExportCSV, parseLiveExportCSV,
   buildDeductionCSV, runDeductionPipeline,
-  getProductSkus, searchProductCatalog
+  searchSellerInventory, searchInventoryMap,
 } from "./tcgApi.js";
 
 "use strict";
@@ -14,38 +14,73 @@ import {
 /* ── Per-product-line configuration ────────────────────────────── */
 const PRODUCT_LINE_CONFIGS = {
   1: {
-    label:         "MTG",
-    fallback:      "https://placehold.co/96x134/1c212e/94a3b8?text=MTG",
-    foilTypes: {
-      "Normal":      { mult:1.00, skuOff:0  },
-      "Foil":        { mult:1.38, skuOff:10 },
-      "Etched Foil": { mult:1.52, skuOff:20 },
-      "Surge Foil":  { mult:1.75, skuOff:30 }
+    label:            "MTG",
+    qlProductLineId:  1,       // ql-api / Roca Vision product line ID
+    fallback:         "https://placehold.co/96x134/1c212e/94a3b8?text=MTG",
+    // The MTG API collapses Etched/Surge Foil into "Nontraditional Foil", which
+    // is too coarse for per-printing pricing.  overridePrintings:true keeps the
+    // FOIL_TYPES dropdown driven by printingConfig instead of the API list.
+    // PRINT_ID_TO_NAME is still built from the API so SKU lookup works correctly.
+    overridePrintings: true,
+    printingConfig: {
+      "Normal":              { mult:1.00, skuOff:0  },
+      "Foil":                { mult:1.38, skuOff:10 },
+      "Nontraditional Foil": { mult:1.38, skuOff:10 }
     },
-    printIdToName: { 19:"Normal", 20:"Foil", 60:"Etched Foil" },
-    searchMode:    "scryfall",
-    setPlaceholder:"2XM",
-    numPlaceholder:"0046",
-    chips: [
-      { set:"2XM", num:"0046", label:"2XM #0046" },
-      { set:"CMM", num:"84",   label:"CMM #84" },
-      { set:"LTR", num:"246",  label:"LTR #246" },
-      { set:"MH3", num:"242",  label:"MH3 #242" }
-    ]
+    showSetCode:     true,
+    productLineName: "Magic The Gathering TCG",
+    categoryId:      1,
+    setPlaceholder:  "2XM",
+    numPlaceholder:  "0046",
+    chips: []
+  },
+  3: {
+    label:            "PKM",
+    qlProductLineId:  3,
+    fallback:         "https://placehold.co/96x134/1c212e/94a3b8?text=PKM",
+    overridePrintings: false,
+    printingConfig: {
+      "Normal":           { mult:1.00, skuOff:0 },
+      "Reverse Holofoil": { mult:1.50, skuOff:0 },
+      "Holofoil":         { mult:1.75, skuOff:0 }
+    },
+    showSetCode:     true,
+    productLineName: "Pokémon TCG",
+    categoryId:      3,
+    setPlaceholder:  "SVI",
+    numPlaceholder:  "001",
+    chips: []
   },
   4: {
-    label:         "ONE",
-    fallback:      "https://placehold.co/96x134/1c212e/94a3b8?text=ONE",
-    foilTypes: {
-      "Normal":        { mult:1.00, skuOff:0 },
-      // skuOff for Alternate Art is product-line-specific; 0 means the inventory
-      // secondary key (name|num|condition|printing) will be used instead.
-      "Alternate Art": { mult:1.50, skuOff:0 }
+    label:            "ONE",
+    qlProductLineId:  4,
+    fallback:         "https://placehold.co/96x134/1c212e/94a3b8?text=ONE",
+    overridePrintings: false,
+    printingConfig: {
+      "Normal":           { mult:1.00, skuOff:0 },
+      "Alternate Art":    { mult:1.50, skuOff:0 },
+      "Jolly Roger Foil": { mult:1.75, skuOff:0 }
     },
-    printIdToName: {},     // populated at runtime from getProductLineVariants(4)
-    searchMode:    "tcg-catalog",
-    setPlaceholder:"OP01",
-    numPlaceholder:"001",
+    showSetCode:     false,
+    productLineName: "One Piece Card Game",
+    categoryId:      68,
+    setPlaceholder:  "OP01",
+    numPlaceholder:  "001",
+    chips: []
+  },
+  89: {
+    label:            "RFT",
+    qlProductLineId:  null,    // not in Roca Vision ql-api; scanning not supported
+    fallback:         "https://placehold.co/96x134/1c212e/94a3b8?text=RFT",
+    overridePrintings: false,
+    printingConfig: {
+      "Normal": { mult:1.00, skuOff:0 }
+    },
+    showSetCode:     false,
+    productLineName: "Riftbound League of Legends Trading Card Game",
+    categoryId:      89,
+    setPlaceholder:  "",
+    numPlaceholder:  "001",
     chips: []
   }
 };
@@ -58,12 +93,13 @@ const CONDITIONS = {
   "Heavily Played":    { short:"HP",  mult:0.65, skuOff:3  },
   "Damaged":           { short:"DMG", mult:0.50, skuOff:4  }
 };
-// FOIL_TYPES is re-assigned on product-line switch; initialised to MTG.
-let FOIL_TYPES = { ...PRODUCT_LINE_CONFIGS[1].foilTypes };
+// FOIL_TYPES is re-assigned on product-line switch; initialised to MTG fallback.
+let FOIL_TYPES = { ...PRODUCT_LINE_CONFIGS[1].printingConfig };
 const MAX_QUEUE = 20;
 
 function computeSku(baseSku, foilType, condition) {
-  return Number(baseSku) + (FOIL_TYPES[foilType]?.skuOff ?? 0) + (CONDITIONS[condition]?.skuOff ?? 0);
+  if (Number(baseSku) !== 0) return Number(baseSku);
+  return (FOIL_TYPES[foilType]?.skuOff ?? 0) + (CONDITIONS[condition]?.skuOff ?? 0);
 }
 function adjPrice(base, foilType, condition) {
   return Math.max(0.01, +( base * (FOIL_TYPES[foilType]?.mult ?? 1) * (CONDITIONS[condition]?.mult ?? 1) ).toFixed(2));
@@ -73,7 +109,6 @@ function esc(s) {
   return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 }
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
-function normalizeNum(raw) { return String(raw||"").trim().replace(/^0+/,"").toLowerCase(); }
 
 /* ── State ─────────────────────────────────────────────────────── */
 let nextRowId   = 1;
@@ -81,51 +116,14 @@ let sessionOk   = false;
 let productLineId = 1;          // Magic: The Gathering (see PRODUCT_LINE_CONFIGS)
 let activeConfig  = PRODUCT_LINE_CONFIGS[1];
 let batchOptions  = [];         // ql-api batch creation options (fetched at startup)
-let lastBatchId   = null;       // most recent Roca Vision batch, for cleanup
+let pendingBatchIds = [];       // all Roca Vision batch IDs created this session, for cleanup
+let _searchSeq      = 0;        // incremented on each new manual search to cancel stale ones
 let lastCsv       = "";
 // productConditionId (string) → { qty: number, price: number }
 let inventory     = new Map();  // populated from Live Export CSV at startup
 
-/* ── TCGplayer SKU cache ────────────────────────────────────────── */
-// conditionId → condition name (shared across all product lines)
-const COND_ID_TO_NAME = {
-  1: "Near Mint", 2: "Lightly Played", 3: "Moderately Played",
-  4: "Heavily Played", 5: "Damaged"
-};
-// printingId → foilType name — re-assigned on product-line switch via getProductLineVariants()
-let PRINT_ID_TO_NAME = { ...PRODUCT_LINE_CONFIGS[1].printIdToName };
-
-// tcgplayerId (product ID) → Map<"condition|foilType", skuId>
-// null means fetch failed; undefined means not yet attempted
-const skuCache = new Map();
-
-/** Build a Map<"condition|foilType", skuId> from a /catalog/products/{id}/skus response. */
-function buildSkuMap(results) {
-  const map = new Map();
-  for (const r of (results ?? [])) {
-    const condName  = COND_ID_TO_NAME[r.conditionId];
-    const printName = PRINT_ID_TO_NAME[r.printingId];
-    if (condName && printName) map.set(`${condName}|${printName}`, r.skuId);
-  }
-  return map;
-}
-
-/** Fetch and cache all condition/printing SKUs for a product. Returns Map or null on failure. */
-async function fetchSkuMapForProduct(tcgplayerId) {
-  if (!tcgplayerId) return null;
-  if (skuCache.has(tcgplayerId)) return skuCache.get(tcgplayerId);
-  try {
-    const data    = await getProductSkus(tcgplayerId);
-    const results = data?.results ?? (Array.isArray(data) ? data : []);
-    const map     = buildSkuMap(results);
-    skuCache.set(tcgplayerId, map);
-    return map;
-  } catch(e) {
-    console.warn("[POS] getProductSkus failed for product", tcgplayerId, e);
-    skuCache.set(tcgplayerId, null);
-    return null;
-  }
-}
+// resolvePrice cache — keyed by "rowId|condition|foilType", cleared when inventory changes
+const _priceCache = new Map();
 
 const state = {
   cameraActive: false,
@@ -135,6 +133,12 @@ const state = {
   verifyingRowId: null,
   cart: []
 };
+
+function persistCart() {
+  // Strip the flash flag before saving; File objects in state.queue are not in cart.
+  const toSave = state.cart.map(r => ({ ...r, flash: false }));
+  chrome.storage.session.set({ posCart: toSave }).catch(() => {});
+}
 
 /* ── DOM refs ───────────────────────────────────────────────────── */
 const el = {
@@ -197,8 +201,75 @@ const el = {
   copyCsvBtn:        document.getElementById("copy-csv-btn"),
   finishCheckoutBtn: document.getElementById("finish-checkout-btn"),
   chipsContainer:    document.getElementById("chip-container"),
-  manualModeBtn:     document.getElementById("manual-mode-scryfall")
+  manualSetWrap:     document.getElementById("manual-set-wrap"),
+  btnTokenToggle:    document.getElementById("btn-token-toggle"),
+  btnInStockToggle:  document.getElementById("btn-instock-toggle"),
+  verifySetWrap:     document.getElementById("verify-set-wrap")
 };
+
+/* ── Card hover preview ─────────────────────────────────────────────────── */
+{
+  const previewEl  = document.getElementById("card-preview");
+  const previewImg = document.getElementById("card-preview-img");
+
+  // Returns the img element if it is a card thumbnail, otherwise null.
+  function cardImgFromTarget(t) {
+    if (t.tagName !== "IMG") return null;
+    if (t.classList.contains("card-img-fallback")) return t;
+    if (t.closest(".card-art")) return t;
+    return null;
+  }
+
+  // Upgrade to the largest available source resolution.
+  // TCGplayer CDN: try _1000w first; onerror falls back to _400w.
+  function getLargeSrc(src) {
+    if (!src) return src;
+    if (src.includes("tcgplayer-cdn"))     return src.replace(/_\d+w\./, "_1000w.");
+    if (src.includes("cards.scryfall.io")) return src.replace("/small/", "/normal/");
+    return src;
+  }
+
+  function getFallbackSrc(src) {
+    if (!src) return src;
+    if (src.includes("tcgplayer-cdn")) return src.replace(/_\d+w\./, "_400w.");
+    return src;
+  }
+
+  function positionPreview(clientX, clientY) {
+    const pw = 360, ph = 504, margin = 14;
+    const x  = (clientX + margin + pw > window.innerWidth)
+      ? clientX - pw - margin
+      : clientX + margin;
+    const y  = Math.max(8, Math.min(clientY - ph / 2, window.innerHeight - ph - 8));
+    previewEl.style.left = x + "px";
+    previewEl.style.top  = y + "px";
+  }
+
+  previewImg.addEventListener("error", () => {
+    const fb = previewImg.dataset.fallback;
+    if (fb && previewImg.src !== fb) previewImg.src = fb;
+  });
+
+  document.addEventListener("mouseover", e => {
+    const img = cardImgFromTarget(e.target);
+    if (!img || !img.src || img.src.includes("placehold.co")) {
+      previewEl.style.display = "none";
+      return;
+    }
+    previewImg.src           = getLargeSrc(img.src);
+    previewImg.dataset.fallback = getFallbackSrc(img.src);
+    previewEl.style.display  = "block";
+    positionPreview(e.clientX, e.clientY);
+  }, true);
+
+  document.addEventListener("mouseout", e => {
+    if (cardImgFromTarget(e.target)) previewEl.style.display = "none";
+  }, true);
+
+  document.addEventListener("mousemove", e => {
+    if (previewEl.style.display !== "none") positionPreview(e.clientX, e.clientY);
+  });
+}
 
 /* ── Delegated image-error handler (MV3 CSP forbids onerror= attributes) ── */
 document.addEventListener("error", e => {
@@ -208,6 +279,24 @@ document.addEventListener("error", e => {
     e.target.onerror = null; // prevent loops if fallback also fails
   }
 }, true /* capture — error doesn't bubble */);
+
+/* ── Build FOIL_TYPES from product-line variants ────────────────────────── */
+function applyVariants(variants, cfg) {
+  const printOpt = variants?.options?.find(o =>
+    o.title?.toLowerCase() === "printing");
+
+  if (cfg.overridePrintings || !printOpt?.values?.length) {
+    // Use printingConfig directly for FOIL_TYPES (e.g. MTG, where the API
+    // collapses Etched/Surge Foil into "Nontraditional Foil").
+    FOIL_TYPES = { ...cfg.printingConfig };
+  } else {
+    // Build FOIL_TYPES from API printing names; printingConfig supplies mult/skuOff.
+    FOIL_TYPES = {};
+    for (const v of printOpt.values) {
+      FOIL_TYPES[v.description] = cfg.printingConfig?.[v.description] ?? { mult:1.0, skuOff:0 };
+    }
+  }
+}
 
 /* ── Session check ──────────────────────────────────────────────── */
 async function checkSession() {
@@ -224,7 +313,7 @@ async function checkSession() {
     } else {
       throw new Error("empty");
     }
-  } catch (e) {
+  } catch {
     sessionOk = false;
     el.sessionPill.classList.add("expired");
     el.sessionPillTxt.textContent = "Session Expired — Click to Re-Auth";
@@ -240,9 +329,10 @@ el.sessionPill.addEventListener("click", () => {
 
 /** Repopulate both foil-type <select> elements from the active FOIL_TYPES map. */
 function updateFoilSelects() {
-  const opts = Object.keys(FOIL_TYPES).map(f => `<option>${esc(f)}</option>`).join("");
-  el.manualFoil.innerHTML  = opts;
-  el.verifyFoil.innerHTML  = opts;
+  const opts = `<option value="">Any</option>` +
+    Object.keys(FOIL_TYPES).map(f => `<option>${esc(f)}</option>`).join("");
+  el.manualFoil.innerHTML = opts;
+  el.verifyFoil.innerHTML = opts;
 }
 
 /** Rebuild the quick-chip strip from PRODUCT_LINE_CONFIGS[productLineId].chips. */
@@ -269,13 +359,15 @@ async function switchProductLine(newId) {
 
   productLineId = newId;
   activeConfig  = cfg;
-  FOIL_TYPES    = { ...cfg.foilTypes };
 
-  // Update pill label and manual-mode indicator
   el.productLineTxt.textContent = cfg.label;
-  if (el.manualModeBtn) {
-    el.manualModeBtn.textContent = newId === 1 ? "Live Scryfall" : "TCGplayer Catalog";
-  }
+
+  // Show/hide the Set Code field — not used for ONE catalog search
+  const showSet = cfg.showSetCode === true;
+  el.manualSetWrap.style.display = showSet ? "" : "none";
+  el.verifySetWrap.style.display = showSet ? "" : "none";
+  el.manualForm.style.gridTemplateColumns = showSet
+    ? "" : "84px 1fr 118px 140px auto";
 
   // Update set/num placeholders
   el.manualSet.placeholder = cfg.setPlaceholder;
@@ -283,26 +375,25 @@ async function switchProductLine(newId) {
   el.verifySet.placeholder  = cfg.setPlaceholder;
   el.verifyNum.placeholder  = cfg.numPlaceholder;
 
+  // Reload batch options + build FOIL_TYPES/PRINT_ID_TO_NAME from API
+  if (cfg.qlProductLineId != null) {
+    try {
+      const variants = await getProductLineVariants(cfg.qlProductLineId);
+      batchOptions   = buildBatchOptions(variants);
+      applyVariants(variants, cfg);
+    } catch {
+      batchOptions = [];
+      applyVariants(null, cfg);
+    }
+  } else {
+    // No ql-api support (e.g. Riftbound) — skip batch options, use config fallback
+    batchOptions = [];
+    applyVariants(null, cfg);
+  }
+
   updateFoilSelects();
   updateChips();
-
-  // Reload batch options and printing-id map from API
-  try {
-    const variants   = await getProductLineVariants(newId);
-    batchOptions     = buildBatchOptions(variants);
-    // Rebuild PRINT_ID_TO_NAME from the Printing option in variants
-    const printOpt   = variants?.options?.find(o =>
-      o.title?.toLowerCase() === "printing");
-    if (printOpt?.values?.length) {
-      PRINT_ID_TO_NAME = {};
-      for (const v of printOpt.values) PRINT_ID_TO_NAME[v.id] = v.description;
-    } else {
-      PRINT_ID_TO_NAME = { ...cfg.printIdToName };
-    }
-  } catch {
-    batchOptions     = [];
-    PRINT_ID_TO_NAME = { ...cfg.printIdToName };
-  }
+  _priceCache.clear();
 
   // Re-render cart rows so foil-type selects use the new options
   renderCart();
@@ -464,15 +555,22 @@ async function sendBatchToRocaVision() {
     if (hasRealFiles) {
       /* ── LIVE PATH: real ql-api calls ── */
       el.scannerStatus.textContent = "Creating Roca Vision scan batch…";
-      const batch = await createScanBatch({ productLineId, options: batchOptions, name:"POS Scan" });
-      lastBatchId = batch.id;
+      if (activeConfig.qlProductLineId == null) {
+        el.scannerStatus.textContent = `${activeConfig.label} does not support Roca Vision scanning.`;
+        return;
+      }
+      const batch = await createScanBatch({ productLineId: activeConfig.qlProductLineId, options: batchOptions, name:"POS Scan" });
+      pendingBatchIds.push(batch.id);
       el.scannerStatus.textContent = `Batch ${batch.id} created. Uploading frames to S3…`;
 
       const realFiles = frames.map(f => f.file || new File(
         [new Uint8Array(300)], `sim-${f.label}.jpg`, { type:"image/jpeg" }
       ));
       const { uploadUrls } = await getUploadUrls(batch.id, realFiles, batchOptions);
+      // Sequential uploads intentional: shows per-frame progress and avoids
+      // hammering the S3 presigned-URL rate limit.
       for (let i = 0; i < uploadUrls.length; i++) {
+        // eslint-disable-next-line no-await-in-loop
         await uploadFileToS3(uploadUrls[i].url, realFiles[i]);
         el.scannerStatus.textContent = `Uploaded ${i+1}/${realFiles.length} frames…`;
       }
@@ -485,7 +583,9 @@ async function sendBatchToRocaVision() {
       el.scannerStatus.textContent = "Roca Vision processing… (up to 60 s)";
       const uploadedCount = realFiles.length;
       const deadline = Date.now() + 60_000;
+      // Polling loop — sequential awaits are required by design.
       while (Date.now() < deadline) {
+        // eslint-disable-next-line no-await-in-loop
         const status = await getBatchStatus(batch.id);
         const processed = (status.identifiedCount ?? 0) + (status.unidentifiedCount ?? 0);
         // Use totalBatchImportItems when > 0 (Import flow); fall back to uploadedCount.
@@ -496,6 +596,7 @@ async function sendBatchToRocaVision() {
         el.scannerStatus.textContent =
           `Roca Vision processing… ${processed}/${total} (up to 60 s)`;
         if (done) break;
+        // eslint-disable-next-line no-await-in-loop
         await sleep(2000);
       }
 
@@ -504,9 +605,6 @@ async function sendBatchToRocaVision() {
       const unidentifiedResp = await getUnidentifiedBatchItems(batch.id);
       const matched      = matchedResp.results    || [];
       const unidentified = unidentifiedResp.results || [];
-
-      // Log the first raw item so we can verify the field names
-      if (matched.length) console.log("[POS matched item]", JSON.stringify(matched[0], null, 2));
 
       // Add matched items to cart.
       // Response is FLAT — no activeSku nesting. All fields are top-level.
@@ -521,6 +619,7 @@ async function sendBatchToRocaVision() {
           set:          item.setAbbreviation || item.setCode  || "???",
           num:          item.cardNumber  || item.collectorsNumber || item.number || "0",
           baseSku:      item.productConditionId || 0,
+          tcgplayerId:  item.productId   || item.productCatalogId || item.catalogProductId || null,
           marketPrice:  item.marketPrice || item.pricing      || 0,
           img:          item.imageUrl    || item.image        || "",
           condition:    item.condition   || "Near Mint",
@@ -536,7 +635,7 @@ async function sendBatchToRocaVision() {
       }
 
       // Add unidentified as flagged placeholders
-      for (const item of unidentified) {
+      for (const _item of unidentified) {
         const row = {
           rowId: nextRowId++,
           name: "⚠ Unidentified Card",
@@ -554,6 +653,7 @@ async function sendBatchToRocaVision() {
       state.isScanningBatch = false;
       el.sendBatchBtn.textContent = "Send Batch to Scan & Identify";
       renderQueue();
+      persistCart();
       renderCart();
       setTimeout(() => {
         state.cart.forEach(r => { if (newIds.includes(r.rowId)) r.flash = false; });
@@ -625,43 +725,21 @@ window.addEventListener("keydown", e => {
   captureFrame();
 });
 
-/* ── Scryfall manual lookup ─────────────────────────────────────── */
-async function searchScryfall(setCode, cardNum, cardName) {
-  const parts = [];
-  if (setCode.trim()) parts.push(`set:${setCode.trim().toLowerCase()}`);
-  if (cardNum.trim())  parts.push(`cn:${normalizeNum(cardNum)}`);
-  if (cardName.trim()) parts.push(cardName.trim());
-  const q = parts.length ? parts.join(" ") : "is:commander usd>10";
-  const res = await fetch(`https://api.scryfall.com/cards/search?unique=prints&q=${encodeURIComponent(q)}`);
-  if (!res.ok) { if (res.status===404) return []; throw new Error(`Scryfall ${res.status}`); }
-  const data = await res.json();
-  return (data.data||[]).slice(0,12).map(card => {
-    const usd = parseFloat(card.prices?.usd || card.prices?.usd_foil || "1") || 1;
-    const img = card.image_uris?.small || card.card_faces?.[0]?.image_uris?.small ||
-                `https://placehold.co/96x134/1c212e/94a3b8?text=${(card.set||"MTG").toUpperCase()}`;
-    return {
-      name:        card.name,
-      set:         (card.set||"").toUpperCase(),
-      setName:     card.set_name||"",
-      num:         card.collector_number||"0",
-      tcgplayerId: card.tcgplayer_id || null,   // TCGplayer product ID (not SKU)
-      baseSku:     0,                           // 0 = Scryfall item; real SKU resolved via inventory secondary key
-      marketPrice: usd,
-      img
-    };
-  });
-}
-
 function addCardToCartWithFlash(card, foilType, condition) {
+  // If the user left printing/condition as "Any", resolve to the best in-stock
+  // match from inventory, otherwise default to Normal / Near Mint.
+  const resolvedFoil = foilType  || (card.variantTags?.[0]) || "Normal";
+  const resolvedCond = condition || "Near Mint";
   const row = {
     rowId: nextRowId++, ...card,
-    condition, foilType, qty:1, lowConfidence:false, flash:true
+    condition: resolvedCond, foilType: resolvedFoil, qty:1, lowConfidence:false, flash:true
   };
   state.cart.unshift(row);
   const pricing = resolvePrice(row);
   el.manualStatus.textContent =
-    `Added ${card.name} · SKU ${pricing.sku || "(not in inventory)"} · ${fmt(pricing.unitPrice)} ` +
+    `Added ${card.name} · SKU ${(pricing.sku != null && pricing.sku !== 0) ? pricing.sku : "(not in inventory)"} · ${fmt(pricing.unitPrice)} ` +
     `(${pricing.source === "market" ? "Market" : "Seller"})`;
+  persistCart();
   renderCart();
   setTimeout(() => { row.flash = false; renderCart(); }, 1100);
 }
@@ -673,6 +751,8 @@ async function handleManualSubmit(e) {
   const cardName  = el.manualName.value.trim();
   const foilType  = el.manualFoil.value;
   const condition = el.manualCond.value;
+  const isToken   = el.btnTokenToggle.classList.contains("active");
+  const inStockOnly = el.btnInStockToggle.classList.contains("active");
   if (!setCode && !cardNum && !cardName) {
     el.manualStatus.textContent = "Enter Set Code, Card #, or Name.";
     return;
@@ -680,13 +760,110 @@ async function handleManualSubmit(e) {
 
   let results;
   try {
-    if (activeConfig.searchMode === "scryfall") {
-      el.manualStatus.textContent = "Querying Scryfall…";
-      results = await searchScryfall(setCode, cardNum, cardName);
-    } else {
-      el.manualStatus.textContent = "Querying TCGplayer catalog…";
-      results = await searchProductCatalog(setCode, cardNum, cardName, productLineId);
+    el.manualStatus.textContent = "Searching…";
+    const mySeq = ++_searchSeq;  // capture sequence; stale searches exit early
+
+    // Run catalog search and inventory scan in parallel.
+    // All product lines use the TCGplayer catalog API.
+    // Token toggle appends " Token" to the search name so TCGplayer filters to tokens.
+    const searchName = isToken && cardName ? `${cardName} Token` : isToken ? "Token" : cardName;
+    const catalogPromise = searchSellerInventory(searchName, cardNum, activeConfig.categoryId);
+
+    const invPromise = inventory.size > 0
+      ? Promise.resolve(searchInventoryMap(inventory, cardNum, cardName, setCode, isToken))
+      : Promise.resolve([]);
+
+    const [catalogRaw, invRaw] = await Promise.all([catalogPromise, invPromise]);
+    if (_searchSeq !== mySeq) return;  // newer search started; discard stale results
+
+    // Key helpers — defined here so they're available throughout the merge logic.
+    const dedupKey    = c => `${c.name}|${normNum(c.num)}`.toLowerCase();
+    const _invDedupKey = c => `${c.name}|${normNum(c.num)}|${(c.variantTags||[]).join(",")}`.toLowerCase(); // reserved for future variant-aware dedup
+    // firstFaceKey: matches DFC tokens "A // B|4 // 17" → "A|4"
+    const firstFaceKey = c => {
+      const firstName = c.name.includes(" // ") ? c.name.split(" // ")[0].trim() : c.name;
+      const firstNum  = c.num.includes(" // ")  ? c.num.split(" // ")[0].trim()  : c.num;
+      return `${firstName}|${bareNum(firstNum)}`.toLowerCase();
+    };
+    // baseNameKey: strips variant parens from name and ★ from num for loose matching
+    // e.g. "Sanguinary Priest (Surge Foil)|53" → "sanguinary priest|53"
+    //      "Sanguinary Priest|53★"             → "sanguinary priest|53"
+    const baseNameKey = c => {
+      const baseName = c.name.replace(/\s*\([^)]+\)\s*$/, "").trim();
+      return `${baseName}|${bareNum(c.num)}`.toLowerCase();
+    };
+
+    // Build two lookups from catalog results:
+    //   catalogByKey: exact dedup key (preserves ★) — primary lookup
+    //   catalogByBareKey: base name + bareNum — fallback for inventory entries like
+    //     "Sanguinary Priest (Surge Foil)|53" matching "Sanguinary Priest|53★"
+    const catalogByKey     = new Map(catalogRaw.map(c => [dedupKey(c), c]));
+    const catalogByBareKey = new Map(catalogRaw.map(c => [baseNameKey(c), c]));
+
+    // For inventory hits with no matching catalog entry, fetch real images.
+    // For Scryfall mode: do a targeted Scryfall search by name.
+    // For TCGplayer mode: use the TCGplayer catalog API.
+    const invNeedingImages = invRaw.filter(c =>
+      !catalogByKey.has(dedupKey(c)) && !catalogByBareKey.has(baseNameKey(c))
+    );
+    if (invNeedingImages.length > 0) {
+      // Search per unique name+num pair so basic lands (many sets, same name) each
+      // get the right printing image (TCGplayer returns images directly).
+      const uniquePairs = [...new Map(invNeedingImages.map(c => [baseNameKey(c), c])).values()];
+      const extraResults = (await Promise.all(
+        uniquePairs.map(c => {
+          // Convert inventory product name to a plain-text search query:
+          // "Forest (Samuele Bandini)" → "Forest Samuele Bandini"
+          // "Forest (0276) - Full Art" → "Forest  - Full Art" → "Forest Full Art"
+          // Strip number-only parens like (5) or (276) since they confuse the search.
+          const searchName = c.name
+            .replace(/\(\d[^)]*\)/g, "")        // remove (number...) groups
+            .replace(/[()]/g, " ")               // replace remaining parens with spaces
+            .replace(/\s+/g, " ").trim();
+          const num = bareNum(c.num.split(" // ")[0]);
+          return searchSellerInventory(searchName, num, activeConfig.categoryId).catch(() => []);
+        })
+      )).flat();
+      if (_searchSeq !== mySeq) return;  // newer search started during image fetch
+      for (const ec of extraResults) {
+        if (!catalogByKey.has(dedupKey(ec)))        catalogByKey.set(dedupKey(ec), ec);
+        if (!catalogByBareKey.has(baseNameKey(ec))) catalogByBareKey.set(baseNameKey(ec), ec);
+      }
     }
+
+    // Enrich inventory results with catalog images where available.
+    const invEnriched = invRaw.map(c => {
+      const hit = catalogByKey.get(dedupKey(c))
+               ?? catalogByKey.get(firstFaceKey(c))
+               ?? catalogByBareKey.get(baseNameKey(c));
+      if (!hit) return c;
+      // Keep the inventory result's own variantTags (they come from the CSV foilType
+      // and are authoritative).  Only take image, tcgplayerId, setName from the catalog.
+      return { ...c, img: hit.img, tcgplayerId: hit.tcgplayerId, setName: hit.setName || c.setName };
+    });
+
+    // Merge: inventory hits first (in-stock, sorted by qty desc), then catalog
+    // results not already covered.  Out-of-stock catalog results still appear so
+    // the user can find cards they may have miscounted or want to add at market price.
+    // Suppress catalog results that are already covered by inventory —
+    // check both exact dedupKey and loose baseNameKey so "53★" is suppressed
+    // when inventory already has "53" (same card, different printing notation).
+    const invKeys     = new Set(invRaw.map(dedupKey));
+    const invBareKeys = new Set(invRaw.map(baseNameKey));
+    const catalogOnly = catalogRaw.filter(c =>
+      !invKeys.has(dedupKey(c)) && !invBareKeys.has(baseNameKey(c))
+    );
+
+    // Sort inventory hits by stock qty descending so the most-stocked card is first.
+    invEnriched.sort((a, b) => {
+      const pa = resolvePrice({ baseSku: a.baseSku, name: a.name, num: a.num, marketPrice: a.marketPrice, foilType, condition });
+      const pb = resolvePrice({ baseSku: b.baseSku, name: b.name, num: b.num, marketPrice: b.marketPrice, foilType, condition });
+      return (pb.stock ?? 0) - (pa.stock ?? 0);
+    });
+
+    results = inStockOnly
+      ? invEnriched                                  // only inventory hits
+      : [...invEnriched, ...catalogOnly];            // everything
   } catch(err) {
     el.manualStatus.textContent = `Lookup error: ${err.message}`;
     return;
@@ -703,25 +880,45 @@ async function handleManualSubmit(e) {
     el.manualSet.value = el.manualNum.value = el.manualName.value = "";
     return;
   }
-  el.trayTitle.textContent = `${results.length} matches — click to add as ${foilType} / ${condition}`;
+  el.trayTitle.textContent = `${results.length} matches — click to add`;
   el.manualResultsGrid._results = results;
   el.manualResultsGrid.innerHTML = results.map((c,i) => {
-    // Pass name + num so resolvePrice can use the secondary inventory key
     const p = resolvePrice({ baseSku:c.baseSku, name:c.name, num:c.num, marketPrice:c.marketPrice, foilType, condition });
-    const badge = `<span style="color:var(--${p.source==="market"?"amber":"green"});font-weight:700;">` +
-                  `${fmt(p.unitPrice)}</span>`;
-    const skuLabel = p.sku ? String(p.sku) : "(not in inventory)";
-    return `<div class="result-card" data-idx="${i}">
+    const inStock  = p.stock != null && p.stock > 0;
+    const badge    = `<span style="color:var(--${inStock ? "green" : "amber"});font-weight:700;">${fmt(p.unitPrice)}</span>`;
+    const stockBadge = inStock
+      ? `<span style="color:var(--green);font-size:10px">✓ ${p.stock} in stock</span>`
+      : `<span style="color:var(--muted);font-size:10px">not in inventory</span>`;
+    const skuLabel = (p.sku != null && p.sku !== 0) ? `SKU ${p.sku}` : "";
+    // Variant tag chips
+    const foilTags    = ["Foil","Surge Foil","Etched Foil","Nontraditional Foil","Holofoil","Reverse Holofoil","Jolly Roger Foil"];
+    const specialTags = ["Showcase","Borderless","Extended Art","Alternate Art","Serialized","Double Rainbow","Gold-Stamped"];
+    const tags = (c.variantTags || []);
+    const tagHtml = tags.length
+      ? `<div class="variant-tags">${tags.map(t => {
+          const cls = foilTags.includes(t) ? "variant-tag--foil" : specialTags.includes(t) ? "variant-tag--special" : "";
+          return `<span class="variant-tag ${cls}">${esc(t)}</span>`;
+        }).join("")}</div>`
+      : "";
+    return `<div class="result-card${inStock ? " result-card--in-stock" : ""}" data-idx="${i}">
       <img class="card-img-fallback" src="${esc(c.img)}" />
       <div class="result-meta">
         <strong>${esc(c.name)}</strong>
-        <span style="color:var(--muted)">${esc(c.set)} #${esc(c.num)}</span>
-        ${badge}<span style="color:var(--muted);font-size:10px">SKU ${skuLabel}</span>
+        <span style="color:var(--muted)">${esc(c.set)} #${esc(c.num)}${c.setName ? ` · ${esc(c.setName)}` : ""}</span>
+        ${tagHtml}${badge} ${stockBadge}${skuLabel ? ` <span style="color:var(--muted);font-size:10px">${esc(skuLabel)}</span>` : ""}
       </div></div>`;
   }).join("");
   el.manualTray.classList.add("open");
-  el.manualStatus.textContent = `${results.length} printings found.`;
+  el.manualStatus.textContent = `${results.length} matches found.`;
 }
+
+el.btnTokenToggle.addEventListener("click", () => {
+  el.btnTokenToggle.classList.toggle("active");
+});
+
+el.btnInStockToggle.addEventListener("click", () => {
+  el.btnInStockToggle.classList.toggle("active");
+});
 
 el.manualForm.addEventListener("submit", handleManualSubmit);
 el.closeTrayBtn.addEventListener("click", () => el.manualTray.classList.remove("open"));
@@ -743,7 +940,21 @@ el.manualResultsGrid.addEventListener("click", e => {
 });
 
 /* ── Pricing resolution ─────────────────────────────────────────── */
+// Normalise a card number for dedup: strip leading "T" (token prefix) and
+// leading zeros so "T010", "010", "10" all collapse to "10".
+// Does NOT strip ★ or * — those distinguish surge foil variants (53★ ≠ 53).
+const normNum = n => String(n || "")
+  .replace(/^t/i, "")
+  .replace(/^0+/, "")
+  || "0";
+
+// Strip trailing non-alphanumeric suffixes (★ * † etc.) for loose matching only.
+const bareNum = n => normNum(n).replace(/[^\w/-]+$/, "");
+
 function resolvePrice(item) {
+  const _cacheKey = `${item.rowId}|${item.condition}|${item.foilType}`;
+  if (item.rowId && _priceCache.has(_cacheKey)) return _priceCache.get(_cacheKey);
+
   // Determine SKU:
   //   • Scryfall items have baseSku === 0; real SKU comes from the inventory
   //     secondary-key lookup below once the card name + number are known.
@@ -755,18 +966,79 @@ function resolvePrice(item) {
   let inv = inventory.get(String(sku0));
   let sku = sku0;
 
-  // Secondary lookup — for Scryfall-sourced items (baseSku === 0) that weren't
-  // found by the primary key.  Key format: "cardName|number|condition|foilType"
-  if (!inv && item.baseSku === 0 && item.name && item.num) {
-    const secKey = `${item.name}|${item.num}|${item.condition}|${item.foilType}`;
-    inv = inventory.get(secKey);
-    if (inv?.skuId) sku = inv.skuId;   // use real SKU for deduction CSV
+  // Secondary lookup — for catalog-search items (baseSku === 0).
+  // Key format: "cardName|number|condition|foilType" (all lowercase)
+  if (!inv && item.baseSku === 0 && item.name) {
+    const nameLow    = item.name.toLowerCase();
+    const namePrefix = `${nameLow}|`;
+
+    // Build the list of foilTypes to try:
+    //   • inventory-sourced results carry their own foilType in variantTags
+    //   • blank foilType ("Any") means try all inventory entries for this name+num
+    const invFoilType = (item.fromInventory && item.variantTags?.length)
+      ? item.variantTags[0] : null;
+    const dropFoil = item.foilType || "";   // "" = Any (not selected)
+    const foilsToTry = invFoilType
+      ? [...new Set([invFoilType, dropFoil, "Normal"].filter(Boolean))]
+      : dropFoil
+        ? [dropFoil]       // specific foil selected — only try that
+        : null;            // null = try all (Any)
+
+    // Build the list of conditions to try:
+    const dropCond = item.condition || "";  // "" = Any (not selected)
+
+    let hit = null;
+
+    if (foilsToTry && dropCond) {
+      // Both condition and foilType known — try exact keys.
+      for (const ft of foilsToTry) {
+        const secKey = `${nameLow}|${item.num}|${dropCond}|${ft}`.toLowerCase();
+        hit = inventory.get(secKey);
+        if (hit) break;
+      }
+    } else {
+      // At least one is "Any" — scan inventory for best matching entry.
+      for (const [k, v] of inventory) {
+        if (!k.startsWith(namePrefix)) continue;
+        const parts = k.split("|");
+        if (parts.length < 4) continue;
+        const [, kNum, kCond, kFoil] = parts;
+        // Number must match exactly (for non-fromInventory items)
+        if (!item.fromInventory && normNum(kNum) !== normNum(item.num || "")) continue;
+        // If condition is selected, filter to it
+        if (dropCond && kCond !== dropCond.toLowerCase()) continue;
+        // If foil is selected, filter to it
+        if (dropFoil && kFoil !== dropFoil.toLowerCase()) continue;
+        if (!hit || (v.qty > hit.qty) || (v.qty === hit.qty && v.price > hit.price)) hit = v;
+      }
+    }
+
+    // Name-only fallback for inventory-sourced results when number doesn't match exactly
+    // (e.g. Forest #301 from catalog vs Forest #347 in inventory — different set printings).
+    if (!hit && item.fromInventory) {
+      for (const [k, v] of inventory) {
+        if (!k.startsWith(namePrefix)) continue;
+        const parts = k.split("|");
+        if (parts.length < 4) continue;
+        const [, , kCond, kFoil] = parts;
+        if (dropCond && kCond !== dropCond.toLowerCase()) continue;
+        if (dropFoil && kFoil !== dropFoil.toLowerCase()) continue;
+        if (!hit || (v.qty > hit.qty) || (v.qty === hit.qty && v.price > hit.price)) hit = v;
+      }
+    }
+
+    inv = hit;
+    if (inv?.skuId) sku = inv.skuId;
   }
 
   if (inv && inv.price > 0) {
-    return { sku, unitPrice: inv.price, marketPrice, listedPrice: inv.price, stock: inv.qty, source: "listed" };
+    const _result = { sku, unitPrice: inv.price, marketPrice, listedPrice: inv.price, stock: inv.qty, source: "listed" };
+    if (item.rowId) _priceCache.set(_cacheKey, _result);
+    return _result;
   }
-  return { sku, unitPrice: marketPrice, marketPrice, listedPrice: null, stock: null, source: "market" };
+  const _result = { sku, unitPrice: marketPrice, marketPrice, listedPrice: null, stock: null, source: "market" };
+  if (item.rowId) _priceCache.set(_cacheKey, _result);
+  return _result;
 }
 
 /* ── Cart rendering ─────────────────────────────────────────────── */
@@ -802,13 +1074,19 @@ function renderCart() {
       ? `<span class="price-badge listed">Listed</span>`
       : `<span class="price-badge fallback">Market</span>`;
 
+    const tcgUrl = item.tcgplayerId
+      ? `https://www.tcgplayer.com/product/${item.tcgplayerId}`
+      : null;
     return `<div class="cart-row${item.flash?" flash":""}" data-row-id="${item.rowId}">
-      <div class="card-art">
-        <img class="card-img-fallback" src="${esc(item.img)}" />
+      <div class="card-art">${tcgUrl
+        ? `<a href="${tcgUrl}" target="_blank" tabindex="-1" title="View on TCGplayer">
+             <img class="card-img-fallback" src="${esc(item.img)}" />
+           </a>`
+        : `<img class="card-img-fallback" src="${esc(item.img)}" />`}
       </div>
       <div class="card-info">
         <div class="card-name" title="${esc(item.name)}">${esc(item.name)}</div>
-        <div class="card-meta"><span>${esc(item.set)} #${esc(item.num)}</span><span>SKU: ${p.sku}</span></div>
+        <div class="card-meta"><span>${esc(item.set)} #${esc(item.num)}</span><span>SKU: ${(p.sku != null && p.sku !== 0) ? p.sku : "—"}</span></div>
         <div class="badge-row">${confBadge}${stockBadge}</div>
       </div>
       <select data-action="condition" data-id="${item.rowId}">
@@ -823,7 +1101,15 @@ function renderCart() {
         <button data-action="dec" data-id="${item.rowId}">−</button>
         <span class="qty-val">${item.qty}</span>
         <button data-action="inc" data-id="${item.rowId}">+</button>
-        <button class="btn-remove" data-action="remove" data-id="${item.rowId}">×</button>
+        <button class="btn-remove" data-action="remove" data-id="${item.rowId}" title="Remove">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+               style="pointer-events:none">
+            <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/>
+            <path d="M10 11v6"/><path d="M14 11v6"/>
+            <path d="M9 6V4h6v2"/>
+          </svg>
+        </button>
       </div>
       <div class="price-col">
         <div class="price-main">${fmt(p.unitPrice)}</div>
@@ -859,16 +1145,19 @@ el.cartList.addEventListener("click", e => {
   const rowId = Number(id);
   const idx = state.cart.findIndex(r => r.rowId === rowId);
   if (idx === -1) return;
-  if (action === "inc")    { state.cart[idx].qty += 1; renderCart(); }
-  if (action === "dec")    { state.cart[idx].qty -= 1; if (state.cart[idx].qty <= 0) state.cart.splice(idx,1); renderCart(); }
-  if (action === "remove") { state.cart.splice(idx,1); renderCart(); }
+  if (action === "inc")    { state.cart[idx].qty += 1; persistCart(); renderCart(); }
+  if (action === "dec")    { state.cart[idx].qty -= 1; if (state.cart[idx].qty <= 0) state.cart.splice(idx,1); persistCart(); renderCart(); }
+  if (action === "remove") { state.cart.splice(idx,1); persistCart(); renderCart(); }
   if (action === "verify") { openVerifyModal(rowId); }
 });
 el.cartList.addEventListener("change", e => {
   const tgt = e.target.closest("[data-action]"); if (!tgt) return;
   const item = state.cart.find(r => r.rowId === Number(tgt.dataset.id)); if (!item) return;
+  _priceCache.delete(`${item.rowId}|${item.condition}|${item.foilType}`); // old key
   if (tgt.dataset.action === "condition") item.condition = tgt.value;
   if (tgt.dataset.action === "foilType")  item.foilType  = tgt.value;
+  // The new key will be populated on next resolvePrice call
+  persistCart();
   renderCart();
 });
 el.creditInput.addEventListener("input", updateTotals);
@@ -895,15 +1184,9 @@ async function runVerifyLookup() {
   el.verifyStatus.textContent = "Looking up…";
   el.verifyResults.innerHTML = "";
   try {
-    let results;
-    if (activeConfig.searchMode === "scryfall") {
-      el.verifyStatus.textContent = "Querying Scryfall…";
-      results = await searchScryfall(el.verifySet.value, el.verifyNum.value, el.verifyName.value);
-    } else {
-      el.verifyStatus.textContent = "Querying TCGplayer catalog…";
-      results = await searchProductCatalog(
-        el.verifySet.value, el.verifyNum.value, el.verifyName.value, productLineId);
-    }
+    el.verifyStatus.textContent = "Searching…";
+    const results = await searchSellerInventory(
+      el.verifyName.value, el.verifyNum.value, activeConfig.categoryId);
     el.verifyStatus.textContent = results.length
       ? `${results.length} match(es) — click to replace.`
       : "No matches. Try clearing a field.";
@@ -915,7 +1198,7 @@ async function runVerifyLookup() {
         <img class="card-img-fallback" src="${esc(c.img)}" />
         <div class="result-meta">
           <strong>${esc(c.name)}</strong>
-          <span style="color:var(--muted)">${esc(c.set)} #${esc(c.num)}</span>
+          <span style="color:var(--muted)">${esc(c.set)} #${esc(c.num)}${c.setName ? ` · ${esc(c.setName)}` : ""}</span>
           <span style="color:var(--amber);font-weight:700">${fmt(p.unitPrice)}</span>
           <span style="color:var(--muted);font-size:10px">SKU ${p.sku}</span>
         </div></div>`;
@@ -932,9 +1215,11 @@ el.verifyResults.addEventListener("click", e => {
   const card = e.target.closest("[data-vidx]"); if (!card) return;
   const c    = (el.verifyResults._results||[])[+card.dataset.vidx]; if (!c) return;
   const row  = state.cart.find(r => r.rowId === state.verifyingRowId); if (!row) return;
+  _priceCache.delete(`${row.rowId}|${row.condition}|${row.foilType}`);
   Object.assign(row, { name:c.name, set:c.set, num:c.num, baseSku:c.baseSku,
                        marketPrice:c.marketPrice, img:c.img,
                        foilType:el.verifyFoil.value, lowConfidence:false, flash:true });
+  persistCart();
   renderCart();
   setTimeout(() => { row.flash = false; renderCart(); }, 1100);
   closeVerifyModal();
@@ -953,6 +1238,15 @@ async function runCheckoutPipeline() {
     el.scannerStatus.textContent = "Session expired — click the red pill to re-authenticate.";
     return;
   }
+
+  // Confirm before touching live inventory — this is irreversible
+  const _confirmCount    = state.cart.reduce((s, r) => s + r.qty, 0);
+  const _confirmSubtotal = state.cart.reduce((s, r) => s + resolvePrice(r).unitPrice * r.qty, 0);
+  const _deductCount     = state.cart.map(row => resolvePrice(row)).filter(p => p.source === "listed").length;
+  const _confirmMsg = _deductCount > 0
+    ? `Complete sale?\n\n${_confirmCount} item${_confirmCount === 1 ? "" : "s"} — ${fmt(_confirmSubtotal)}\n\nThis will deduct ${_deductCount} SKU${_deductCount === 1 ? "" : "s"} from your live TCGplayer inventory.`
+    : `Complete sale?\n\n${_confirmCount} item${_confirmCount === 1 ? "" : "s"} — ${fmt(_confirmSubtotal)}\n\n(No items are listed in your TCGplayer inventory — no deduction will occur.)`;
+  if (!window.confirm(_confirmMsg)) return;
 
   el.checkoutModal.classList.add("open");
   el.closeCheckoutX.disabled    = true;
@@ -990,7 +1284,7 @@ async function runCheckoutPipeline() {
       el.csvPreview.textContent = "(nothing to deduct — no items in TCGplayer inventory)";
       el.csvRowCount.textContent = "0 rows";
     } else {
-      const { csv, moveToLiveFailed: mtlf } = await runDeductionPipeline(deductItems, (step, state_, detail) => {
+      const { moveToLiveFailed: mtlf } = await runDeductionPipeline(deductItems, (step, state_, _detail) => {
         const stepEl = el[`step${step}`];
         setStep(stepEl, state_, state_ === "done" ? "✓ Done" : state_ === "error" ? "✗ Error" : "Running…");
         if (step === 1 && state_ === "done") {
@@ -1010,13 +1304,18 @@ async function runCheckoutPipeline() {
       }
     }
 
-    // Step 4 — delete scan batch if we have one
+    // Step 4 — delete all pending scan batches (serial: each is independent but we
+    // must keep the loop simple; eslint-disable for the intentional sequential pattern)
     setStep(el.step4, "running", "Running…");
-    if (lastBatchId) {
-      try { await deleteScanBatch(lastBatchId); lastBatchId = null; }
-      catch { /* batch already gone */ }
+    for (const bid of pendingBatchIds) {
+      // eslint-disable-next-line no-await-in-loop
+      try { await deleteScanBatch(bid); } catch { /* already gone */ }
     }
+    pendingBatchIds = [];
     setStep(el.step4, "done", "✓ Done");
+
+    // Silently reload inventory in the background so stock counts are fresh next transaction
+    loadInventory().catch(() => {});
 
     el.pipelineStatus.textContent = deductItems.length
       ? (moveToLiveFailed
@@ -1056,6 +1355,7 @@ function copyCsvToClipboard() {
 
 function finishAndClear() {
   state.cart = [];
+  chrome.storage.session.remove("posCart").catch(() => {});
   el.creditInput.value = "0.00";
   renderCart();
   el.checkoutModal.classList.remove("open");
@@ -1073,6 +1373,7 @@ async function loadInventory() {
     el.scannerStatus.textContent = "Loading live inventory…";
     const csv = await downloadLiveExportCSV();
     inventory = parseLiveExportCSV(csv);
+    _priceCache.clear();
     el.scannerStatus.textContent =
       `Inventory loaded — ${inventory.size} SKUs. Ready.`;
     renderCart();   // refresh price/stock badges if cart already has items
@@ -1085,6 +1386,15 @@ async function loadInventory() {
 
 /* ── Initialise ─────────────────────────────────────────────────── */
 (async () => {
+  // Restore cart from previous session if tab was accidentally closed
+  try {
+    const saved = await chrome.storage.session.get("posCart");
+    if (saved.posCart && Array.isArray(saved.posCart) && saved.posCart.length) {
+      state.cart = saved.posCart;
+      el.scannerStatus.textContent = `Restored ${saved.posCart.length} cart item(s) from previous session.`;
+    }
+  } catch { /* storage not available in this context */ }
+
   await checkSession();
 
   // Populate foil-type selects and chips for the initial product line (MTG)
@@ -1094,15 +1404,10 @@ async function loadInventory() {
   // Load scan batch options from ql-api; fall back to hardcoded MTG defaults
   if (sessionOk) {
     try {
-      const variants = await getProductLineVariants(productLineId);
-      batchOptions = buildBatchOptions(variants);
-      // Populate PRINT_ID_TO_NAME from the Printing option in variants
-      const printOpt = variants?.options?.find(o =>
-        o.title?.toLowerCase() === "printing");
-      if (printOpt?.values?.length) {
-        PRINT_ID_TO_NAME = {};
-        for (const v of printOpt.values) PRINT_ID_TO_NAME[v.id] = v.description;
-      }
+      const variants = await getProductLineVariants(activeConfig.qlProductLineId);
+      batchOptions   = buildBatchOptions(variants);
+      applyVariants(variants, activeConfig);
+      updateFoilSelects();
     } catch {
       batchOptions = MTG_DEFAULT_OPTIONS;
     }
@@ -1116,3 +1421,31 @@ async function loadInventory() {
   renderQueue();
   renderCart();
 })();
+
+// ── Test hook (activated only when test runner sets window.__POS_TEST_MODE) ──
+// In normal use this block never executes; it is NOT on the hot path.
+// The CDP test suite injects __POS_TEST_MODE via Page.addScriptToEvaluateOnNewDocument
+// before reload, so module-private state becomes inspectable during test runs.
+if (window.__POS_TEST_MODE) {
+  window.__posTest = {
+    get computeSku()           { return computeSku; },
+    get persistCart()          { return persistCart; },
+    get pendingBatchIds()      { return pendingBatchIds; },
+    get _searchSeq()           { return _searchSeq; },
+    get _priceCache()          { return _priceCache; },
+    get inventory()            { return inventory; },
+    get sessionOk()            { return sessionOk; },
+    get state()                { return state; },
+    get PRODUCT_LINE_CONFIGS() { return PRODUCT_LINE_CONFIGS; },
+    get parseLiveExportCSV()   { return parseLiveExportCSV; },
+    get resolvePrice()         { return resolvePrice; },
+    get switchProductLine()    { return switchProductLine; },
+    get loadInventory()        { return loadInventory; },
+    get finishAndClear()       { return finishAndClear; },
+    get renderCart()           { return renderCart; },
+    get updateTotals()         { return updateTotals; },
+    get FOIL_TYPES()           { return FOIL_TYPES; },
+    get CONDITIONS()           { return CONDITIONS; },
+  };
+}
+

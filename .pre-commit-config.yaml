@@ -1,0 +1,48 @@
+# pre-commit hook configuration for TCGplayer Invisible POS
+#
+# Install hooks:
+#   pip install pre-commit          (if not already installed)
+#   pre-commit install              (registers the pre-commit hook)
+#   pre-commit install --hook-type pre-push   (registers the pre-push hook)
+#
+# Run manually against all files:
+#   pre-commit run --all-files
+#
+# Run a single hook by id:
+#   pre-commit run lint
+#
+# Skip all hooks for an emergency commit (use sparingly):
+#   git commit --no-verify
+#
+# Skip all hooks for an emergency push:
+#   git push --no-verify
+
+repos:
+  # ── Use the local repo itself as the hook source ──────────────────────────
+  - repo: local
+    hooks:
+
+      # ── ESLint (runs on every commit) ────────────────────────────────────
+      - id: lint
+        name: ESLint (extension source files)
+        language: script
+        # Uses Node 22 from nvm explicitly because the system Node (v16) is
+        # too old for ESLint 9.  Adjust the path if your nvm root differs.
+        entry: .githooks/run-lint.sh
+        # Only run when these files change — avoids running on pure docs edits
+        files: '\.(js|mjs)$'
+        exclude: '^node_modules/'
+        pass_filenames: false
+        stages: [pre-commit]
+
+      # ── Functional test suite (runs on every push) ───────────────────────
+      # Requires: Chrome open at 172.31.192.1:19222 with the POS tab active
+      #           and an authenticated TCGplayer Seller Portal session.
+      # Skip on a machine where Chrome is not available:
+      #   SKIP=run-tests git push
+      - id: run-tests
+        name: Functional test suite (CDP)
+        language: script
+        entry: .githooks/run-tests.sh
+        pass_filenames: false
+        stages: [pre-push]

@@ -413,20 +413,13 @@ function updateChips() {
 
 /**
  * Switch the active product line.  Reloads batch options, FOIL_TYPES,
+ * and input placeholders.  Existing cart items are unaffected — each
+ * row carries its own foilTypes snapshot from when it was added.
  * PRINT_ID_TO_NAME and updates all relevant UI elements.
  */
 async function switchProductLine(newId) {
   const cfg = PRODUCT_LINE_CONFIGS[newId];
   if (!cfg) return;
-
-  // Warn if cart has items — switching resets foil-type selections on existing rows.
-  if (state.cart.length > 0 && newId !== productLineId) {
-    const lineLabel = cfg.label;
-    const proceed = await showConfirmModal(
-      `Switch to <strong>${lineLabel}</strong>?<br><small style="color:var(--muted)">Existing cart items will keep their condition but printing options will reset to ${lineLabel} defaults.</small>`
-    );
-    if (!proceed) return;
-  }
 
   productLineId = newId;
   activeConfig  = cfg;
@@ -470,7 +463,6 @@ async function switchProductLine(newId) {
   updateChips();
   _priceCache.clear();
 
-  // Re-render cart rows so foil-type selects use the new options
   renderCart();
   el.scannerStatus.textContent = `Switched to ${cfg.label}. Ready.`;
 }
@@ -729,6 +721,7 @@ async function sendBatchToRocaVision() {
           img:          item.imageUrl    || item.image        || "",
           condition:    item.condition   || "Near Mint",
           foilType:     item.printing    || item.printingName || "Normal",
+          foilTypes:    { ...FOIL_TYPES },
           qty:          1,
           confidence:   item.confidence  || "Unknown",
           // "Good" and "High" are both valid Roca Vision outcomes; only warn below that
@@ -746,6 +739,7 @@ async function sendBatchToRocaVision() {
           name: "⚠ Unidentified Card",
           set: "???", num: "0", baseSku: 0, marketPrice: 0,
           img: "", condition:"Near Mint", foilType:"Normal",
+          foilTypes: { ...FOIL_TYPES },
           qty: 1, lowConfidence: true, flash: true
         };
         state.cart.unshift(row);
@@ -777,8 +771,9 @@ async function sendBatchToRocaVision() {
       for (const c of frames.map(() => DEMO[Math.floor(Math.random()*DEMO.length)])) {
         const row = {
           rowId:nextRowId++, ...c, condition:"Near Mint",
-          foilType:Math.random()<.25?"Foil":"Normal", qty:1,
-          lowConfidence:Math.random()<.3, flash:true
+          foilType:Math.random()<.25?"Foil":"Normal",
+          foilTypes: { ...FOIL_TYPES },
+          qty:1, lowConfidence:Math.random()<.3, flash:true
         };
         state.cart.unshift(row);
         newIds.push(row.rowId);
@@ -844,7 +839,9 @@ function addCardToCartWithFlash(card, foilType, condition) {
   const resolvedCond = condition || "Near Mint";
   const row = {
     rowId: nextRowId++, ...card,
-    condition: resolvedCond, foilType: resolvedFoil, qty:1, lowConfidence:false, flash:true
+    condition: resolvedCond, foilType: resolvedFoil,
+    foilTypes: { ...FOIL_TYPES },
+    qty:1, lowConfidence:false, flash:true
   };
   state.cart.unshift(row);
   const pricing = resolvePrice(row);
@@ -1449,7 +1446,7 @@ function renderCart() {
           `<option${item.condition===c?" selected":""}>${c}</option>`).join("")}
       </select>
       <select data-action="foilType" data-id="${item.rowId}">
-        ${Object.keys(FOIL_TYPES).map(f=>
+        ${Object.keys(item.foilTypes || FOIL_TYPES).map(f=>
           `<option${item.foilType===f?" selected":""}>${f}</option>`).join("")}
       </select>
       <div class="qty-control">

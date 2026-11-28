@@ -28,7 +28,8 @@ const PRODUCT_LINE_CONFIGS = {
       "Nontraditional Foil": { mult:1.38, skuOff:10 }
     },
     showSetCode:     true,
-    productLineName: "Magic The Gathering TCG",
+    // Must match the "Product Line" column in the live export CSV exactly.
+    productLineName: "Magic",
     categoryId:      1,
     setPlaceholder:  "2XM",
     numPlaceholder:  "0046",
@@ -45,7 +46,8 @@ const PRODUCT_LINE_CONFIGS = {
       "Holofoil":         { mult:1.75, skuOff:0 }
     },
     showSetCode:     true,
-    productLineName: "Pokémon TCG",
+    // Must match the "Product Line" column in the live export CSV exactly.
+    productLineName: "Pokemon",
     categoryId:      3,
     setPlaceholder:  "SVI",
     numPlaceholder:  "001",
@@ -75,9 +77,16 @@ const PRODUCT_LINE_CONFIGS = {
     // Riftbound SKUs are distinct per printing — no sequential skuOff applies.
     // Both Normal and Foil are assigned unique SKU IDs by TCGplayer directly.
     overridePrintings: true,
+    // Riftbound uses rarity-based condition tiers in the CSV alongside standard
+    // Near Mint / Foil.  Epic, Showcase, and Rare are condition-printing combos
+    // TCGplayer assigns to Riftbound premium cards; they appear as the full
+    // "Condition" column value (not appended to a base condition like MTG Foil).
     printingConfig: {
-      "Normal": { mult:1.00, skuOff:0 },
-      "Foil":   { mult:1.50, skuOff:0 }
+      "Normal":   { mult:1.00, skuOff:0 },
+      "Foil":     { mult:1.50, skuOff:0 },
+      "Epic":     { mult:3.00, skuOff:0 },
+      "Showcase": { mult:2.00, skuOff:0 },
+      "Rare":     { mult:1.25, skuOff:0 }
     },
     showSetCode:     false,
     // The productLineName must match the "Product Line" column in the live export CSV exactly.

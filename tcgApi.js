@@ -438,6 +438,14 @@ const CONDITION_PRINTING_SUFFIXES = [
 ];
 
 /**
+ * Riftbound uses standalone rarity-tier condition strings in the CSV
+ * ("Epic", "Showcase", "Rare") with no base condition prefix.
+ * We treat these as a foilType with condition "Near Mint" so that
+ * the inventory key and the POS dropdown resolve to the same value.
+ */
+const STANDALONE_PRINTING_CONDITIONS = new Set(["Epic", "Showcase", "Rare"]);
+
+/**
  * Splits a combined TCGplayer Condition column value like "Near Mint Holofoil"
  * into { condition: "Near Mint", foilType: "Holofoil" }.
  *
@@ -445,6 +453,10 @@ const CONDITION_PRINTING_SUFFIXES = [
  * the printing is appended to the condition string with a space.
  */
 function splitConditionPrinting(raw) {
+  // Riftbound standalone rarity conditions have no base-condition prefix.
+  if (STANDALONE_PRINTING_CONDITIONS.has(raw)) {
+    return { condition: "Near Mint", foilType: raw };
+  }
   for (const [suffix, foilType] of CONDITION_PRINTING_SUFFIXES) {
     if (raw.endsWith(" " + suffix)) {
       return { condition: raw.slice(0, raw.length - suffix.length - 1).trim(), foilType };

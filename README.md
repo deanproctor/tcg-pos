@@ -8,7 +8,7 @@ A full-screen point-of-sale terminal for TCGplayer sellers, delivered as a Chrom
 - 📷 **Camera scanning** — captures frames and sends them to Roca Vision (TCGplayer's own scan-and-identify service) to identify and price cards automatically.
 - 🛒 **Cart management** — per-row condition and printing overrides; credit and tax inputs; persistent across accidental tab closes via `chrome.storage.session`.
 - 💸 **Automatic inventory deduction** — builds a TCGplayer-formatted deduction CSV, uploads it through the Pricing Hub, and moves changes to live in a single checkout action.
-- 🃏 **Multi-product-line** — Magic: The Gathering, Pokémon, One Piece TCG, and Flesh and Blood supported, each with the correct printing options and SKU offset tables.
+- 🃏 **Multi-product-line** — Magic: The Gathering, Pokémon, One Piece Card Game, and Riftbound (League of Legends TCG) supported, each with the correct printing options and SKU offset tables.
 
 ---
 
@@ -254,14 +254,16 @@ Twelve lines. Listens for the toolbar icon click; if the POS tab is already open
 
 ## Supported product lines
 
-| ID | Label | Set code search | Notes |
-|---|---|---|---|
-| 1 | Magic: The Gathering | ✅ | Foil / Nontraditional Foil / Etched — skuOff 10 |
-| 3 | Pokémon | ✅ | Holofoil / Reverse Holofoil variants |
-| 4 | One Piece TCG | — | Alternate Art variant supported |
-| 89 | Flesh and Blood | — | Alternate Art / Cold Foil / Rainbow Foil |
+| ID (store) | QL scan ID | Label | Set code search | Printings | Notes |
+|---|---|---|---|---|---|
+| 1 | 1 | Magic: The Gathering | ✅ | Normal, Foil, Surge Foil (Nontraditional), Etched Foil | SKU offset model; Foil = +10 |
+| 3 | 3 | Pokémon | ✅ | Normal, Holofoil, Reverse Holofoil | Holofoil / Reverse Holofoil variants |
+| 68 | 4 | One Piece Card Game | — | Normal, Alternate Art, Jolly Roger Foil | Store categoryId differs from QL scan id |
+| 89 | — | Riftbound (League of Legends TCG) | — | Normal, Foil, Epic, Showcase, Rare | Not yet in Roca Vision; camera scanning unsupported |
 
-To add a product line, add an entry to `PRODUCT_LINE_CONFIGS` in `pos.js` with the QL API `productLineId`, the correct `printingConfig` offsets, and the `qlProductLineId` used for scan batches.
+The **store categoryId** is used for inventory search and deduction; the **QL scan ID** is used for Roca Vision camera scanning batches. These can differ (see One Piece). Riftbound has no QL scan ID as it is not yet supported by Roca Vision.
+
+To add a product line, add an entry to `PRODUCT_LINE_CONFIGS` in `pos.js` with the correct `categoryId`, `productLineName` (must match the `Product Line` column in the live export CSV exactly), `printingConfig`, and `qlProductLineId` (`null` if scanning is unsupported).
 
 ---
 

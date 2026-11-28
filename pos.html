@@ -123,15 +123,8 @@
     .toolbar-field label { font-size:12px; color:var(--muted); white-space:nowrap; }
     .manual-bar { background:var(--panel); border-bottom:1px solid var(--border);
                   padding:10px 20px; display:flex; flex-direction:column; gap:8px; }
-    .manual-form-grid { display:grid;
-                        grid-template-columns:88px 84px 1.3fr 118px 140px 72px 80px 56px;
+    .manual-form-grid { display:grid; grid-template-columns:88px 84px 1.3fr 118px 140px auto auto auto;
                         gap:8px; align-items:end; }
-    /* Add button is always a fixed square — never stretches with column width */
-    .manual-form-grid > button[type="submit"] {
-      width:56px; min-width:56px; max-width:56px;
-      padding:7px 0; font-size:12px; font-weight:700;
-      align-self:end;
-    }
     .btn-token { padding:7px 12px; border-radius:6px; border:1px solid var(--border);
                  background:var(--panel-alt); color:var(--muted); font-size:12px; font-weight:600;
                  cursor:pointer; white-space:nowrap; transition:background .15s, color .15s, border-color .15s; }
@@ -260,7 +253,7 @@
     .error-box.visible { display:block; }
     @media (max-width:1120px) {
       main { grid-template-columns:320px 1fr; }
-      .manual-form-grid { grid-template-columns:repeat(4,1fr) 72px 80px 56px; }
+      .manual-form-grid { grid-template-columns:repeat(3,1fr); }
       .cart-row { grid-template-columns:44px 1.4fr 115px 100px 108px 115px 80px; gap:8px; }
     }
     @media (max-width:820px) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-TCGplayer Invisible POS — Functional Test Suite
+TCGplayer POS — Functional Test Suite
 ================================================
 
 Exercises the POS extension via Chrome DevTools Protocol (CDP) against a live
@@ -43,7 +43,7 @@ from cdp import CDPSession, CDPError
 
 CDP_HOST       = "172.31.192.1"
 CDP_PORT       = 19222
-POS_TAB_TITLE  = "TCGplayer Invisible POS"
+POS_TAB_TITLE  = "TCGplayer POS"
 RELOAD_WAIT_S  = 8      # seconds to allow after a forced reload for init IIFE
 SEARCH_WAIT_S  = 12     # max seconds to wait for a search to complete
 MANIFEST_PATH  = os.path.join(os.path.dirname(__file__), "..", "manifest.json")
@@ -3054,7 +3054,7 @@ def main():
 
     # Setup
     print("=" * 60)
-    print("  TCGplayer Invisible POS — Functional Test Suite")
+    print("  TCGplayer POS — Functional Test Suite")
     print("=" * 60)
     print(f"\n  Tests to run: {len(tests)}")
     if group_filter:

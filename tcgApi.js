@@ -96,6 +96,29 @@ export async function scryfallCardLookup(setCode, collectorNumber) {
 }
 
 /**
+ * Looks up a Magic set by its Scryfall set code and returns the full set name,
+ * e.g. scryfallSetLookup("tmp") → "Tempest".
+ * Used when only a set code (no collector number) is supplied so the inventory
+ * filter can match against the CSV's "Set Name" column — the abbreviation "TMP"
+ * is not a substring of "Tempest", so the lookup is required.
+ * Returns "" on any error or unknown code.
+ */
+export async function scryfallSetLookup(setCode) {
+  if (!setCode) return "";
+  try {
+    const r = await fetch(
+      `https://api.scryfall.com/sets/${encodeURIComponent(setCode.toLowerCase().trim())}`,
+      { headers: { Accept: "application/json" } }
+    );
+    if (!r.ok) return "";
+    const data = await r.json();
+    return data.name ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/**
  * Extract the best available card-art image URL from a Scryfall card object.
  * Prefers the front face of DFCs.  Returns "" if no image is available.
  * The normal-size image (488 × 680 px) is used to match TCGplayer quality.
@@ -197,6 +220,109 @@ export async function getProductSkus(productId) {
  */
 
 /**
+ * Fetches NM English market prices for up to 100 TCGplayer product IDs at once.
+ * Returns a Map<productId, marketPrice>.
+ *
+ * Strategy:
+ *   1. GET /v2/product/{id}/details to find the NM English SKU ID.
+ *   2. POST /v1/pricepoints/marketprice/skus/search with those SKU IDs to get the
+ *      real market price — this is the same value shown on the product page.
+ *
+ * The details endpoint's own marketPrice field is a weighted average that can
+ * differ from the SKU-level price shown on the listing page.
+ */
+/**
+ * Fetches NM English market prices AND available printing variants for product IDs.
+ * Returns a Map<productId, { marketPrice, variants: string[] }>.
+ *
+ * Strategy:
+ *   1. GET /v2/product/{id}/details → find NM English SKU IDs + available variants.
+ *   2. POST /v1/pricepoints/marketprice/skus/search with NM SKU IDs → real market price.
+ */
+export async function tcgMarketPriceLookup(productIds) {
+  const result = new Map();   // productId → { marketPrice, variants }
+  if (!productIds?.length) return result;
+
+  const skuToProduct = new Map();   // nmSkuId → productId
+  const productVariants = new Map(); // productId → Set<variant string>
+  const chunks = [];
+  for (let i = 0; i < productIds.length; i += 20) chunks.push(productIds.slice(i, i + 20));
+
+  await Promise.all(chunks.map(async chunk => {
+    await Promise.all(chunk.map(async id => {
+      try {
+        const r = await fetch(
+          `https://mp-search-api.tcgplayer.com/v2/product/${id}/details?mpfev=5762`,
+          { credentials: "include", headers: { Accept: "application/json" } }
+        );
+        if (!r.ok) return;
+        const d = await r.json();
+        const skus = d.skus || [];
+        // Collect all unique English variant names (e.g. "Normal", "Foil", "Etched")
+        const variants = [...new Set(
+          skus.filter(s => s.language === "English").map(s => s.variant).filter(Boolean)
+        )];
+        productVariants.set(Number(id), variants);
+        // Build a condition+variant → skuId map for English SKUs
+        const skuMap = {};
+        for (const s of skus.filter(s => s.language === "English" && s.sku)) {
+          skuMap[`${s.condition}|${s.variant}`] = Number(s.sku);
+        }
+        productVariants.set(Number(id), { variants, skuMap });
+        // Pick the NM English Normal SKU for price lookup
+        const nmEn = skus.find(s => s.condition === "Near Mint" && s.language === "English" && s.variant === "Normal")
+                  ?? skus.find(s => s.condition === "Near Mint" && s.language === "English");
+        if (nmEn?.sku) skuToProduct.set(Number(nmEn.sku), Number(id));
+      } catch { /* ignore */ }
+    }));
+  }));
+
+  // Fetch market prices for the NM SKUs
+  const skuPrices = skuToProduct.size ? await tcgSkuMarketPrices([...skuToProduct.keys()]) : new Map();
+
+  // Assemble results
+  for (const id of productIds) {
+    const pid = Number(id);
+    const { variants = [], skuMap = {} } = productVariants.get(pid) ?? {};
+    let marketPrice = null;
+    for (const [skuId, pid2] of skuToProduct) {
+      if (pid2 === pid) { marketPrice = skuPrices.get(skuId) ?? null; break; }
+    }
+    result.set(pid, { marketPrice, variants, skuMap });
+  }
+
+  return result;
+}
+
+/**
+ * Fetches per-SKU market prices from TCGplayer.
+ * skuIds: array of numeric SKU IDs.
+ * Returns a Map<skuId, marketPrice>.
+ */
+export async function tcgSkuMarketPrices(skuIds) {
+  const prices = new Map();
+  if (!skuIds?.length) return prices;
+  try {
+    const r = await fetch(
+      "https://mpgateway.tcgplayer.com/v1/pricepoints/marketprice/skus/search?mpfev=5762",
+      {
+        method:      "POST",
+        credentials: "include",
+        headers:     { "Content-Type": "application/json", Accept: "application/json" },
+        body:        JSON.stringify({ skuIds }),
+      }
+    );
+    if (!r.ok) return prices;
+    const data = await r.json();
+    for (const item of Array.isArray(data) ? data : []) {
+      if (item.skuId != null && item.marketPrice != null)
+        prices.set(Number(item.skuId), item.marketPrice);
+    }
+  } catch { /* ignore */ }
+  return prices;
+}
+
+/**
  * Searches the TCGplayer catalog via the seller portal's catalog search endpoint.
  * Used for manual card lookup in non-MTG product lines (e.g. ONE = categoryId 68).
  *
@@ -227,7 +353,13 @@ export async function searchSellerInventory(cardName, cardNum = "",
   // catalog full-text search will scope the results to that specific set.
   // Using only "092" would return any card numbered 092 across all OP sets and
   // the first 25 results might not include the target.
-  const numToken    = rawNum.includes("-") ? rawNum : bareNum;
+  //
+  // For plain numeric numbers, strip leading zeros before using as the search
+  // token so "005" and "5" both produce SearchValue "5 Forest" rather than
+  // "005 Forest".  TCGplayer's full-text search treats them as different strings
+  // and "005 Forest" can match a different set's product ("Forest (0005)").
+  const stripLeadingZeros = s => s.replace(/^0+(\d)/, "$1");
+  const numToken    = rawNum.includes("-") ? rawNum : stripLeadingZeros(bareNum);
   const searchValue = [numToken, cardName.trim()].filter(Boolean).join(" ");
 
   const data = await storeFetch("/admin/product/searchcatalog", {
@@ -280,21 +412,19 @@ export async function searchSellerInventory(cardName, cardNum = "",
     });
   }
 
-  return products.slice(0, limit).map(p => {
-    // "Number" contains the full card number, e.g. "OP17-047" or "46/83"
+  const sliced = products.slice(0, limit);
+
+  // Map products to result objects (market price initially from catalog response).
+  const toResult = (p, marketPrice) => {
     const fullNum = p.Number || p.number || "";
     const dash    = fullNum.lastIndexOf("-");
     const setAbbr = dash > 0
       ? fullNum.slice(0, dash).toUpperCase()
       : (p.SetName || "").slice(0, 4).toUpperCase();
-
-    // Some TCGplayer product names embed the number: "Golem ex - 076/165"
-    // Strip any " - {number}" suffix so the name matches the CSV "Product Name" column.
     let productName = p.ProductName || "Unknown";
     if (fullNum && productName.endsWith(` - ${fullNum}`)) {
       productName = productName.slice(0, productName.length - fullNum.length - 3).trim();
     }
-
     return {
       name:        productName,
       set:         setAbbr,
@@ -302,12 +432,37 @@ export async function searchSellerInventory(cardName, cardNum = "",
       num:         fullNum,
       tcgplayerId: p.ProductId    || null,
       baseSku:     0,
-      marketPrice: +(p.Price || p.MarketPrice || 0) || 1.00,
+      marketPrice,
       img:         p.Image200 || p.Image75 || p.Image400 ||
                    `https://placehold.co/96x134/1c212e/94a3b8?text=${encodeURIComponent(setAbbr || "PKM")}`,
       variantTags: tcgplayerVariantTags(productName),
     };
-  });
+  };
+
+  // Initial pass with catalog prices (usually 0 for unlisted cards).
+  const results = sliced.map(p => toResult(p, +(p.Price || p.MarketPrice || 0)));
+
+  // For any products where the catalog returned no price, fetch real market prices
+  // and available variants from the marketplace details + pricepoints APIs.
+  const missingIds = results
+    .filter(r => !r.marketPrice && r.tcgplayerId)
+    .map(r => r.tcgplayerId);
+
+  if (missingIds.length) {
+    const lookup = await tcgMarketPriceLookup(missingIds);
+    for (const r of results) {
+      if (r.tcgplayerId) {
+        const info = lookup.get(Number(r.tcgplayerId));
+        if (info) {
+          if (!r.marketPrice && info.marketPrice != null) r.marketPrice = info.marketPrice;
+          if (info.variants?.length) r.availableVariants = info.variants;
+          if (info.skuMap && Object.keys(info.skuMap).length) r.skuMap = info.skuMap;
+        }
+      }
+    }
+  }
+
+  return results;
 }
 
 /**
@@ -712,7 +867,14 @@ export function searchInventoryMap(invMap, cardNum = "", cardName = "", setCode 
 
     // All supplied criteria must match.
     if (numQ) {
-      const numMatch = kNum === numQ || kNum.startsWith(numQ + "/") || kNum.split("/")[0] === numQ;
+      // Normalise both sides: strip leading zeros so "046" matches "46" and vice-versa.
+      const normNum = n => n.replace(/^0+(\d)/, "$1");
+      const nQ      = normNum(numQ);
+      const nK      = normNum(kNum);
+      const numMatch = nK === nQ
+        || nK.startsWith(nQ + "/")
+        || nK.split("/")[0] === nQ
+        || normNum(kNum.split("/")[0]) === nQ;
       if (!numMatch) continue;
     }
     if (nameQ && !kName.includes(nameQ)) continue;

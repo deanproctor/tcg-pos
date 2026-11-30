@@ -1,4 +1,4 @@
-# TCGplayer Invisible POS — Functional Test Suite
+# TCGplayer POS — Functional Test Suite
 
 Exercises the POS extension via Chrome DevTools Protocol (CDP).  All tests
 are **read-only** with respect to TCGplayer inventory: the checkout pipeline

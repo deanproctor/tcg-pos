@@ -7,7 +7,8 @@ import {
   downloadLiveExportCSV, parseLiveExportCSV,
   buildDeductionCSV, runDeductionPipeline,
   searchSellerInventory, searchInventoryMap,
-  scryfallCardLookup, scryfallImageUrl, scryfallSearch,
+  scryfallCardLookup, scryfallImageUrl, scryfallSearch, scryfallSetLookup,
+  tcgMarketPriceLookup, tcgSkuMarketPrices,
 } from "./tcgApi.js";
 
 "use strict";
@@ -111,11 +112,40 @@ const CONDITIONS = {
 let FOIL_TYPES = { ...PRODUCT_LINE_CONFIGS[1].printingConfig };
 const MAX_QUEUE = 20;
 
+/**
+ * Builds a foilTypes map for a cart row.
+ * If availableVariants is provided (from the TCGplayer details API), only include
+ * printing options that the product actually has — e.g. if a card is Normal-only,
+ * foil options are excluded so the user can't accidentally select them.
+ * Falls back to the full FOIL_TYPES for the active product line.
+ */
+function buildFoilTypes(availableVariants) {
+  if (!availableVariants?.length) return { ...FOIL_TYPES };
+  // Map TCGplayer variant names → POS foilType keys
+  // TCGplayer: "Normal", "Foil", "Etched", "Reverse Holofoil", "Holofoil", etc.
+  const variantToPOS = {
+    "Normal":          "Normal",
+    "Foil":            "Foil",
+    "Etched":          "Etched Foil",
+    "Surge Foil":      "Surge Foil",
+    "Reverse Holofoil":"Reverse Holofoil",
+    "Holofoil":        "Holofoil",
+  };
+  const allowed = new Set(availableVariants.map(v => variantToPOS[v] ?? v));
+  const filtered = {};
+  for (const [k, v] of Object.entries(FOIL_TYPES)) {
+    if (allowed.has(k)) filtered[k] = v;
+  }
+  // Always fall back to full FOIL_TYPES if nothing matched (unknown variant names)
+  return Object.keys(filtered).length ? filtered : { ...FOIL_TYPES };
+}
+
 function computeSku(baseSku, foilType, condition) {
   if (Number(baseSku) !== 0) return Number(baseSku);
   return (FOIL_TYPES[foilType]?.skuOff ?? 0) + (CONDITIONS[condition]?.skuOff ?? 0);
 }
 function adjPrice(base, foilType, condition) {
+  if (!base) return 0;
   return Math.max(0.01, +( base * (FOIL_TYPES[foilType]?.mult ?? 1) * (CONDITIONS[condition]?.mult ?? 1) ).toFixed(2));
 }
 function fmt(n) { return "$" + (Number(n)||0).toFixed(2); }
@@ -835,12 +865,18 @@ window.addEventListener("keydown", e => {
 function addCardToCartWithFlash(card, foilType, condition) {
   // If the user left printing/condition as "Any", resolve to the best in-stock
   // match from inventory, otherwise default to Normal / Near Mint.
-  const resolvedFoil = foilType  || (card.variantTags?.[0]) || "Normal";
-  const resolvedCond = condition || "Near Mint";
+  const foilTypesMap  = buildFoilTypes(card.availableVariants);
+  // Resolve foilType: use explicitly passed value if available in this product's
+  // variants, otherwise fall back to the first available variant (usually Normal).
+  const firstVariant  = Object.keys(foilTypesMap)[0] ?? "Normal";
+  const resolvedFoil  = (foilType && foilTypesMap[foilType])
+    ? foilType
+    : (card.variantTags?.find(t => foilTypesMap[t]) ?? firstVariant);
+  const resolvedCond  = condition || "Near Mint";
   const row = {
     rowId: nextRowId++, ...card,
     condition: resolvedCond, foilType: resolvedFoil,
-    foilTypes: { ...FOIL_TYPES },
+    foilTypes: foilTypesMap,
     qty:1, lowConfidence:false, flash:true
   };
   state.cart.unshift(row);
@@ -898,6 +934,19 @@ async function handleManualSubmit(e) {
       sfSetName = sfCard?.set_name ?? "";
     }
 
+    // ── Scryfall set-only lookup (MTG, set code given, no collector number) ──
+    // When only a set code is typed with no card number the card lookup above is
+    // skipped and sfSetName stays "".  Without the full set name ("Tempest") the
+    // inventory filter's substring check can never match the CSV's "Set Name"
+    // column — "TMP" is not a substring of "Tempest".  A lightweight /sets/{code}
+    // call resolves the full name so both the inventory filter and the catalog
+    // set-filter below work correctly.
+    if (setCode && !cardNum && activeConfig.categoryId === 1 /* MTG */ && !sfSetName) {
+      el.manualStatus.textContent = "Searching Scryfall…";
+      sfSetName = await scryfallSetLookup(setCode);
+      if (_searchSeq !== mySeq) return;
+    }
+
     // Resolved search inputs: Scryfall name overrides an empty name field, but
     // the user's explicit name is kept if they typed one (Scryfall is a fallback).
     resolvedName          = cardName || sfCard?.name || "";
@@ -916,19 +965,27 @@ async function handleManualSubmit(e) {
     // so a second query with the zero-padded form recovers those.
     // Both queries are run in parallel and merged, with duplicates removed by tcgplayerId.
     // (When a name was resolved from Scryfall this fallback is not needed — skip it.)
-    const zeroPad = (n) => {
-      if (!n || n.includes("/") || n.includes("-")) return null;   // PKM/ONE — not applicable
+    // Returns an alternate card-number form to search alongside the raw input:
+    //   "46"   → "0046"  (pad unpadded number for TCGplayer's 4-digit format)
+    //   "046"  → "46"    (strip leading zeros — TCGplayer stores without them)
+    //   "0046" → "46"    (same)
+    // Returns null when no alternate is useful (non-numeric, slash/dash formats).
+    const altNum = (n) => {
+      if (!n || n.includes("/") || n.includes("-")) return null;
       const stripped = n.replace(/^0+/, "");
-      if (!stripped || !/^\d+$/.test(stripped)) return null;       // non-numeric
-      if (n.startsWith("0")) return null;                           // already padded
-      return stripped.padStart(4, "0");                             // "46" → "0046"
+      if (!stripped || !/^\d+$/.test(stripped)) return null;
+      if (n.startsWith("0")) return stripped;                       // "046" → "46"
+      return stripped.padStart(4, "0");                             // "46"  → "0046"
     };
-    const paddedNum = !searchName ? zeroPad(cardNum) : null;       // only when no name given
+    const paddedNum = !searchName ? altNum(cardNum) : null;        // only when no name given
 
+    // When a set name was resolved (e.g. "Tempest"), fetch up to 100 results so
+    // the target set is not pushed off the first page (default 25, alphabetical).
+    const catalogLimit = sfSetName ? 100 : 25;
     const catalogPromise = paddedNum
       ? Promise.all([
-          searchSellerInventory(searchName, cardNum,    activeConfig.categoryId),
-          searchSellerInventory(searchName, paddedNum,  activeConfig.categoryId),
+          searchSellerInventory(searchName, cardNum,    activeConfig.categoryId, catalogLimit),
+          searchSellerInventory(searchName, paddedNum,  activeConfig.categoryId, catalogLimit),
         ]).then(([a, b]) => {
           // Merge, deduplicate by tcgplayerId (use Map to keep insertion order).
           const seen = new Map();
@@ -938,7 +995,7 @@ async function handleManualSubmit(e) {
           }
           return [...seen.values()];
         })
-      : searchSellerInventory(searchName, cardNum, activeConfig.categoryId);
+      : searchSellerInventory(searchName, cardNum, activeConfig.categoryId, catalogLimit);
 
     const invPromise = inventory.size > 0
       ? Promise.resolve(searchInventoryMap(inventory, cardNum, resolvedName, resolvedSetName, isToken, activeConfig.productLineName))
@@ -976,20 +1033,27 @@ async function handleManualSubmit(e) {
 
     // Build two lookups from catalog results:
     //   catalogByKey: exact dedup key (preserves ★) — primary lookup
-    //   catalogByBareKey: base name + bareNum — fallback for trailing-paren variants
-    //   Also seed with coreNameKey so "Forest (254) - Full Art" is found by "forest|254"
+    //   catalogByKey:     exact name+num — precise match
+    //   catalogByBareKey: base name (trailing paren stripped) + bareNum — fallback for variants
+    //   catalogByCoreKey: lossy core name + bareNum — last-resort dedup only, NOT for image enrichment
+    //                     ("forest|5" matches both "Forest - Full Art (5)" and "Forest (Samuele Bandini)")
     const catalogByKey     = new Map(catalogRaw.map(c => [dedupKey(c), c]));
     const catalogByBareKey = new Map(catalogRaw.map(c => [baseNameKey(c), c]));
+    const catalogByCoreKey = new Map();
     for (const c of catalogRaw) {
       const ck = coreNameKey(c);
-      if (!catalogByBareKey.has(ck)) catalogByBareKey.set(ck, c);
+      if (!catalogByCoreKey.has(ck)) catalogByCoreKey.set(ck, c);
     }
 
-    // For inventory hits with no matching catalog entry, fetch real images.
-    // For Scryfall mode: do a targeted Scryfall search by name.
-    // For TCGplayer mode: use the TCGplayer catalog API.
+    // Only trigger the per-item targeted image search for inventory hits that have
+    // no *precise* catalog match.  coreNameKey is intentionally excluded here —
+    // it is too lossy ("forest|5" matches "Forest - Full Art (5)" and
+    // "Forest (Samuele Bandini)" equally) and would prevent the targeted search
+    // from firing for the Samuele Bandini card.
     const invNeedingImages = invRaw.filter(c =>
-      !catalogByKey.has(dedupKey(c)) && !catalogByBareKey.has(baseNameKey(c))
+      !catalogByKey.has(dedupKey(c)) &&
+      !catalogByKey.has(firstFaceKey(c)) &&
+      !catalogByBareKey.has(baseNameKey(c))
     );
     if (invNeedingImages.length > 0) {
       // Search per unique name+num pair so basic lands (many sets, same name) each
@@ -1051,18 +1115,20 @@ async function handleManualSubmit(e) {
       )).flat();
       if (_searchSeq !== mySeq) return;  // newer search started during image fetch
       for (const ec of extraResults) {
-        if (!catalogByKey.has(dedupKey(ec)))         catalogByKey.set(dedupKey(ec), ec);
-        if (!catalogByBareKey.has(baseNameKey(ec)))  catalogByBareKey.set(baseNameKey(ec), ec);
-        if (!catalogByBareKey.has(coreNameKey(ec)))  catalogByBareKey.set(coreNameKey(ec), ec);
+        if (!catalogByKey.has(dedupKey(ec)))           catalogByKey.set(dedupKey(ec), ec);
+        if (!catalogByBareKey.has(baseNameKey(ec)))    catalogByBareKey.set(baseNameKey(ec), ec);
+        if (!catalogByCoreKey.has(coreNameKey(ec)))    catalogByCoreKey.set(coreNameKey(ec), ec);
       }
     }
 
-    // Enrich inventory results with catalog images where available.
+    // Enrich inventory results with catalog images.
+    // Try precise matches first, then the targeted-search results (now in catalogByKey
+    // via dedupKey), then fall back to catalogByCoreKey only as a last resort.
     const invEnriched = invRaw.map(c => {
       const hit = catalogByKey.get(dedupKey(c))
                ?? catalogByKey.get(firstFaceKey(c))
                ?? catalogByBareKey.get(baseNameKey(c))
-               ?? catalogByBareKey.get(coreNameKey(c));
+               ?? catalogByCoreKey.get(coreNameKey(c));
       if (!hit) return c;
       // Keep the inventory result's own variantTags (they come from the CSV foilType
       // and are authoritative).  Only take image, tcgplayerId, setName from the catalog.
@@ -1077,9 +1143,16 @@ async function handleManualSubmit(e) {
     // when inventory already has "53" (same card, different printing notation).
     const invKeys     = new Set(invRaw.map(dedupKey));
     const invBareKeys = new Set(invRaw.map(baseNameKey));
-    const catalogOnly = catalogRaw.filter(c =>
-      !invKeys.has(dedupKey(c)) && !invBareKeys.has(baseNameKey(c))
-    );
+    // When a full set name was resolved (via Scryfall), restrict catalog results
+    // to that set.  Without this, a search for TMP + "Counterspell" shows cards
+    // from every set that prints Counterspell — the catalog API has no set filter
+    // and always returns results sorted alphabetically across all sets.
+    const setNameFilter = sfSetName ? sfSetName.toLowerCase() : "";
+    const catalogOnly = catalogRaw.filter(c => {
+      if (invKeys.has(dedupKey(c)) || invBareKeys.has(baseNameKey(c))) return false;
+      if (setNameFilter && !(c.setName || "").toLowerCase().includes(setNameFilter)) return false;
+      return true;
+    });
 
     // Sort inventory hits by stock qty descending so the most-stocked card is first.
     invEnriched.sort((a, b) => {
@@ -1231,13 +1304,15 @@ async function handleManualSubmit(e) {
       const nameMap  = new Map();
       const setMap   = new Map();
       const nameOnly = new Map();
+      const normN = n => String(n).replace(/^0+(\d)/, "$1");
       for (const sf of sfCards) {
         const img = scryfallImageUrl(sf);
         if (!img) continue;
         const oracleName = sf.name.toLowerCase();
-        const nk = `${oracleName}/${sf.collector_number}`;
+        const sfNum = normN(sf.collector_number);
+        const nk = `${oracleName}/${sfNum}`;
         if (!nameMap.has(nk))   nameMap.set(nk, img);        // newest-first (order=released)
-        setMap.set(`${sf.set}/${sf.collector_number}`, img);
+        setMap.set(`${sf.set}/${sfNum}`, img);
         if (!nameOnly.has(oracleName)) nameOnly.set(oracleName, img); // first = newest
       }
 
@@ -1249,9 +1324,13 @@ async function handleManualSubmit(e) {
         if (r.img && !r.img.includes("placehold.co")) continue;
         // Strip trailing parenthetical variant suffix so "Lightning Bolt (Borderless)"
         // matches Scryfall's Oracle name "Lightning Bolt".
-        const baseName = r.name.replace(/\s*\([^)]+\)\s*$/, "").trim().toLowerCase();
-        const url = nameMap.get(`${baseName}/${r.num}`)
-                 ?? setMap.get(`${(r.set ?? "").toLowerCase()}/${r.num}`)
+        const baseName  = r.name.replace(/\s*\([^)]+\)\s*$/, "").trim().toLowerCase();
+        // Strip leading zeros from both the result num and the Scryfall collector number
+        // so "005" matches Scryfall's "5", and "0046" matches "46".
+        const normN = n => String(n).replace(/^0+(\d)/, "$1");
+        const rNum  = normN(r.num);
+        const url = nameMap.get(`${baseName}/${rNum}`)
+                 ?? setMap.get(`${(r.set ?? "").toLowerCase()}/${rNum}`)
                  ?? nameOnly.get(baseName);  // last resort: any image of this card
         if (!url) continue;
         r.img = url;                     // keep _results in sync for the preview handler
@@ -1305,6 +1384,19 @@ const bareNum = n => normNum(n).replace(/[^\w/-]+$/, "");
 function resolvePrice(item) {
   const _cacheKey = `${item.rowId}|${item.condition}|${item.foilType}`;
   if (item.rowId && _priceCache.has(_cacheKey)) return _priceCache.get(_cacheKey);
+
+  // Price override — user-set value takes precedence over everything.
+  if (item.priceOverride != null) {
+    let sku0o = computeSku(item.baseSku, item.foilType, item.condition);
+    if (!sku0o && item.skuMap) {
+      const posToTcg = { "Normal":"Normal","Foil":"Foil","Etched Foil":"Etched",
+        "Surge Foil":"Surge Foil","Reverse Holofoil":"Reverse Holofoil","Holofoil":"Holofoil" };
+      const tcgVariant = posToTcg[item.foilType] ?? item.foilType ?? "Normal";
+      sku0o = item.skuMap[`${item.condition}|${tcgVariant}`] ?? sku0o;
+    }
+    return { sku: sku0o, unitPrice: item.priceOverride, marketPrice: item.priceOverride,
+             listedPrice: null, stock: null, source: "override" };
+  }
 
   // Determine SKU:
   //   • Scryfall items have baseSku === 0; real SKU comes from the inventory
@@ -1387,6 +1479,24 @@ function resolvePrice(item) {
     if (item.rowId) _priceCache.set(_cacheKey, _result);
     return _result;
   }
+  // For catalog-only cards (not in inventory), resolve the real TCGplayer SKU ID
+  // from the skuMap attached by the details API fetch, keyed by condition|variant.
+  if (!inv && item.skuMap) {
+    // TCGplayer variant names differ from POS foilType labels; map them back
+    const posToTcg = {
+      "Normal":          "Normal",
+      "Foil":            "Foil",
+      "Etched Foil":     "Etched",
+      "Surge Foil":      "Surge Foil",
+      "Reverse Holofoil":"Reverse Holofoil",
+      "Holofoil":        "Holofoil",
+    };
+    const tcgVariant = posToTcg[item.foilType] ?? item.foilType ?? "Normal";
+    const skuKey = `${item.condition}|${tcgVariant}`;
+    const realSku = item.skuMap[skuKey];
+    if (realSku) sku = realSku;
+  }
+
   const _result = { sku, unitPrice: marketPrice, marketPrice, listedPrice: null, stock: null, source: "market" };
   if (item.rowId) _priceCache.set(_cacheKey, _result);
   return _result;
@@ -1422,13 +1532,54 @@ function renderCart() {
         : `<span class="badge-not-listed">Inventory not loaded</span>`;
 
     // Price source badge
-    const priceBadge = p.source === "listed"
-      ? `<span class="price-badge listed">Listed</span>`
-      : `<span class="price-badge fallback">Market</span>`;
+    const priceBadge = p.source === "override"
+      ? `<span class="price-badge override">Override</span>`
+      : p.source === "listed"
+        ? `<span class="price-badge listed">Listed</span>`
+        : `<span class="price-badge fallback">Market</span>`;
 
-    const tcgUrl = item.tcgplayerId
-      ? `https://www.tcgplayer.com/product/${item.tcgplayerId}`
-      : null;
+    // Price display — inline input when override is active, plain text otherwise
+    const priceDisplay = item.priceOverride != null
+      ? `<div class="price-override-wrap">
+           <span style="font-size:12px;color:var(--muted)">$</span>
+           <input class="price-override-input" type="number" min="0" step="0.01"
+                  data-action="priceOverride" data-id="${item.rowId}"
+                  value="${item.priceOverride.toFixed(2)}"
+                  aria-label="Price override for ${esc(item.name)}" />
+           <button class="price-override-clear" data-action="clearOverride" data-id="${item.rowId}"
+                   title="Clear price override" aria-label="Clear override">×</button>
+         </div>`
+      : `<div class="price-main" style="cursor:pointer" title="Click to override price"
+              data-action="startOverride" data-id="${item.rowId}">${fmt(p.unitPrice)}</div>`;
+
+    const tcgUrl = (() => {
+      if (!item.tcgplayerId) return null;
+      // Map POS condition values → TCGplayer Condition param
+      const condMap = {
+        "Near Mint":          "Near Mint",
+        "Lightly Played":     "Lightly Played",
+        "Moderately Played":  "Moderately Played",
+        "Heavily Played":     "Heavily Played",
+        "Damaged":            "Damaged",
+      };
+      // Map POS foilType values → TCGplayer Printing param
+      const printMap = {
+        "Normal":                   "Normal",
+        "Foil":                     "Foil",
+        "Etched Foil":              "Etched",
+        "Surge Foil":               "Foil",
+        "Reverse Holofoil":         "Reverse Holofoil",
+        "Holofoil":                 "Holofoil",
+        "Nontraditional Foil":      "Foil",
+      };
+      const params = new URLSearchParams({ Language: "English" });
+      const cond  = condMap[item.condition]  ?? item.condition;
+      const print = printMap[item.foilType]  ?? item.foilType;
+      if (cond)  params.set("Condition", cond);
+      params.set("page", "1");
+      if (print) params.set("Printing",  print);
+      return `https://www.tcgplayer.com/product/${item.tcgplayerId}?${params}`;
+    })();
     return `<div class="cart-row${item.flash?" flash":""}" data-row-id="${item.rowId}">
       <div class="card-art">${tcgUrl
         ? `<a href="${tcgUrl}" target="_blank" tabindex="-1" title="View on TCGplayer">
@@ -1464,7 +1615,7 @@ function renderCart() {
         </button>
       </div>
       <div class="price-col">
-        <div class="price-main">${fmt(p.unitPrice)}</div>
+        ${priceDisplay}
         ${priceBadge}
       </div>
       <div class="price-col">
@@ -1518,17 +1669,47 @@ el.cartList.addEventListener("click", e => {
     });
     return;
   }
-  if (action === "verify") { openVerifyModal(rowId); }
+  if (action === "verify")       { openVerifyModal(rowId); }
+  if (action === "startOverride") {
+    // Enter override mode: set override to current unit price and re-render
+    const item = state.cart[idx];
+    item.priceOverride = resolvePrice(item).unitPrice;
+    _priceCache.delete(`${item.rowId}|${item.condition}|${item.foilType}`);
+    persistCart(); renderCart();
+    // Focus the input that just appeared
+    const input = el.cartList.querySelector(
+      `[data-action="priceOverride"][data-id="${rowId}"]`);
+    if (input) { input.focus(); input.select(); }
+    return;
+  }
+  if (action === "clearOverride") {
+    state.cart[idx].priceOverride = null;
+    _priceCache.delete(`${state.cart[idx].rowId}|${state.cart[idx].condition}|${state.cart[idx].foilType}`);
+    persistCart(); renderCart();
+  }
 });
 el.cartList.addEventListener("change", e => {
   const tgt = e.target.closest("[data-action]"); if (!tgt) return;
   const item = state.cart.find(r => r.rowId === Number(tgt.dataset.id)); if (!item) return;
   _priceCache.delete(`${item.rowId}|${item.condition}|${item.foilType}`); // old key
-  if (tgt.dataset.action === "condition") item.condition = tgt.value;
-  if (tgt.dataset.action === "foilType")  item.foilType  = tgt.value;
+  if (tgt.dataset.action === "condition")     item.condition = tgt.value;
+  if (tgt.dataset.action === "foilType")      item.foilType  = tgt.value;
+  if (tgt.dataset.action === "priceOverride") {
+    const v = parseFloat(tgt.value);
+    item.priceOverride = isNaN(v) || v < 0 ? 0 : +v.toFixed(2);
+    _priceCache.delete(`${item.rowId}|${item.condition}|${item.foilType}`);
+  }
   // The new key will be populated on next resolvePrice call
   persistCart();
   renderCart();
+});
+// Commit price override on Enter key without blurring (blur triggers change which re-renders)
+el.cartList.addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  const tgt = e.target.closest("[data-action='priceOverride']"); if (!tgt) return;
+  e.preventDefault();
+  tgt.dispatchEvent(new Event("change", { bubbles: true }));
+  tgt.blur();
 });
 // Apply credit when the user commits the value (blur or Enter), not on every keystroke.
 // This prevents the totals from recalculating mid-entry (e.g. while typing "1.5" the
@@ -1610,11 +1791,13 @@ el.verifyResults.addEventListener("click", e => {
 });
 
 /* ── Checkout pipeline ──────────────────────────────────────────── */
-function showConfirmModal(bodyHtml) {
+function showConfirmModal(bodyHtml, { title = "Confirm Sale", proceedLabel = "Complete Sale" } = {}) {
   return new Promise(resolve => {
     document.getElementById("confirm-modal-body").innerHTML = bodyHtml;
+    document.getElementById("confirm-modal-title").textContent = title;
     const backdrop = document.getElementById("confirm-modal");
     const proceedBtn = document.getElementById("confirm-proceed-btn");
+    proceedBtn.textContent = proceedLabel;
     const cancelBtn  = document.getElementById("confirm-cancel-btn");
     backdrop.classList.add("open");
     const _confirmTrapCleanup = trapFocus(backdrop);
@@ -1771,7 +1954,169 @@ function copyCsvToClipboard() {
   });
 }
 
+/* ── Google Sheets ────────────────────────────────────────────────── */
+const SHEET_ID  = "135zI2id5QMKjwcY_UiB9h2D7AKC960VaaLRtihCmi9w";
+const SHEET_TAB = "Sheet1";
+const SHEET_COLS = ["Date","Sale ID","Card","Set","Set Name","#","Foil","Condition","Qty","Unit Price","Line Total","SKU"];
+
+/** Obtain a Google OAuth token silently; throws if not yet authorized. */
+function getAuthToken(interactive = false) {
+  return new Promise((resolve, reject) => {
+    chrome.identity.getAuthToken(
+      { interactive, scopes: ["https://www.googleapis.com/auth/spreadsheets"] },
+      token => {
+        const err = chrome.runtime.lastError?.message;
+        if (err || !token) reject(new Error(err || "No token"));
+        else resolve(token);
+      }
+    );
+  });
+}
+
+/** Evict the stale cached token then get a fresh one interactively. */
+async function refreshAuthToken() {
+  return new Promise((resolve, reject) => {
+    chrome.identity.getAuthToken({ interactive: false,
+      scopes: ["https://www.googleapis.com/auth/spreadsheets"] }, old => {
+      const evict = old
+        ? cb => chrome.identity.removeCachedAuthToken({ token: old }, cb)
+        : cb => cb();
+      evict(() => {
+        chrome.identity.getAuthToken({ interactive: true,
+          scopes: ["https://www.googleapis.com/auth/spreadsheets"] }, token => {
+          const err = chrome.runtime.lastError?.message;
+          if (err || !token) reject(new Error(err || "No token"));
+          else resolve(token);
+        });
+      });
+    });
+  });
+}
+
+/** Low-level append: POST rows to the sheet, return rows written. */
+async function sheetsAppend(rows, token) {
+  if (!rows.length) return 0;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/`
+    + `${encodeURIComponent(SHEET_TAB)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
+  const resp = await fetch(url, {
+    method:  "POST",
+    headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+    body:    JSON.stringify({ values: rows }),
+  });
+  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  if (!resp.ok) throw new Error(`Sheets API HTTP ${resp.status}`);
+  return (await resp.json()).updates?.updatedRows ?? rows.length;
+}
+
+/** Read all data rows from the sheet (skips header). Returns array of row arrays. */
+async function sheetsReadAll(token) {
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/`
+    + encodeURIComponent(SHEET_TAB);
+  const resp = await fetch(url, { headers: { "Authorization": `Bearer ${token}` } });
+  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  if (!resp.ok) throw new Error(`Sheets API HTTP ${resp.status}`);
+  const rows = (await resp.json()).values || [];
+  // Skip header row (first row where col 0 === "Date")
+  if (rows.length && rows[0][0] === "Date") return rows.slice(1);
+  return rows;
+}
+
+/**
+ * Write the header row if A1 is empty. Runs at most once per page load
+ * (session-scoped flag), and only if A1 is actually empty.
+ */
+let _headerEnsured = false;
+async function ensureSheetsHeader(token) {
+  if (_headerEnsured) return;
+  const url  = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/`
+    + encodeURIComponent(SHEET_TAB + "!A1");
+  const resp = await fetch(url, { headers: { "Authorization": `Bearer ${token}` } });
+  if (resp.ok) {
+    const a1 = ((await resp.json()).values?.[0]?.[0] || "").toString().trim();
+    if (a1 === "Date") { _headerEnsured = true; return; }
+  }
+  await sheetsAppend([SHEET_COLS], token);
+  _headerEnsured = true;
+}
+
+/** Convert a sale record into sheet row arrays (one per line item). */
+function saleToRows(record) {
+  const dateStr = new Date(record.ts).toLocaleString("en-US", {
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hour12: true,
+  });
+  return record.items.map(item => [
+    dateStr, String(record.id),
+    item.name, item.set || "", item.setName || "", item.num || "",
+    item.foilType || "", item.condition || "",
+    item.qty, item.unitPrice,
+    parseFloat((item.unitPrice * item.qty).toFixed(2)),
+    item.sku || "",
+  ]);
+}
+
+/**
+ * Append a single sale record to the sheet.
+ * Tries silently; on 401 evicts the stale token and surfaces a re-auth nudge.
+ */
+async function appendSaleToSheets(record) {
+  let token;
+  try { token = await getAuthToken(false); }
+  catch { return { noAuth: true }; }
+  try {
+    await ensureSheetsHeader(token);
+    await sheetsAppend(saleToRows(record), token);
+    return { ok: true };
+  } catch (err) {
+    if (err.status === 401) {
+      chrome.identity.removeCachedAuthToken({ token }, () => {});
+      return { needsReauth: true };
+    }
+    throw err;
+  }
+}
+
 function finishAndClear() {
+  // Build sale record from the cart before wiping it.
+  const items = state.cart.map(row => {
+    const p = resolvePrice(row);
+    return {
+      name:      row.name,
+      set:       row.set,
+      setName:   row.setName   || "",
+      num:       row.num       || "",
+      foilType:  row.foilType  || "Normal",
+      condition: row.condition || "Near Mint",
+      qty:       row.qty,
+      unitPrice: p.unitPrice,
+      sku:       p.sku,
+    };
+  });
+  const record = {
+    id:        String(Date.now()),
+    ts:        new Date().toISOString(),
+    total:     items.reduce((s, i) => s + i.unitPrice * i.qty, 0),
+    itemCount: items.reduce((s, i) => s + i.qty, 0),
+    items,
+  };
+
+  // Write to the sheet in the background.
+  appendSaleToSheets(record).then(result => {
+    if (result?.noAuth || result?.needsReauth) {
+      el.scannerStatus.textContent = "Transaction complete. \u26a0 Open History to re-authorize Sheets.";
+      // Flip the history pill to the error state so it's visible immediately
+      const pill = document.getElementById("sheets-status-pill");
+      if (pill) {
+        pill.classList.remove("checking");
+        pill.classList.add("expired");
+        const dot  = document.getElementById("sheets-status-dot");
+        const txt  = document.getElementById("sheets-status-text");
+        if (dot) dot.className = "dot";
+        if (txt) txt.textContent = "Re-authorize";
+      }
+    }
+  }).catch(err => console.warn("[POS] Sheets write error:", err));
+
   state.cart = [];
   chrome.storage.session.remove("posCart").catch(() => {});
   el.creditInput.value = "0.00";
@@ -1780,6 +2125,7 @@ function finishAndClear() {
   el.checkoutModal.classList.remove("open");
   el.scannerStatus.textContent = "Transaction complete. Cart cleared.";
 }
+
 
 document.getElementById("csv-disclosure")?.addEventListener("click", () => {
   const pre = el.csvPreview;
@@ -1794,13 +2140,327 @@ el.clearCartBtn?.addEventListener("click", async () => {
   if (!state.cart.length) return;
   const total = state.cart.reduce((s, r) => s + r.qty, 0);
   const ok = await showConfirmModal(
-    `Clear all <strong>${total}</strong> item(s) from the cart?<br><small style="color:var(--muted)">This cannot be undone.</small>`
+    `<span style="white-space:nowrap">Clear all <strong>${total}</strong> item(s) from the cart?</span><br><small style="color:var(--muted)">This cannot be undone.</small>`,
+    { title: "Clear Cart", proceedLabel: "Clear Cart" }
   );
   if (!ok) return;
   state.cart = [];
   chrome.storage.session.remove("posCart").catch(() => {});
   renderCart();
 });
+
+/* ── History modal ───────────────────────────────────────────────── */
+(function () {
+  const PAGE_SIZE   = 10;   // transactions per page
+  const modal       = document.getElementById("history-modal");
+  const searchInput = document.getElementById("history-search");
+  const resultsDiv  = document.getElementById("history-results");
+  const countSpan   = document.getElementById("history-count");
+  const openBtn        = document.getElementById("history-btn");
+  const closeFtrBtn    = document.getElementById("close-history-footer-btn");
+  const sheetsPill     = document.getElementById("sheets-status-pill");
+  const sheetsStatusDot  = document.getElementById("sheets-status-dot");
+  const sheetsStatusText = document.getElementById("sheets-status-text");
+  let trapCleanup      = null;
+
+  function setSheetsStatus(state) {
+    // state: "checking" | "connected" | "error"
+    sheetsPill.classList.remove("checking", "expired");
+    sheetsStatusDot.className = "";
+    if (state === "checking") {
+      sheetsPill.classList.add("checking");
+      sheetsStatusDot.className = "dot-blue";
+      sheetsStatusText.textContent = "Checking\u2026";
+      sheetsPill.title = "Google Sheets \u2014 checking connection";
+    } else if (state === "connected") {
+      sheetsStatusDot.className = "dot";   // green dot
+      sheetsStatusText.textContent = "Sheets Connected";
+      sheetsPill.title = "Google Sheets \u2014 connected";
+    } else {
+      sheetsPill.classList.add("expired");
+      sheetsStatusDot.className = "dot";   // .expired .dot → red via CSS
+      sheetsStatusText.textContent = "Re-authorize";
+      sheetsPill.title = "Google Sheets \u2014 click to re-authorize";
+    }
+  }
+
+  // All rows loaded from the sheet, as hit objects
+  let allHits = [];
+  // Map of saleId → hit[] (all rows in that transaction), built once after load
+  let txnMap  = new Map();
+  // The de-duped, sorted list of transactions shown; each entry = { saleId, ts, hits, matchHits }
+  // matchHits: hits that matched the query (highlighted); hits: full transaction
+  let txnList = [];
+  let sortCol = "ts";
+  let sortDir = -1;
+  let page    = 0;
+  // Track which saleIds are expanded { saleId: bool }
+  const expanded = {};
+
+  const DATA_COLS = [
+    { key: "name",      label: "Card",       align: "left",  cellStyle: "" },
+    { key: "set",       label: "Set",        align: "left",  cellStyle: "color:var(--muted)" },
+    { key: "foilType",  label: "Foil",       align: "left",  cellStyle: "color:var(--muted)" },
+    { key: "condition", label: "Condition",  align: "left",  cellStyle: "color:var(--muted)" },
+    { key: "qty",       label: "Qty",        align: "right", cellStyle: "" },
+    { key: "unitPrice", label: "Unit Price", align: "right", cellStyle: "" },
+    { key: "lineTotal", label: "Line Total", align: "right", cellStyle: "color:var(--green)" },
+  ];
+  // Sortable header columns (transaction-level sort)
+  const SORT_COLS = [
+    { key: "ts",    label: "Date",        align: "left" },
+    { key: "total", label: "Txn Total",   align: "right" },
+    { key: "items", label: "Items",       align: "right" },
+  ];
+  const N_COLS = DATA_COLS.length + 1; // +1 for the expand-toggle column
+
+  // Date=0, SaleID=1, Card=2, Set=3, SetName=4, Num=5,
+  // Foil=6, Condition=7, Qty=8, UnitPrice=9, LineTotal=10, SKU=11
+  function rowToHit(row) {
+    return {
+      ts:        row[0] || "",
+      saleId:    row[1] || "",
+      name:      row[2] || "",
+      set:       row[3] || "",
+      setName:   row[4] || "",
+      num:       row[5] || "",
+      foilType:  row[6] || "",
+      condition: row[7] || "",
+      qty:       Number(row[8])  || 0,
+      unitPrice: Number(row[9])  || 0,
+      lineTotal: Number(row[10]) || 0,
+      sku:       row[11] || "",
+    };
+  }
+
+  function cellHtml(h, key) {
+    switch (key) {
+      case "name":      return `<strong>${esc(h.name)}</strong>`;
+      case "set":       return esc(h.set) + (h.num ? ` #${esc(h.num)}` : "");
+      case "foilType":  return esc(h.foilType);
+      case "condition": return esc(h.condition);
+      case "qty":       return String(h.qty);
+      case "unitPrice": return fmt(h.unitPrice);
+      case "lineTotal": return fmt(h.lineTotal);
+    }
+    return "";
+  }
+
+  /** Build txnMap and txnList from allHits, applying query filter. */
+  function buildTxnList(query) {
+    const q = query.trim().toLowerCase();
+    // Rebuild txnMap (always from full allHits)
+    txnMap = new Map();
+    for (const h of allHits) {
+      if (!txnMap.has(h.saleId)) txnMap.set(h.saleId, []);
+      txnMap.get(h.saleId).push(h);
+    }
+    // Build txnList: one entry per transaction that has >=1 match
+    txnList = [];
+    for (const [saleId, hits] of txnMap) {
+      const matchHits = q ? hits.filter(h => h.name.toLowerCase().includes(q)) : hits.slice();
+      if (!matchHits.length) continue;
+      const total = hits.reduce((s, h) => s + h.lineTotal, 0);
+      const ts    = hits[0].ts;   // all rows in a txn share the same ts
+      txnList.push({ saleId, ts, hits, matchHits, total, itemCount: hits.length });
+    }
+    // Apply sort
+    const col = sortCol, dir = sortDir;
+    txnList.sort((a, b) => {
+      const av = col === "ts" ? a.ts : col === "total" ? a.total : a.itemCount;
+      const bv = col === "ts" ? b.ts : col === "total" ? b.total : b.itemCount;
+      return av < bv ? -dir : av > bv ? dir : 0;
+    });
+  }
+
+  function render() {
+    const totalPages = Math.max(1, Math.ceil(txnList.length / PAGE_SIZE));
+    page = Math.min(page, totalPages - 1);
+    const pageTxns = txnList.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+
+    const q = searchInput.value.trim().toLowerCase();
+    countSpan.textContent = txnList.length === txnMap.size
+      ? `${allHits.length} item${allHits.length !== 1 ? "s" : ""} across ${txnMap.size} sale${txnMap.size !== 1 ? "s" : ""}`
+      : `${txnList.length} matching sale${txnList.length !== 1 ? "s" : ""} (of ${txnMap.size})`;
+
+    if (!txnList.length) {
+      resultsDiv.innerHTML = allHits.length
+        ? `<div class="history-empty">No results for \u201c${esc(searchInput.value.trim())}\u201d.</div>`
+        : `<div class="history-empty">No sales recorded yet.</div>`;
+      return;
+    }
+
+    // ── Sort header ───────────────────────────────────────────────
+    const thHtml = `<th style="width:24px"></th>` + SORT_COLS.map(c => {
+      const active  = c.key === sortCol;
+      const arrow   = active ? (sortDir === 1 ? "\u2191" : "\u2193") : "\u21c5";
+      const alignSt = c.align === "right" ? "text-align:right;" : "";
+      return `<th class="history-th${active ? " history-th--active" : ""}" data-col="${c.key}" style="${alignSt}" colspan="${c.key === "ts" ? N_COLS - SORT_COLS.length : 1}">${esc(c.label)}<span class="history-sort-icon">${arrow}</span></th>`;
+    }).join("");
+
+    // ── Transaction rows ──────────────────────────────────────────
+    const tbHtml = pageTxns.map(txn => {
+      const isOpen   = !!expanded[txn.saleId];
+      const matchIds = new Set(txn.matchHits.map((_, i) => i));
+      // Transaction summary row
+      const txnRow = `<tr class="history-txn-row${isOpen ? " open" : ""}" data-sale="${esc(txn.saleId)}">
+        <td colspan="${N_COLS}">
+          <span class="history-txn-toggle">\u25B6</span>
+          <strong>${esc(txn.ts)}</strong>
+          <span style="margin-left:12px;color:var(--muted)">
+            ${txn.itemCount} item${txn.itemCount !== 1 ? "s" : ""}
+            &nbsp;&middot;&nbsp;
+            ${fmt(txn.total)}
+            ${q ? `&nbsp;&middot;&nbsp;<span style="color:var(--accent)">${txn.matchHits.length} match${txn.matchHits.length !== 1 ? "es" : ""}</span>` : ""}
+          </span>
+        </td>
+      </tr>`;
+      // Data header (always rendered, hidden when closed)
+      const dataHeader = `<tr class="history-sibling-row${isOpen ? "" : " hidden"}" data-sale="${esc(txn.saleId)}">
+        ${DATA_COLS.map(c => {
+          const alignSt = c.align === "right" ? "text-align:right;" : "";
+          return `<th class="history-th" style="font-size:11px;${alignSt}cursor:default">${esc(c.label)}</th>`;
+        }).join("")}<th></th>
+      </tr>`;
+      // Line item rows — matches highlighted
+      const matchSaleIds = new Set(txn.matchHits.map(h => h.name));
+      const itemRows = txn.hits.map(h => {
+        const isMatch = q && matchSaleIds.has(h.name);
+        return `<tr class="history-sibling-row${isMatch ? " history-match-row" : ""}${isOpen ? "" : " hidden"}" data-sale="${esc(txn.saleId)}">
+          ${DATA_COLS.map(c => {
+            const alignSt = c.align === "right" ? "text-align:right;" : "";
+            return `<td style="${alignSt}${c.cellStyle}">${cellHtml(h, c.key)}</td>`;
+          }).join("")}<td></td>
+        </tr>`;
+      }).join("");
+      return txnRow + dataHeader + itemRows;
+    }).join("");
+
+    // ── Pagination ────────────────────────────────────────────────
+    const pagerHtml = txnList.length > PAGE_SIZE
+      ? `<div class="history-pager">
+           <button class="btn-sm history-pager-btn" data-dir="-1"${page === 0 ? " disabled" : ""}>\u2190 Prev</button>
+           <span>Page ${page + 1} of ${totalPages}</span>
+           <button class="btn-sm history-pager-btn" data-dir="1"${page >= totalPages - 1 ? " disabled" : ""}>Next \u2192</button>
+         </div>`
+      : "";
+
+    resultsDiv.innerHTML =
+      `<table class="history-table"><thead><tr>${thHtml}</tr></thead><tbody>${tbHtml}</tbody></table>${pagerHtml}`;
+
+    // Sort-header clicks
+    resultsDiv.querySelectorAll(".history-th[data-col]").forEach(th => {
+      th.addEventListener("click", () => {
+        const col = th.dataset.col;
+        if (col === sortCol) { sortDir = -sortDir; }
+        else { sortCol = col; sortDir = col === "ts" || col === "total" ? -1 : 1; }
+        buildTxnList(searchInput.value);
+        render();
+      });
+    });
+
+    // Expand / collapse transaction rows
+    resultsDiv.querySelectorAll(".history-txn-row").forEach(row => {
+      row.addEventListener("click", () => {
+        const id   = row.dataset.sale;
+        expanded[id] = !expanded[id];
+        const isNowOpen = expanded[id];
+        row.classList.toggle("open", isNowOpen);
+        resultsDiv.querySelectorAll(`.history-sibling-row[data-sale="${CSS.escape(id)}"]`)
+          .forEach(r => r.classList.toggle("hidden", !isNowOpen));
+      });
+    });
+
+    // Pagination clicks
+    resultsDiv.querySelectorAll(".history-pager-btn").forEach(btn => {
+      btn.addEventListener("click", () => { page += Number(btn.dataset.dir); render(); });
+    });
+  }
+
+  async function loadAll() {
+    setSheetsStatus("checking");
+    let token;
+    try { token = await getAuthToken(false); }
+    catch {
+      allHits = []; txnMap = new Map(); txnList = [];
+      countSpan.textContent = "";
+      setSheetsStatus("error");
+      resultsDiv.innerHTML = `<div class="history-empty">\u26a0 Not authorized \u2014 click <strong>Re-authorize</strong> in the header to connect.</div>`;
+      return;
+    }
+    let rows;
+    try { rows = await sheetsReadAll(token); }
+    catch (err) {
+      if (err.status === 401) {
+        chrome.identity.removeCachedAuthToken({ token }, () => {});
+        allHits = []; txnMap = new Map(); txnList = [];
+        setSheetsStatus("error");
+        resultsDiv.innerHTML = `<div class="history-empty">\u26a0 Session expired \u2014 click <strong>Re-authorize</strong> in the header.</div>`;
+        return;
+      }
+      throw err;
+    }
+    allHits = rows.map(rowToHit);
+    setSheetsStatus("connected");
+  }
+
+  function applyFilter() {
+    buildTxnList(searchInput.value);
+    page = 0;
+    render();
+  }
+
+  async function open() {
+    modal.classList.add("open");
+    trapCleanup = trapFocus(modal);
+    searchInput.focus();
+    resultsDiv.innerHTML = `<div class="history-empty">Loading\u2026</div>`;
+    countSpan.textContent = "";
+    await loadAll();
+    sortCol = "ts"; sortDir = -1;
+    applyFilter();
+  }
+
+  function close() {
+    if (trapCleanup) { trapCleanup(); trapCleanup = null; }
+    modal.classList.remove("open");
+  }
+
+  openBtn.addEventListener("click", open);
+  closeFtrBtn.addEventListener("click", close);
+  modal.addEventListener("click", e => { if (e.target === modal) close(); });
+  modal.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+
+  let _debounce = null;
+  searchInput.addEventListener("input", () => {
+    clearTimeout(_debounce);
+    _debounce = setTimeout(applyFilter, 200);
+  });
+  searchInput.addEventListener("keydown", e => {
+    if (e.key === "Enter") { clearTimeout(_debounce); applyFilter(); }
+  });
+
+  // ── Sheets status pill — click to re-authorize when in error state ──
+  sheetsPill.addEventListener("click", async () => {
+    if (!sheetsPill.classList.contains("expired")) return;  // only act when errored
+    setSheetsStatus("checking");
+    sheetsPill.classList.add("checking");   // disable while working
+    try {
+      await refreshAuthToken();
+      _headerEnsured = false;
+      await loadAll();
+      sortCol = "ts"; sortDir = -1;
+      applyFilter();
+    } catch (err) {
+      setSheetsStatus("error");
+      console.warn("[POS] Re-auth failed:", err);
+    }
+  });
+})();
+
+
+
+
 
 el.checkoutBtn.addEventListener("click", runCheckoutPipeline);
 el.copyCsvBtn.addEventListener("click", copyCsvToClipboard);

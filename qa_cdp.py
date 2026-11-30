@@ -16,7 +16,7 @@ CDP_PORT = 19222
 import urllib.request
 _no_proxy = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _targets  = json.loads(_no_proxy.open(f"http://{CDP_HOST}:{CDP_PORT}/json").read())
-_pos = next((t for t in _targets if "TCGplayer Invisible POS" in t.get("title","")), None)
+_pos = next((t for t in _targets if "TCGplayer POS" in t.get("title","")), None)
 if not _pos:
     sys.exit("POS tab not found — open the extension first.")
 POS_WS = _pos["webSocketDebuggerUrl"]

@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>TCGplayer Invisible POS — UX Evaluation</title>
+<style>
+  :root {
+    --bg:#0f1117; --surface:#171c27; --surface2:#1e2436;
+    --border:#2c3550; --text:#e8eaf2; --muted:#7c88a8;
+    --accent:#4f80ff; --green:#22c55e; --amber:#f59e0b;
+    --red:#ef4444; --purple:#a855f7;
+    --score-good:#22c55e; --score-ok:#f59e0b; --score-bad:#ef4444;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+       line-height:1.6;font-size:15px;padding:32px 20px 60px}
+  .page{max-width:900px;margin:0 auto;display:flex;flex-direction:column;gap:32px}
+
+  /* Header */
+  .report-header{display:flex;flex-direction:column;gap:6px;padding-bottom:24px;
+                 border-bottom:1px solid var(--border)}
+  .report-header h1{font-size:26px;font-weight:800;color:var(--text)}
+  .report-header .sub{color:var(--muted);font-size:13px}
+  .report-header .role-pill{display:inline-flex;align-items:center;gap:6px;
+    padding:4px 12px;border-radius:999px;font-size:12px;font-weight:600;
+    background:rgba(79,128,255,.12);border:1px solid rgba(79,128,255,.35);color:var(--accent)}
+
+  /* Section */
+  section{display:flex;flex-direction:column;gap:14px}
+  h2{font-size:17px;font-weight:700;color:var(--text);display:flex;align-items:center;gap:10px}
+  h2 .icon{font-size:18px}
+  h3{font-size:14px;font-weight:700;color:var(--text);margin-bottom:4px}
+
+  /* Score grid */
+  .score-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:10px}
+  .score-card{background:var(--surface);border:1px solid var(--border);border-radius:10px;
+              padding:14px;display:flex;flex-direction:column;gap:6px}
+  .score-card .label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;
+                     color:var(--muted)}
+  .score-card .value{font-size:28px;font-weight:800;line-height:1}
+  .score-card .desc{font-size:12px;color:var(--muted);line-height:1.4}
+  .good{color:var(--score-good)}
+  .ok{color:var(--score-ok)}
+  .bad{color:var(--score-bad)}
+
+  /* Finding cards */
+  .findings{display:flex;flex-direction:column;gap:10px}
+  .finding{background:var(--surface);border:1px solid var(--border);border-radius:10px;
+           padding:14px 16px;display:flex;flex-direction:column;gap:6px}
+  .finding-header{display:flex;align-items:flex-start;gap:10px}
+  .severity{flex-shrink:0;padding:3px 9px;border-radius:5px;font-size:11px;font-weight:700;
+            text-transform:uppercase;letter-spacing:.5px;margin-top:1px}
+  .sev-high{background:rgba(239,68,68,.15);color:#fca5a5;border:1px solid rgba(239,68,68,.3)}
+  .sev-med{background:rgba(245,158,11,.15);color:#fcd34d;border:1px solid rgba(245,158,11,.3)}
+  .sev-low{background:rgba(99,102,241,.15);color:#a5b4fc;border:1px solid rgba(99,102,241,.3)}
+  .finding-title{font-weight:700;font-size:14px}
+  .finding-body{font-size:13px;color:var(--muted);line-height:1.6;padding-left:0}
+  .rec{font-size:13px;color:#86efac;padding:8px 10px;
+       background:rgba(34,197,94,.07);border-left:2px solid rgba(34,197,94,.5);
+       border-radius:0 6px 6px 0;margin-top:4px}
+  .rec strong{color:#bbf7d0}
+
+  /* Strength cards */
+  .strengths{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+  .strength{background:var(--surface);border:1px solid rgba(34,197,94,.2);border-radius:10px;
+            padding:14px;display:flex;gap:12px;align-items:flex-start}
+  .strength .icon{font-size:20px;flex-shrink:0;margin-top:1px}
+  .strength h3{font-size:13px;font-weight:700;margin-bottom:3px}
+  .strength p{font-size:12px;color:var(--muted);line-height:1.5}
+
+  /* Summary table */
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--border)}
+  th{color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.6px}
+  tr:last-child td{border-bottom:none}
+  .pill-sm{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600}
+
+  /* Divider */
+  .divider{border:none;border-top:1px solid var(--border)}
+
+  /* Callout */
+  .callout{background:var(--surface2);border:1px solid var(--border);border-radius:10px;
+           padding:14px 16px;font-size:13px;color:var(--muted);line-height:1.6}
+  .callout strong{color:var(--text)}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <!-- ── Header ───────────────────────────────────────────────────── -->
+  <div class="report-header">
+    <span class="role-pill">◆ UX Design Evaluation</span>
+    <h1>TCGplayer Invisible POS</h1>
+    <span class="sub">Chrome Extension · pos.html + pos.js · Single-page point-of-sale terminal for TCGplayer sellers</span>
+  </div>
+
+  <!-- ── Dimension scores ──────────────────────────────────────────── -->
+  <section>
+    <h2><span class="icon">📊</span>Dimension Scores</h2>
+    <div class="score-grid">
+      <div class="score-card">
+        <span class="label">Visual Design</span>
+        <span class="value good">A−</span>
+        <span class="desc">Polished dark theme, consistent token system, good use of colour for status semantics</span>
+      </div>
+      <div class="score-card">
+        <span class="label">Layout &amp; IA</span>
+        <span class="value ok">B+</span>
+        <span class="desc">Logical two-panel split; some density issues and a buried credit/tax placement</span>
+      </div>
+      <div class="score-card">
+        <span class="label">Feedback / Status</span>
+        <span class="value ok">B</span>
+        <span class="desc">Status is pervasive but overloaded into a single line; two separate status elements can conflict</span>
+      </div>
+      <div class="score-card">
+        <span class="label">Interaction Design</span>
+        <span class="value ok">B</span>
+        <span class="desc">Good keyboard shortcut; product-line cycling and toggle buttons have discoverability gaps</span>
+      </div>
+      <div class="score-card">
+        <span class="label">Error Handling</span>
+        <span class="value ok">B−</span>
+        <span class="desc">Session-expiry path is handled; raw API error strings and native confirm() break the experience</span>
+      </div>
+      <div class="score-card">
+        <span class="label">Terminology</span>
+        <span class="value bad">C+</span>
+        <span class="desc">Checkout modal uses internal engineering terms; "Roca Vision" and "Staged" are opaque to sellers</span>
+      </div>
+      <div class="score-card">
+        <span class="label">Reversibility / Safety</span>
+        <span class="value ok">B−</span>
+        <span class="desc">Checkout is guarded; cart removal has no undo; no warning on switching product line with items in cart</span>
+      </div>
+      <div class="score-card">
+        <span class="label">Accessibility</span>
+        <span class="value bad">C</span>
+        <span class="desc">No ARIA labels on icon-only buttons, hidden labels for toggles, no focus trap in modals</span>
+      </div>
+    </div>
+  </section>
+
+  <hr class="divider"/>
+
+  <!-- ── Strengths ─────────────────────────────────────────────────── -->
+  <section>
+    <h2><span class="icon">✅</span>What Works Well</h2>
+    <div class="strengths">
+      <div class="strength">
+        <span class="icon">🎨</span>
+        <div>
+          <h3>Dark-first, POS-appropriate theme</h3>
+          <p>High-contrast dark palette reduces eye strain in retail environments. Consistent design token usage across all UI surfaces creates a coherent feel.</p>
+        </div>
+      </div>
+      <div class="strength">
+        <span class="icon">⌨️</span>
+        <div>
+          <h3>Space-bar capture shortcut</h3>
+          <p>Letting operators capture a frame with Space without lifting hands off a physical card is a significant ergonomic win for high-volume scanning.</p>
+        </div>
+      </div>
+      <div class="strength">
+        <span class="icon">✨</span>
+        <div>
+          <h3>Flash animation on cart arrival</h3>
+          <p>The green flash border when a card lands in the cart provides clear, non-intrusive confirmation that the scan or search succeeded.</p>
+        </div>
+      </div>
+      <div class="strength">
+        <span class="icon">🔍</span>
+        <div>
+          <h3>Hover card preview</h3>
+          <p>Hovering any card thumbnail expands it to a 360 px overlay, upgrading to the highest-available CDN resolution. Excellent for quick visual verification without navigating away.</p>
+        </div>
+      </div>
+      <div class="strength">
+        <span class="icon">🏷️</span>
+        <div>
+          <h3>Multi-tier badge system</h3>
+          <p>Each cart row shows a confidence badge, an inventory/stock badge, and a price-source badge (Listed/Market), giving sellers the right information density at a glance.</p>
+        </div>
+      </div>
+      <div class="strength">
+        <span class="icon">🔄</span>
+        <div>
+          <h3>Cart persistence across reloads</h3>
+          <p>Using <code>chrome.storage.session</code> to survive accidental tab closes is a thoughtful, user-protecting safeguard specific to the browser extension context.</p>
+        </div>
+      </div>
+      <div class="strength">
+        <span class="icon">📐</span>
+        <div>
+          <h3>Camera reticle design</h3>
+          <p>L-corner brackets, a crosshair, and a box-shadow vignette all achieved without extra DOM elements. The "Align card here" label is correctly positioned inside the frame.</p>
+        </div>
+      </div>
+      <div class="strength">
+        <span class="icon">🌟</span>
+        <div>
+          <h3>Green in-stock cards in search results</h3>
+          <p>Results that match your live inventory receive a distinctive green tint and border, letting sellers pick the right listing instantly from a grid of results.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <hr class="divider"/>
+
+  <!-- ── Findings ───────────────────────���──────────────────────────── -->
+  <section>
+    <h2><span class="icon">🔎</span>Findings &amp; Recommendations</h2>
+    <div class="findings">
+
+      <!-- 1 -->
+      <div class="finding">
+        <div class="finding-header">
+          <span class="severity sev-high">High</span>
+          <span class="finding-title">Checkout modal speaks in engineering language</span>
+        </div>
+        <p class="finding-body">
+          The pipeline modal title reads <em>"Invisible Inventory Deduction Pipeline"</em> and its steps say
+          <em>"POST CSV → Import to Staged (3-step pipeline)"</em> and <em>"Move Staged → Live inventory."</em>
+          These are implementation details. A seller running a transaction at a convention or store front sees
+          internal API choreography, not a sale completion flow. The jargon creates anxiety ("staged" implies
+          something might fail) and reduces trust.
+        </p>
+        <div class="rec">
+          <strong>Recommendation:</strong> Rename the modal to "Completing Sale" and simplify the step labels to
+          seller-readable milestones: (1) "Preparing inventory update", (2) "Submitting changes to TCGplayer",
+          (3) "Applying changes to live listings", (4) "Cleaning up." The CSV preview is an audit artifact that
+          matters only on failure — collapse it behind a "Show details" disclosure or move it below the fold.
+        </div>
+      </div>
+
+      <!-- 2 -->
+      <div class="finding">
+        <div class="finding-header">
+          <span class="severity sev-high">High</span>
+          <span class="finding-title">Native <code>window.confirm()</code> breaks visual continuity</span>
+        </div>
+        <p class="finding-body">
+          The checkout confirmation uses the browser's default <code>confirm()</code> dialog — an unstyled,
+          grey OS-chrome popup that visually clashes with the dark theme. This is especially jarring on a
+          high-stakes, irreversible action. It also cannot be tested reliably across browser environments and
+          blocks the tab while open.
+        </p>
+        <div class="rec">
+          <strong>Recommendation:</strong> Replace with a styled confirmation modal (the same modal infrastructure
+          already exists in the codebase). Show item count, total, and a clear "This will update your live TCGplayer
+          listings" note in the same dark-panel aesthetic. Use a red "Complete Sale" primary button and a neutral "Cancel."
+        </div>
+      </div>
+
+      <!-- 3 -->
+      <div class="finding">
+        <div class="finding-header">
+          <span class="severity sev-high">High</span>
+          <span class="finding-title">Product-line cycling has no affordance or preview</span>
+        </div>
+        <p class="finding-body">
+          Clicking the product-line pill silently cycles through MTG → PKM → ONE → RFT → MTG.
+          There is no tooltip listing the available options, no indication of what clicking will do,
+          and no visual preview of the next value. A new user has no way to discover that four product
+          lines exist or to jump directly to Pokémon from Riftbound. The pill label (e.g. "MTG") only
+          shows the current state.
+        </p>
+        <div class="rec">
+          <strong>Recommendation:</strong> On hover, show a dropdown with all four product lines (checkmark on the
+          active one). This is a one-line DOM change using a <code>&lt;select&gt;</code> styled to match the pill, or
+          a custom popover. At minimum, add a tooltip: <em>"Click to cycle: MTG → PKM → ONE → RFT."</em>
+        </div>
+      </div>
+
+      <!-- 4 -->
+      <div class="finding">
+        <div class="finding-header">
+          <span class="severity sev-high">High</span>
+          <span class="finding-title">No warning when switching product lines with items in the cart</span>
+        </div>
+        <p class="finding-body">
+          Switching from MTG to PKM re-renders all cart rows with new foil-type dropdowns. An MTG row
+          originally set to "Nontraditional Foil" will silently snap to a PKM printing option, corrupting
+          the SKU resolution without any notification to the seller. Prices will recalculate incorrectly
+          and the wrong items may be deducted at checkout.
+        </p>
+        <div class="rec">
+          <strong>Recommendation:</strong> When <code>state.cart.length &gt; 0</code> and the product line is
+          about to change, show a one-line inline warning: <em>"Switching product lines will reset printing
+          options on existing cart items. Continue?"</em> An in-place confirm within the pill flow is enough —
+          no full modal needed.
+        </div>
+      </div>
+
+      <!-- 5 -->
+      <div class="finding">
+        <div class="finding-header">
+          <span class="severity sev-med">Medium</span>
+          <span class="finding-title">Single status bar handles too many concerns</span>
+        </div>
+        <p class="finding-body">
+          <code>#scanner-status</code> in the left column is updated by: camera enable/disable, batch
+          processing progress, inventory loading, session expiry, product-line switches, manual search feedback,
+          and error messages. Because it is one text node, messages overwrite each other. A "Switched to PKM"
+          message immediately hides an in-progress "Loading live inventory…" notice. Meanwhile,
+          <code>#manual-status</code> (above the cart) also exists but only shows add confirmations.
+          The two-status architecture is under-used.
+        </p>
+        <div class="rec">
+          <strong>Recommendation:</strong> Promote the status bar to a small notification stack (two slots:
+          "scanner/camera" and "system/inventory"). Give persistent inventory and session states a fixed badge
+          placement rather than transiently overwriting the status line. Time-limited messages (search result
+          confirmations) can fade out after 3 s.
+        </div>
+      </div>
+
+      <!-- 6 -->
+      <div class="finding">
+        <div class="finding-header">
+          <span class="severity sev-med">Medium</span>
+          <span class="finding-title">Cart item deletion has no undo</span>
+        </div>
+        <p class="finding-body">
+          Pressing the trash icon immediately and permanently removes a cart row. In a POS context — where
+          a seller may be handling cards, talking to a customer, and clicking quickly — accidental deletion
+          has real cost. There is no undo, no "are you sure," and no way to recover the item without
+          re-scanning or searching again.
+        </p>
+        <div class="rec">
+          <strong>Recommendation:</strong> Add a brief (3–4 s) "Undo" toast that appears inline in the cart after
+          removal, using the existing flash/timer infrastructure already in <code>renderCart</code>. Alternatively,
+          decrement-to-zero can retain the row at qty 0 (greyed out) for one interaction before auto-removing.
+        </div>
+      </div>
+
+      <!-- 7 -->
+      <div class="finding">
+        <div class="finding-header">
+          <span class="severity sev-med">Medium</span>
+          <span class="finding-title">"Token" and "In Stock" toggles are not obviously toggleable</span>
+        </div>
+        <p class="finding-body">
+          The two toggle buttons in the manual add bar have <code>visibility:hidden</code> labels above them
+          (a layout hack to align them with the form columns). The "In Stock" button defaults to active but only
+          visually signals this via a blue tint — a state that is easy to miss. Neither button's label describes
+          the current state ("In Stock: ON") vs the action on click ("Click to show all"). Users who don't notice
+          the toggle may be confused when searching returns no results for a card they know exists but didn't list.
+        </p>
+        <div class="rec">
+          <strong>Recommendation:</strong> Give the toggles proper visible labels ("Show only in-stock", with a
+          checked icon). Consider moving them out of the dense 8-column form into a smaller filter row below, or
+          use proper <code>&lt;label&gt;&lt;input type="checkbox"&gt;</code> semantics styled to match the UI.
+        </div>
+      </div>
+
+      <!-- 8 -->
+      <div class="finding">
+        <div class="finding-header">
+          <span class="severity sev-med">Medium</span>
+          <span class="finding-title">Credit and Tax inputs are spatially disconnected from the totals they affect</span>
+        </div>
+        <p class="finding-body">
+          The Credit and Tax inputs sit in the top toolbar of the cart column, while their effect is shown
+          in the footer totals at the bottom. The inputs and results are separated by the entire cart list —
+          potentially many rows. This breaks the proximity principle: related cause and effect should be visually
+          near each other.
+        </p>
+        <div class="rec">
+          <strong>Recommendation:</strong> Move the Credit and Tax inputs into the footer row, adjacent to the
+          totals they influence. The footer already has available horizontal space. This also frees the cart
+          toolbar for more directly relevant controls (e.g. a "Clear Cart" action, currently absent).
+        </div>
+      </div>
+
+      <!-- 9 -->
+      <div class="finding">
+        <div class="finding-header">
+          <span class="severity sev-med">Medium</span>
+          <span class="finding-title">Session re-authentication requires manual tab switching with no feedback loop</span>
+        </div>
+        <p class="finding-body">
+          When the session expires and the user clicks the red pill, a new tab opens to the Seller Portal and
+          the status bar says "Opened Seller Portal — log in and return here." But the POS never automatically
+          detects that the user has re-authenticated and re-validated the session. The pill stays red until the
+          user manually clicks it again. For sellers interrupted mid-transaction, this is friction at the worst
+          moment.
+        </p>
+        <div class="rec">
+          <strong>Recommendation:</strong> After opening the re-auth tab, start polling <code>checkSession()</code>
+          every 10 s (or use <code>chrome.tabs.onUpdated</code> to detect when the Seller Portal tab reaches a
+          successful URL). Auto-restore the green pill and reload inventory without user action.
+        </div>
+      </div>
+
+      <!-- 10 -->
+      <div class="finding">
+        <div class="finding-header">
+          <span class="severity sev-med">Medium</span>
+          <span class="finding-title">"Roca Vision Batch Queue" uses an internal brand name</span>
+        </div>
+        <p class="finding-body">
+          The queue section is labelled "Roca Vision Batch Queue." Roca Vision is an internal TCGplayer service
+          name that most sellers will not recognise. The same applies to "Send Batch to Scan &amp; Identify"
+          and "Delete temporary Roca Vision scan batch" in the checkout pipeline.
+        </p>
+        <div class="rec">
+          <strong>Recommendation:</strong> Rename to "Card Scan Queue" and "Send for Identification." This is a
+          purely cosmetic change with no logic impact, and makes the UI self-explanatory to any TCGplayer seller.
+        </div>
+      </div>
+
+      <!-- 11 -->
+      <div class="finding">
+        <div class="finding-header">
+          <span class="severity sev-low">Low</span>
+          <span class="finding-title">Manual add bar is too dense at typical extension widths</span>
+        </div>
+        <p class="finding-body">
+          The form packs 8 columns into a fixed grid with hard-coded pixel widths
+          (<code>88px 84px 1.3fr 118px 140px 72px 80px 56px</code>). At 1120 px and below, it already
+          breaks into a "repeat(4,1fr)" fallback that may cut off labels. The card name field gets only a
+          <code>1.3fr</code> share in the compact layout — often too narrow for longer names to be legible.
+        </p>
+        <div class="rec">
+          <strong>Recommendation:</strong> Split the bar into two logical rows on narrow viewports: row 1 for
+          lookup identifiers (Set, #, Name, Add button) and row 2 for filters (Printing, Condition, Token, In Stock).
+          This keeps each row unambiguous and prevents label truncation.
+        </div>
+      </div>
+
+      <!-- 12 -->
+      <div class="finding">
+        <div class="finding-header">
+          <span class="severity sev-low">Low</span>
+          <span class="finding-title">No "Clear Cart" action is reachable without deleting row-by-row</span>
+        </div>
+        <p class="finding-body">
+          Starting a fresh transaction after a failed or aborted checkout requires deleting every cart row
+          individually. "Finish &amp; Clear Cart" in the checkout modal clears the cart but only after a
+          completed pipeline. There is no accessible "Clear" or "New Transaction" button on the main view.
+        </p>
+        <div class="rec">
+          <strong>Recommendation:</strong> Add a "Clear Cart" button to the cart toolbar (or footer). Guard it
+          with a simple inline confirm only when the cart has items: a small popover "Clear all X items?" with
+          "Yes" / "Cancel" is sufficient.
+        </div>
+      </div>
+
+      <!-- 13 -->
+      <div class="finding">
+        <div class="finding-header">
+          <span class="severity sev-low">Low</span>
+          <span class="finding-title">Accessibility gaps: missing ARIA roles, hidden labels, no focus trap</span>
+        </div>
+        <p class="finding-body">
+          Icon-only interactive elements (the trash button uses an SVG with no accessible name; the
+          quantity +/− buttons have bare "+" and "−" labels). The <code>visibility:hidden</code> labels above
+          Token/In Stock break screen reader association. Modals have <code>role="dialog"</code> and
+          <code>aria-modal</code> but no focus trap — pressing Tab inside the verify or checkout modal
+          will cycle into the obscured background content.
+        </p>
+        <div class="rec">
+          <strong>Recommendation:</strong> Add <code>aria-label</code> to all icon buttons. Implement a minimal
+          focus trap on modal open (capture Tab/Shift-Tab, return focus to trigger on close). Replace
+          <code>visibility:hidden</code> labels with real labels or <code>aria-label</code> attributes on the
+          toggle buttons.
+        </div>
+      </div>
+
+      <!-- 14 -->
+      <div class="finding">
+        <div class="finding-header">
+          <span class="severity sev-low">Low</span>
+          <span class="finding-title">Raw CSV preview in checkout modal is developer-facing output</span>
+        </div>
+        <p class="finding-body">
+          The <code>&lt;pre&gt;</code> block showing
+          <code>TCGplayer Id,Add to Quantity,TCG Marketplace Price</code> is an internal audit artefact.
+          For sellers, seeing raw CSV data during a transaction is confusing and adds no actionable
+          information during the happy path.
+        </p>
+        <div class="rec">
+          <strong>Recommendation:</strong> Collapse the CSV preview behind a "Download audit CSV" button that
+          appears only after the pipeline completes. Sellers who need it can get it; it doesn't clutter the
+          success view for everyone else.
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <hr class="divider"/>
+
+  <!-- ── Summary table ─────────────────────────────────────────────── -->
+  <section>
+    <h2><span class="icon">📋</span>Priority Summary</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>#</th><th>Finding</th><th>Severity</th><th>Effort to fix</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>1</td>
+          <td>Checkout modal engineering language</td>
+          <td><span class="pill-sm" style="background:rgba(239,68,68,.15);color:#fca5a5;border:1px solid rgba(239,68,68,.3)">High</span></td>
+          <td>Low — rename strings only</td>
+        </tr>
+        <tr>
+          <td>2</td>
+          <td>Native <code>confirm()</code> dialog</td>
+          <td><span class="pill-sm" style="background:rgba(239,68,68,.15);color:#fca5a5;border:1px solid rgba(239,68,68,.3)">High</span></td>
+          <td>Medium — new modal component</td>
+        </tr>
+        <tr>
+          <td>3</td>
+          <td>Product-line cycling has no affordance</td>
+          <td><span class="pill-sm" style="background:rgba(239,68,68,.15);color:#fca5a5;border:1px solid rgba(239,68,68,.3)">High</span></td>
+          <td>Low–Medium — dropdown or tooltip</td>
+        </tr>
+        <tr>
+          <td>4</td>
+          <td>No warning when switching product line with cart items</td>
+          <td><span class="pill-sm" style="background:rgba(239,68,68,.15);color:#fca5a5;border:1px solid rgba(239,68,68,.3)">High</span></td>
+          <td>Low — guard in switchProductLine()</td>
+        </tr>
+        <tr>
+          <td>5</td>
+          <td>Status bar overloaded with unrelated concerns</td>
+          <td><span class="pill-sm" style="background:rgba(245,158,11,.15);color:#fcd34d;border:1px solid rgba(245,158,11,.3)">Medium</span></td>
+          <td>Medium — refactor notification model</td>
+        </tr>
+        <tr>
+          <td>6</td>
+          <td>Cart removal has no undo</td>
+          <td><span class="pill-sm" style="background:rgba(245,158,11,.15);color:#fcd34d;border:1px solid rgba(245,158,11,.3)">Medium</span></td>
+          <td>Medium — transient undo toast</td>
+        </tr>
+        <tr>
+          <td>7</td>
+          <td>Token / In Stock toggles lack clear state labelling</td>
+          <td><span class="pill-sm" style="background:rgba(245,158,11,.15);color:#fcd34d;border:1px solid rgba(245,158,11,.3)">Medium</span></td>
+          <td>Low — label + checkbox semantics</td>
+        </tr>
+        <tr>
+          <td>8</td>
+          <td>Credit/Tax inputs spatially disconnected from totals</td>
+          <td><span class="pill-sm" style="background:rgba(245,158,11,.15);color:#fcd34d;border:1px solid rgba(245,158,11,.3)">Medium</span></td>
+          <td>Low — move to footer row</td>
+        </tr>
+        <tr>
+          <td>9</td>
+          <td>Session re-auth requires manual tab switching</td>
+          <td><span class="pill-sm" style="background:rgba(245,158,11,.15);color:#fcd34d;border:1px solid rgba(245,158,11,.3)">Medium</span></td>
+          <td>Medium — polling / tabs API</td>
+        </tr>
+        <tr>
+          <td>10</td>
+          <td>"Roca Vision" jargon in queue section</td>
+          <td><span class="pill-sm" style="background:rgba(245,158,11,.15);color:#fcd34d;border:1px solid rgba(245,158,11,.3)">Medium</span></td>
+          <td>Low — rename strings only</td>
+        </tr>
+        <tr>
+          <td>11</td>
+          <td>Manual add bar too dense on narrow screens</td>
+          <td><span class="pill-sm" style="background:rgba(99,102,241,.15);color:#a5b4fc;border:1px solid rgba(99,102,241,.3)">Low</span></td>
+          <td>Medium — responsive layout refactor</td>
+        </tr>
+        <tr>
+          <td>12</td>
+          <td>No "Clear Cart" button on the main view</td>
+          <td><span class="pill-sm" style="background:rgba(99,102,241,.15);color:#a5b4fc;border:1px solid rgba(99,102,241,.3)">Low</span></td>
+          <td>Low — add one button</td>
+        </tr>
+        <tr>
+          <td>13</td>
+          <td>Accessibility gaps (ARIA, focus trap, hidden labels)</td>
+          <td><span class="pill-sm" style="background:rgba(99,102,241,.15);color:#a5b4fc;border:1px solid rgba(99,102,241,.3)">Low</span></td>
+          <td>Low–Medium — scattered fixes</td>
+        </tr>
+        <tr>
+          <td>14</td>
+          <td>Raw CSV preview in checkout modal</td>
+          <td><span class="pill-sm" style="background:rgba(99,102,241,.15);color:#a5b4fc;border:1px solid rgba(99,102,241,.3)">Low</span></td>
+          <td>Low — collapse behind button</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <hr class="divider"/>
+
+  <!-- ── Closing note ───────────────────────────────────────────────── -->
+  <div class="callout">
+    <strong>Overall impression.</strong> This is a technically sophisticated tool with a visual quality well above
+    what most browser extensions achieve. The dark theme is POS-appropriate, the card-art preview is delightful,
+    and the scan workflow is well-considered. The main UX debt is concentrated in two areas: <strong>language that
+    was written for the developer who built it</strong> rather than the seller who uses it (checkout modal, queue
+    labels, pipeline steps), and a small cluster of <strong>interaction design gaps</strong> that are low-effort
+    to fix (product-line affordance, cart removal undo, credit/tax positioning). Addressing the four high-severity
+    items would meaningfully raise the perceived quality and safety of the checkout flow — the most consequential
+    action in the application.
+  </div>
+
+</div>
+</body>
+</html>

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TCGplayer Invisible POS</title>
+  <title>TCGplayer POS</title>
   <style>
     :root {
       --bg: #0d1017; --panel: #151922; --panel-alt: #1c212e; --border: #2a3142;
@@ -26,8 +26,9 @@
     .pill:hover { background:#262c3b; }
     .pill .dot { width:8px; height:8px; border-radius:50%; background:var(--green); }
     .pill .dot-blue { width:8px; height:8px; border-radius:50%; background:var(--accent); }
-    .pill.expired { border-color:rgba(239,68,68,.5); background:rgba(239,68,68,.14); color:#fecaca; }
+    .pill.expired { border-color:rgba(239,68,68,.5); background:rgba(239,68,68,.14); color:#fecaca; cursor:pointer; }
     .pill.expired .dot { background:var(--red); }
+    .pill.checking { opacity:.6; cursor:default; }
     main { flex:1; display:grid; grid-template-columns:380px 1fr; overflow:hidden; }
     .scanner-col { background:var(--panel); border-right:1px solid var(--border);
                    padding:16px; display:flex; flex-direction:column; gap:14px; overflow-y:auto; }
@@ -185,7 +186,19 @@
                    gap:4px; font-size:10px; font-weight:700; padding:2px 6px;
                    border-radius:4px; margin-top:2px; white-space:nowrap; }
     .price-badge.seller { background:rgba(34,197,94,.14); border:1px solid rgba(34,197,94,.4); color:#86efac; }
-    .price-badge.fallback { background:rgba(245,158,11,.14); border:1px solid rgba(245,158,11,.35); color:#fcd34d; }
+    .price-badge.fallback  { background:rgba(245,158,11,.14); border:1px solid rgba(245,158,11,.35); color:#fcd34d; }
+    .price-badge.override  { background:rgba(239,68,68,.14);  border:1px solid rgba(239,68,68,.4);  color:#fca5a5; }
+    .price-override-wrap   { display:flex; align-items:center; gap:4px; }
+    .price-override-input  { width:58px !important; padding:3px 4px; font-size:13px; font-weight:700;
+                             text-align:right; background:var(--panel-alt);
+                             border:1px solid var(--accent); border-radius:4px; color:var(--text);
+                             -moz-appearance:textfield; }
+    .price-override-input::-webkit-inner-spin-button,
+    .price-override-input::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
+    .price-override-input:focus { outline:none; }
+    .price-override-clear  { background:none; border:none; cursor:pointer; color:var(--muted);
+                             font-size:14px; line-height:1; padding:0 2px; }
+    .price-override-clear:hover { color:#ef4444; }
     select, input[type="text"], input[type="number"] {
       background:var(--panel-alt); color:var(--text); border:1px solid var(--border);
       border-radius:6px; padding:6px 8px; font-size:12px; width:100%; }
@@ -301,6 +314,33 @@
     .undo-toast-btn:hover { background:rgba(245,158,11,.2); }
     .inventory-status { font-size:11px; color:var(--muted); padding:4px 12px 0;
                         min-height:16px; line-height:1.4; }
+    /* ── Sales history modal ── */
+    .history-search-row { display:flex; gap:8px; align-items:center; }
+    .history-table { width:100%; border-collapse:collapse; font-size:12px; }
+    .history-th { text-align:left; padding:6px 8px; color:var(--muted);
+                  font-weight:600; border-bottom:1px solid var(--border);
+                  white-space:nowrap; cursor:pointer; user-select:none; }
+    .history-th:hover { color:var(--text); }
+    .history-th--active { color:var(--accent); }
+    .history-sort-icon { font-size:10px; margin-left:3px; opacity:.7; }
+    .history-table td { padding:7px 8px; border-bottom:1px solid rgba(42,49,66,.6);
+                        vertical-align:top; }
+    .history-table tr:last-child td { border-bottom:none; }
+    .history-table tbody tr:hover td { background:rgba(255,255,255,.03); }
+    .history-empty { text-align:center; color:var(--muted); font-size:13px; padding:32px 0; }
+    .history-pager { display:flex; align-items:center; justify-content:center;
+                     gap:14px; padding:10px 0 2px; font-size:12px; color:var(--muted); }
+    .history-txn-row { cursor:pointer; user-select:none; }
+    .history-txn-row td { background:rgba(255,255,255,.04); font-size:11px;
+                          color:var(--muted); padding:5px 8px; border-bottom:1px solid var(--border); }
+    .history-txn-row:hover td { background:rgba(255,255,255,.08); }
+    .history-txn-toggle { font-size:10px; margin-right:5px; display:inline-block;
+                          transition:transform .15s; }
+    .history-txn-row.open .history-txn-toggle { transform:rotate(90deg); }
+    .history-sibling-row td { background:rgba(255,255,255,.015); }
+    .history-sibling-row.hidden { display:none; }
+    .history-match-row td { background:rgba(99,179,237,.07); }
+    .history-match-row td:nth-child(2) strong { color:var(--accent); }
   </style>
 </head>
 <body>
@@ -309,7 +349,7 @@
 <header>
   <div class="brand">
     <span class="brand-dot"></span>
-    <span>TCGplayer Invisible POS</span>
+    <span>TCGplayer POS</span>
   </div>
   <div class="header-right">
     <div class="pl-switcher" id="pl-switcher">
@@ -325,6 +365,10 @@
         <div class="pl-option" data-plid="89" role="option">RFT <span class="pl-opt-sub">Riftbound (no scanning)</span></div>
       </div>
     </div>
+    <button id="history-btn" class="pill" title="Search past sales">
+      <span class="dot-blue"></span>
+      <span>History</span>
+    </button>
     <button id="session-pill" class="pill" title="Click to test session connectivity">
       <span class="dot"></span>
       <span id="session-pill-text">Checking session…</span>
@@ -573,6 +617,31 @@
     <div class="modal-footer">
       <button id="confirm-cancel-btn" class="btn-sm">Cancel</button>
       <button id="confirm-proceed-btn" class="btn-primary" style="padding:9px 20px">Complete Sale</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Sales History Modal ────────────────────────────────────────── -->
+<div id="history-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="history-modal-title">
+  <div class="modal" style="max-width:860px">
+    <div class="modal-header">
+      <strong id="history-modal-title">Sales History</strong>
+      <button id="sheets-status-pill" class="pill checking" title="Google Sheets connection status">
+        <span class="dot-blue" id="sheets-status-dot"></span>
+        <span id="sheets-status-text">Checking…</span>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="history-search-row">
+        <input id="history-search" type="text" placeholder="Search by card name…" style="flex:1" />
+      </div>
+      <div id="history-results">
+        <div class="history-empty">Enter a card name above to search.</div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <span id="history-count" style="font-size:12px;color:var(--muted);margin-right:auto"></span>
+      <button id="close-history-footer-btn" class="btn-sm">Close</button>
     </div>
   </div>
 </div>

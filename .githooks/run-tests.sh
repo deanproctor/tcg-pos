@@ -5,7 +5,7 @@
 #
 # Prerequisites:
 #   - Chrome running with --remote-debugging-port=19222
-#   - "TCGplayer Invisible POS" tab open
+#   - "TCGplayer POS" tab open
 #   - Authenticated TCGplayer Seller Portal session
 #   - websocket-client installed: pip install websocket-client
 #

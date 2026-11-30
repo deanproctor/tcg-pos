@@ -1,4 +1,4 @@
-# pre-commit hook configuration for TCGplayer Invisible POS
+# pre-commit hook configuration for TCGplayer POS
 #
 # Install hooks:
 #   pip install pre-commit          (if not already installed)

@@ -5,7 +5,7 @@ Usage:
     from cdp import CDPSession
 
     with CDPSession("172.31.192.1", 19222) as s:
-        s.connect_to_title("TCGplayer Invisible POS")
+        s.connect_to_title("TCGplayer POS")
         s.reload(ignore_cache=True)
         value = s.js("document.title")
 """

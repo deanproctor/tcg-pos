@@ -1,4 +1,4 @@
-# TCGplayer Invisible POS
+# TCGplayer POS
 
 A full-screen point-of-sale terminal for TCGplayer sellers, delivered as a Chrome extension. It reuses the browser's live Seller Portal session — no API keys or separate login required.
 
@@ -21,7 +21,7 @@ Browser (logged into TCGplayer Seller Portal)
 │
 ├── store.tcgplayer.com tabs   ← authentication happens here
 │
-└── [Extension] TCGplayer Invisible POS tab
+└── [Extension] TCGplayer POS tab
         ├── pos.html                 (markup)
         ├── pos.js  (UI + state)  ──→  tcgApi.js  (API adapter)
         └── background.js (service worker — only opens the tab)

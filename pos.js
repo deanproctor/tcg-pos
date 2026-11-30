@@ -59,7 +59,10 @@ const PRODUCT_LINE_CONFIGS = {
     label:            "ONE",
     qlProductLineId:  4,
     fallback:         "https://placehold.co/96x134/1c212e/94a3b8?text=ONE",
-    overridePrintings: false,
+    // ONE's live API returns "Foil" and "Textured Foil" rather than the product's
+    // actual printing names ("Alternate Art", "Jolly Roger Foil"), so we override
+    // with the config directly — same reason MTG uses overridePrintings.
+    overridePrintings: true,
     printingConfig: {
       "Normal":           { mult:1.00, skuOff:0 },
       "Alternate Art":    { mult:1.50, skuOff:0 },
@@ -525,7 +528,21 @@ async function switchProductLine(newId) {
     if (!opt) return;
     closeDropdown();
     const newId = Number(opt.dataset.plid);
-    if (newId !== productLineId) await switchProductLine(newId);
+    if (newId === productLineId) return;
+
+    // Warn before switching when the cart has items.  Using the styled modal
+    // (not window.confirm) keeps the browser — and CDP — non-blocking.
+    if (state.cart.length > 0) {
+      const newCfg = PRODUCT_LINE_CONFIGS[newId];
+      const bodyHtml =
+        `Switch to <strong>${newCfg?.label ?? newId}</strong>?<br><br>` +
+        `Your ${state.cart.length} cart item(s) will remain but may not price ` +
+        `correctly under the new product line.`;
+      const ok = await showConfirmModal(bodyHtml,
+        { title: "Switch Product Line", proceedLabel: "Switch" });
+      if (!ok) return;
+    }
+    await switchProductLine(newId);
   });
 
   document.addEventListener("click", () => closeDropdown());
@@ -754,8 +771,10 @@ async function sendBatchToRocaVision() {
           foilTypes:    { ...FOIL_TYPES },
           qty:          1,
           confidence:   item.confidence  || "Unknown",
-          // "Good" and "High" are both valid Roca Vision outcomes; only warn below that
-          lowConfidence: !["high","good"].includes((item.confidence || "").toLowerCase()),
+          // "Good" and "High" are both valid Roca Vision outcomes; only warn below that.
+          // item.confidence may arrive as a numeric score (0–1) from some API versions,
+          // so coerce to string before calling toLowerCase.
+          lowConfidence: !["high","good"].includes(String(item.confidence ?? "").toLowerCase()),
           flash:         true
         };
         state.cart.unshift(row);
@@ -876,7 +895,8 @@ function addCardToCartWithFlash(card, foilType, condition) {
   const row = {
     rowId: nextRowId++, ...card,
     condition: resolvedCond, foilType: resolvedFoil,
-    foilTypes: foilTypesMap,
+    // foilTypes snapshot intentionally omitted — renderCart calls buildFoilTypes()
+    // at render time so the dropdown always reflects the current product line.
     qty:1, lowConfidence:false, flash:true
   };
   state.cart.unshift(row);
@@ -949,7 +969,11 @@ async function handleManualSubmit(e) {
 
     // Resolved search inputs: Scryfall name overrides an empty name field, but
     // the user's explicit name is kept if they typed one (Scryfall is a fallback).
-    resolvedName          = cardName || sfCard?.name || "";
+    // When token mode is on, only use the Scryfall name if the card Scryfall found
+    // is itself a token — otherwise the name would be a regular card name and
+    // "Blue Ward Token" would match nothing (or worse, a wrong card).
+    const sfIsToken   = /\btoken\b/i.test(sfCard?.type_line ?? "");
+    resolvedName          = cardName || (sfIsToken ? sfCard?.name : "") || "";
     const resolvedSetName = sfSetName || setCode;    // prefer full set name for inventory filter
 
     // Run catalog search and inventory scan in parallel.
@@ -965,11 +989,10 @@ async function handleManualSubmit(e) {
     // so a second query with the zero-padded form recovers those.
     // Both queries are run in parallel and merged, with duplicates removed by tcgplayerId.
     // (When a name was resolved from Scryfall this fallback is not needed — skip it.)
-    // Returns an alternate card-number form to search alongside the raw input:
-    //   "46"   → "0046"  (pad unpadded number for TCGplayer's 4-digit format)
-    //   "046"  → "46"    (strip leading zeros — TCGplayer stores without them)
-    //   "0046" → "46"    (same)
-    // Returns null when no alternate is useful (non-numeric, slash/dash formats).
+    //
+    // altNum: returns the OTHER direction of a number (pad ↔ strip).
+    //   "46"   → "0046"  "046"  → "46"  "0046" → "46"
+    //   Returns null for non-numeric / slash / dash formats.
     const altNum = (n) => {
       if (!n || n.includes("/") || n.includes("-")) return null;
       const stripped = n.replace(/^0+/, "");
@@ -977,24 +1000,116 @@ async function handleManualSubmit(e) {
       if (n.startsWith("0")) return stripped;                       // "046" → "46"
       return stripped.padStart(4, "0");                             // "46"  → "0046"
     };
-    const paddedNum = !searchName ? altNum(cardNum) : null;        // only when no name given
+    // ensurePadded: ALWAYS returns the zero-padded form, regardless of input direction.
+    //   "251"  → "0251"   "0251" → "0251"   "80" → "0080"   "0080" → "0080"
+    // This is the right tool for the second catalog query: we want the searchValue to
+    // contain the padded form so TCGplayer matches "Plains (0251)" or "Island (0046)".
+    // altNum("0251") = "251" (stripped), which would cause the second query to repeat
+    // the first — the user would still have to type "0251" manually to find the card.
+    const ensurePadded = (n) => {
+      if (!n || n.includes("/") || n.includes("-")) return null;
+      const stripped = n.replace(/^0+/, "");
+      if (!stripped || !/^\d+$/.test(stripped)) return null;
+      if (n.startsWith("0")) return n;                              // "0251" → "0251" (keep)
+      return stripped.padStart(4, "0");                             // "251"  → "0251"
+    };
+
+    // For number-only searches: run a parallel query with the zero-padded form so
+    // TCGplayer's full-text search matches "Island (0046)".  ensurePadded ensures the
+    // padded form is preserved inside searchSellerInventory (includeNumInQuery=true).
+    const paddedNum = !searchName ? ensurePadded(cardNum) : null;
+
+    // When name + number are both given, Q2 includes the stripped collector number in
+    // the search string so TCGplayer's full-text search matches product names that embed
+    // it: "251 plains" → 11 results all at #251 (Plains from DTK, BFZ, etc.);
+    // "0251 plains" → 0 results (product names use "Plains (251)", not "Plains (0251)").
+    // Leading zeros are stripped regardless of what the user typed so "0251" and "251"
+    // both produce the same effective Q2 query ("251 plains").
+    const altNumForNameQuery = (() => {
+      if (!searchName || !cardNum || cardNum.includes("/") || cardNum.includes("-")) return null;
+      const stripped = cardNum.replace(/^0+(\d)/, "$1");
+      if (!stripped || !/^\d+$/.test(stripped)) return null;
+      return stripped;   // e.g. "251", "80", "46"
+    })();
+
+    // When a set code and card name are given but no number (MTG only), Scryfall
+    // can enumerate all collector numbers for that card name in that set.  Targeted
+    // per-number queries then reliably find each printing; a broad name search
+    // ("plains") would return 100+ alphabetical results none from the right set.
+    let sfSetNums = [];
+    if (setCode && searchName && !cardNum && sfSetName && activeConfig.categoryId === 1 /* MTG */ && !isToken) {
+      el.manualStatus.textContent = "Searching Scryfall…";
+      const sfNameCards = await scryfallSearch(`!"${cardName}" set:${setCode.toLowerCase()}`);
+      if (_searchSeq !== mySeq) return;
+      sfSetNums = sfNameCards.map(sf => sf.collector_number).filter(Boolean);
+    }
+
+    // When token mode is on with a set code but no name/number, Scryfall's companion
+    // token set ("t" + setCode, e.g. "ttrk" for Star Trek) lists every token in that
+    // set.  We collect the unique token names and fire one TCGplayer query per name so
+    // the full token list is returned with set-name filtering applied afterwards.
+    let sfTokenNames = [];
+    if (isToken && setCode && !cardNum && !cardName) {
+      el.manualStatus.textContent = "Searching Scryfall…";
+      const tokenSetCode  = "t" + setCode.toLowerCase();
+      const sfTokenCards  = await scryfallSearch(`type:token set:${tokenSetCode}`);
+      if (_searchSeq !== mySeq) return;
+      sfTokenNames = [...new Set(sfTokenCards.map(sf => sf.name).filter(Boolean))];
+    }
+
+    // Helper: flatten and deduplicate multiple result arrays by tcgplayerId.
+    const mergeCatalog = lists => {
+      const seen = new Map();
+      for (const c of lists.flat()) {
+        const key = c.tcgplayerId ?? `${c.name}|${c.num}`;
+        if (!seen.has(key)) seen.set(key, c);
+      }
+      return [...seen.values()];
+    };
 
     // When a set name was resolved (e.g. "Tempest"), fetch up to 100 results so
     // the target set is not pushed off the first page (default 25, alphabetical).
     const catalogLimit = sfSetName ? 100 : 25;
-    const catalogPromise = paddedNum
+    const catalogPromise =
+      // ── Case A: no name, number only ─────────────────────────────────────────
+      // Parallel queries for stripped ("46") and zero-padded ("0046") number forms.
+      paddedNum
       ? Promise.all([
-          searchSellerInventory(searchName, cardNum,    activeConfig.categoryId, catalogLimit),
-          searchSellerInventory(searchName, paddedNum,  activeConfig.categoryId, catalogLimit),
-        ]).then(([a, b]) => {
-          // Merge, deduplicate by tcgplayerId (use Map to keep insertion order).
-          const seen = new Map();
-          for (const c of [...a, ...b]) {
-            const key = c.tcgplayerId ?? `${c.name}|${c.num}`;
-            if (!seen.has(key)) seen.set(key, c);
-          }
-          return [...seen.values()];
-        })
+          searchSellerInventory(searchName, cardNum,   activeConfig.categoryId, catalogLimit),
+          searchSellerInventory(searchName, paddedNum, activeConfig.categoryId, catalogLimit, true),
+        ]).then(([a, b]) => mergeCatalog([a, b]))
+      // ── Case B: set + name, no number (MTG) ──────────────────────────────────
+      // For each collector number Scryfall found in the set, query TCGplayer with
+      // "251 plains" (stripped number + name).  TCGplayer product names embed the
+      // collector number without zero-padding ("Plains (251)", not "Plains (0251)"),
+      // so "251 plains" returns 11 matches; "0251 plains" returns 0.
+      // The broad name-only query ("plains") is intentionally omitted — with 982
+      // "plains" in TCGplayer, alphabetical page 1 of 100 never reaches #251.
+      : sfSetNums.length
+      ? Promise.all(sfSetNums.map(num =>
+          searchSellerInventory(searchName, num, activeConfig.categoryId, catalogLimit, true)
+        )).then(mergeCatalog)
+      // ── Case C: name + plain integer number ───────────────────────────────────
+      // Dual query: (1) name-only → finds Syndicate Enforcer via TCGplayer FTS;
+      //             (2) padded-number+name → finds "Plains (0251)" specifically.
+      : altNumForNameQuery
+      ? Promise.all([
+          searchSellerInventory(searchName, cardNum,            activeConfig.categoryId, catalogLimit),
+          searchSellerInventory(searchName, altNumForNameQuery, activeConfig.categoryId, catalogLimit, true),
+        ]).then(([a, b]) => mergeCatalog([a, b]))
+      // ── Case D: single query (name only, or no useful alternate number form) ──
+      // ── Case E: token set browse — token+setCode, no name/number ─────────────
+      // sfTokenNames lists every distinct token name in the companion Scryfall set
+      // (e.g. ttrk → ["Officer","Borg","Klingon Warrior",…]).  One TCGplayer query
+      // per name fires with the token name as searchValue only (cardName="") so the
+      // client-side substring filter doesn't reject double-sided token product names
+      // like "Ape // Officer (0008) Double-Sided Token" where "Officer Token" is not
+      // a contiguous substring.  The post-merge isToken filter still guarantees
+      // only token products survive.
+      : sfTokenNames.length
+      ? Promise.all(sfTokenNames.map(name =>
+          searchSellerInventory("", "", activeConfig.categoryId, catalogLimit, false, `${name} Token`)
+        )).then(mergeCatalog)
       : searchSellerInventory(searchName, cardNum, activeConfig.categoryId, catalogLimit);
 
     const invPromise = inventory.size > 0
@@ -1070,8 +1185,9 @@ async function handleManualSubmit(e) {
           // "Forest (0276) - Full Art" → "Forest  - Full Art" → "Forest Full Art"
           // Strip number-only parens like (5) or (276) since they confuse the search.
           const searchName = c.name
-            .replace(/\(\d[^)]*\)/g, "")        // remove (number...) groups
-            .replace(/[()]/g, " ")               // replace remaining parens with spaces
+            .replace(/\s*\(\d[^)]*\)\s*/g, " ")  // remove (number...) groups: (0561), (0276)
+            // Named paren groups like "(Surge Foil)", "(Showcase)", "(Borderless)" are
+            // kept — they ARE part of the TCGplayer product name and improve search accuracy.
             .replace(/\s+/g, " ").trim();
           // MTG products embed a zero-padded collector number in the product name
           // ("Island (0284)", "Mountain (0276) - Full Art").  TCGplayer's catalog
@@ -1089,27 +1205,48 @@ async function handleManualSubmit(e) {
             }
             return bareNum(c.num.split(" // ")[0]);
           })();
-          // First attempt: number prepended to SearchValue (helps server narrow results).
-          // Some product names with keyword suffixes like "(Showcase)" or "(Borderless)"
-          // return 0 when the number is part of the SearchValue string — TCGplayer's
-          // search engine treats the combined string differently.  In that case, retry
-          // with name only in the SearchValue and filter by number on the client side.
-          return searchSellerInventory(searchName, num, activeConfig.categoryId)
+          // Three-pass targeted search strategy:
+          //
+          // Pass 1 — stripped name + zero-padded num prepended to SearchValue.
+          //   "0561 Island (Surge Foil)"
+          //   includeNumInQuery=true preserves the zero-padding that TCGplayer's
+          //   full-text engine needs to match "(0561)" in a product name.
+          //
+          // Pass 2 — stripped name, no num in SearchValue; num applied client-side.
+          //   "Island (Surge Foil)"  then filter to num 561
+          //   Handles products where prepending the number confuses the search engine.
+          //
+          // Pass 3 — exact product name from the inventory CSV, no num constraint.
+          //   "Island (0561) (Surge Foil)"
+          //   TCGplayer ranks exact product-name matches at the top, so this reliably
+          //   finds keyword-variant items (Surge Foil, Showcase, Borderless) that sit
+          //   beyond the first-page of results for a broad name query.
+          //   Only attempted when c.name differs from the stripped searchName.
+          return searchSellerInventory(searchName, num, activeConfig.categoryId, undefined, true)
             .catch(() => [])
             .then(async hits => {
               if (hits.length > 0) return hits;
               if (!searchName) return hits;
-              // Retry: name only in SearchValue, number applied only as client filter.
+
+              // Pass 2: name-only query, client-side num filter.
               const nameOnly = await searchSellerInventory(searchName, "", activeConfig.categoryId)
                 .catch(() => []);
-              if (!num) return nameOnly;
               const normN = s => s.replace(/^0+/, "") || "0";
-              const qNorm = normN(num.toUpperCase());
-              return nameOnly.filter(h => {
-                const pNum  = (h.num || "").toUpperCase();
-                const pBase = pNum.includes("/") ? pNum.split("/")[0] : pNum;
-                return normN(pNum) === qNorm || normN(pBase) === qNorm;
-              });
+              const filtered = (() => {
+                if (!num) return nameOnly;
+                const qNorm = normN(num.toUpperCase());
+                return nameOnly.filter(h => {
+                  const pNum  = (h.num || "").toUpperCase();
+                  const pBase = pNum.includes("/") ? pNum.split("/")[0] : pNum;
+                  return normN(pNum) === qNorm || normN(pBase) === qNorm;
+                });
+              })();
+              if (filtered.length > 0) return filtered;
+
+              // Pass 3: exact product name — only when it differs from searchName.
+              if (!c.name || c.name.trim() === searchName) return filtered;
+              return searchSellerInventory(c.name.trim(), "", activeConfig.categoryId)
+                .catch(() => []);
             });
         })
       )).flat();
@@ -1165,6 +1302,15 @@ async function handleManualSubmit(e) {
       ? invEnriched                                  // only inventory hits
       : [...invEnriched, ...catalogOnly];            // everything
 
+    // When the token toggle is on, discard any result whose name does not
+    // contain "token" (case-insensitive).  The search name already includes
+    // " Token" so TCGplayer filters mostly correctly, but a card at the same
+    // collector number in the same set can still slip through if TCGplayer's
+    // full-text search scores it higher than the actual token.
+    if (isToken) {
+      results = results.filter(r => (r.name || "").toLowerCase().includes("token"));
+    }
+
     // Apply Scryfall image as fallback for any result that has no TCGplayer image.
     // This covers the common case where the seller doesn't have the specific printing
     // listed yet but the user wants to identify/price it from a set+number scan.
@@ -1174,11 +1320,54 @@ async function handleManualSubmit(e) {
       }
     }
 
+    // Token image enrichment: TCGplayer frequently has no images for tokens.
+    // Scryfall stores tokens in a companion set named "t" + main-set-code (e.g. "ttrk"
+    // for Star Trek tokens).  When token mode is on and any result is missing an image,
+    // fetch all tokens for that companion set and match by collector number.
+    if (isToken && setCode && results.some(r => !r.img || r.img.includes("placehold.co"))) {
+      const tokenSetCode = "t" + setCode.toLowerCase();
+      const sfTokenCards = await scryfallSearch(`type:token set:${tokenSetCode}`);
+      if (_searchSeq !== mySeq) return;
+      if (sfTokenCards.length) {
+        // Build map: stripped collector number → image URL.
+        // A token's collector_number may be "15" or "015" — normalise to stripped form.
+        const stripNum = n => String(n || "").replace(/^0+(\d)/, "$1");
+        const sfImgByNum = new Map(
+          sfTokenCards.map(sf => [stripNum(sf.collector_number), scryfallImageUrl(sf)])
+        );
+        for (const r of results) {
+          if (r.img && !r.img.includes("placehold.co")) continue;  // already has image
+          // TCGplayer double-sided token num format: "3 // 8" — try each part.
+          const numParts = String(r.num || "").split(/\s*\/\/\s*/);
+          for (const part of numParts) {
+            const img = sfImgByNum.get(stripNum(part));
+            if (img) { r.img = img; break; }
+          }
+        }
+      }
+    }
+
+    // Sort: in-stock results first (stock qty descending), then out-of-stock.
+    // This is especially important for token set browses (Case E) where inventory
+    // hits may come through catalogOnly rather than invEnriched (because token
+    // product names like "Ape // Officer (0008) Double-Sided Token" don't dedup
+    // cleanly against plain inventory keys).
+    results.sort((a, b) => {
+      const pa = resolvePrice({ baseSku: a.baseSku, name: a.name, num: a.num, marketPrice: a.marketPrice, foilType, condition });
+      const pb = resolvePrice({ baseSku: b.baseSku, name: b.name, num: b.num, marketPrice: b.marketPrice, foilType, condition });
+      const sa = pa.stock ?? 0;
+      const sb = pb.stock ?? 0;
+      if (sb !== sa) return sb - sa;   // higher stock first
+      return 0;                        // preserve relative order otherwise
+    });
+
     // If Scryfall identified the card but no TCGplayer listings or inventory entries
     // exist for it, synthesise a single result from the Scryfall data so the cashier
     // still sees the correct card identity and image.  Scryfall's prices.usd is
     // sourced from TCGplayer market data so it is an appropriate price fallback.
-    if (results.length === 0 && sfCard) {
+    // Guard: when token mode is on, don't synthesise a result from a non-token sfCard —
+    // that would add a regular card to the cart.
+    if (results.length === 0 && sfCard && (!isToken || sfIsToken)) {
       const sfPrice = parseFloat(sfCard.prices?.usd ?? sfCard.prices?.usd_foil ?? 0) || 0;
       results = [{
         name:          sfCard.name,
@@ -1597,7 +1786,7 @@ function renderCart() {
           `<option${item.condition===c?" selected":""}>${c}</option>`).join("")}
       </select>
       <select data-action="foilType" data-id="${item.rowId}">
-        ${Object.keys(item.foilTypes || FOIL_TYPES).map(f=>
+        ${Object.keys(buildFoilTypes(item.availableVariants)).map(f=>
           `<option${item.foilType===f?" selected":""}>${f}</option>`).join("")}
       </select>
       <div class="qty-control">

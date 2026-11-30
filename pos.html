@@ -472,7 +472,7 @@
         </div>
         <div class="field" style="display:flex;flex-direction:column;justify-content:flex-end;">
           <label for="btn-instock-toggle" style="font-size:11px;color:var(--muted)">In Stock Only</label>
-          <button type="button" id="btn-instock-toggle" class="btn-token active" aria-pressed="true" title="Toggle to show all cards including out-of-stock">In Stock</button>
+          <button type="button" id="btn-instock-toggle" class="btn-token" aria-pressed="false" title="Toggle to show only in-stock cards">In Stock</button>
         </div>
         <button type="submit" class="btn-primary">Add</button>
       </form>
@@ -576,19 +576,19 @@
 
       <div class="step-list">
         <div class="step-item" id="step-1">
-          <span>1. Preparing inventory update</span>
+          <span id="step-1-label">1. Preparing inventory update</span>
           <span class="step-status">Pending</span>
         </div>
         <div class="step-item" id="step-2">
-          <span>2. Submitting changes to TCGplayer</span>
+          <span id="step-2-label">2. Submitting changes to TCGplayer</span>
           <span class="step-status">Pending</span>
         </div>
         <div class="step-item" id="step-3">
-          <span>3. Applying changes to live listings</span>
+          <span id="step-3-label">3. Applying changes to live listings</span>
           <span class="step-status">Pending</span>
         </div>
         <div class="step-item" id="step-4">
-          <span>4. Finishing up</span>
+          <span id="step-4-label">4. Finishing up</span>
           <span class="step-status">Pending</span>
         </div>
       </div>

@@ -872,12 +872,15 @@ class POSFunctionalTests:
         # Verify confirm message mentions deduction when session is live
         if not self._ensure_cart_has_item(s, run, "safety"):
             return
-        s.js("window.__confirmMsg = null; window.confirm = m => { window.__confirmMsg = m; return false; };")
+        # Checkout now uses a styled confirm modal instead of window.confirm;
+        # clicking checkout-btn opens that modal and populates its body element.
         s.js("document.getElementById('checkout-btn').click()")
         time.sleep(0.4)
-        msg = s.js("window.__confirmMsg")
+        msg = s.js("document.getElementById('confirm-modal-body')?.textContent?.trim() || ''")
+        # Dismiss the modal so it doesn't interfere with subsequent tests
+        s.js("document.getElementById('confirm-cancel-btn')?.click()")
         run._assert("safety", "Confirm message includes deduction warning or inventory note",
-                    msg is not None and len(str(msg)) > 10, str(msg)[:80] if msg else "null")
+                    len(str(msg)) > 10, str(msg)[:80])
         self._clear_cart(s)
 
     # ===================================================================
@@ -2371,7 +2374,8 @@ class POSFunctionalTests:
         run._assert("queue", "Queue cleared after batch sent",
                     queue_len == 0, f"queue={queue_len}")
         run._assert("queue", "Send Batch button label restored after batch",
-                    "Scan" in str(btn_label) or "Send" in str(btn_label),
+                    "Scan" in str(btn_label) or "Send" in str(btn_label)
+                    or "Identify" in str(btn_label),
                     f"btn='{btn_label}'")
         self._clear_cart(s)
 
@@ -2437,19 +2441,32 @@ class POSFunctionalTests:
 
     def test_productline__pill_cycles_through_all_lines_in_order(self, s, run):
         """
-        Clicking the product-line pill repeatedly must cycle through all four
-        product lines in the order they appear in PRODUCT_LINE_CONFIGS.
+        The product-line dropdown must expose all four product lines and allow
+        switching to each one via its pill option.
         """
-        # Start from MTG (id=1)
+        # Start from MTG (id=1) with an empty cart so no confirm fires
+        self._clear_cart(s)
         s.js("window.__posTest.switchProductLine(1)")
         time.sleep(0.5)
         expected_cycle = ["PKM", "ONE", "RFT", "MTG"]
         for expected_label in expected_cycle:
+            # Open the dropdown, then click the matching option
             s.js("document.getElementById('product-line-pill')?.click()")
+            time.sleep(0.2)
+            s.js(f"""
+                (function(){{
+                    const opts = document.querySelectorAll('#pl-dropdown .pl-option');
+                    for (const o of opts) {{
+                        if (o.textContent.trim().startsWith('{expected_label}')) {{
+                            o.click(); return;
+                        }}
+                    }}
+                }})()
+            """)
             time.sleep(0.8)
             txt = s.js("document.getElementById('product-line-text')?.textContent || ''")
             run._assert("productline",
-                        f"Pill click cycles to {expected_label}",
+                        f"Dropdown selects {expected_label}",
                         expected_label in str(txt),
                         f"got '{txt}', expected '{expected_label}'")
 
@@ -2622,8 +2639,12 @@ class POSFunctionalTests:
         s.js("document.getElementById('pl-dropdown').classList.remove('open')")
 
     def test_ux__product_line_switch_warning_with_cart(self, s, run):
-        """switchProductLine must call window.confirm when the cart has items."""
-        # Add an item
+        """
+        Clicking a dropdown option when the cart has items must open the styled
+        confirm modal (not window.confirm, which would block CDP).  Cancelling
+        must leave the product line unchanged.
+        """
+        # Add an item via the search form
         s.js("document.getElementById('manual-name').value = 'Mountain'")
         s.js("""document.getElementById('manual-add-form')
                    .dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))""")
@@ -2636,25 +2657,34 @@ class POSFunctionalTests:
             run._skip("ux", "Product-line switch warning (no cart items)", "search returned nothing")
             return
 
-        # Stub confirm to cancel and record the call
-        s.js("window.__plConfirmMsg = null; window.confirm = m => { window.__plConfirmMsg = m; return false; };")
-        # productLineId is not exported via __posTest — use DOM text instead
         current_text = s.js("document.getElementById('product-line-text')?.textContent || ''")
-        # Switch to a different product line
-        target_pl = 3 if str(current_text).strip() != "PKM" else 1
-        s.js(f"window.__posTest.switchProductLine({target_pl})")
+        target_label = "PKM" if str(current_text).strip() != "PKM" else "MTG"
+
+        # Open the dropdown and click a different product line
+        s.js("document.getElementById('product-line-pill')?.click()")
+        time.sleep(0.2)
+        s.js(f"""
+            (function(){{
+                const opts = document.querySelectorAll('#pl-dropdown .pl-option');
+                for (const o of opts) {{
+                    if (o.textContent.trim().startsWith('{target_label}')) {{ o.click(); return; }}
+                }}
+            }})()
+        """)
+        time.sleep(0.4)
+
+        # The styled confirm modal must have opened
+        modal_open = s.js("document.getElementById('confirm-modal')?.classList.contains('open') || false")
+        run._assert("ux", "Confirm modal opens on product-line switch with cart items",
+                    modal_open is True, "confirm-modal did not open")
+
+        # Cancel — product line must stay the same
+        s.js("document.getElementById('confirm-cancel-btn')?.click()")
         time.sleep(0.3)
-
-        confirm_called = s.js("window.__plConfirmMsg !== null")
-        run._assert("ux", "window.confirm called on product-line switch with cart items",
-                    confirm_called is True, "window.__plConfirmMsg was null")
-
-        # Confirm that cancel prevents the switch
         new_text = s.js("document.getElementById('product-line-text')?.textContent || ''")
         run._assert("ux", "Product line unchanged after confirm cancel",
                     new_text == current_text, f"was '{current_text}', now '{new_text}'")
 
-        # Clean up
         self._clear_cart(s)
 
     def test_ux__inventory_status_element(self, s, run):

@@ -106,10 +106,13 @@ export async function scryfallCardLookup(setCode, collectorNumber) {
 export async function scryfallSetLookup(setCode) {
   if (!setCode) return "";
   try {
+    const ctrl = new AbortController();
+    const tid  = setTimeout(() => ctrl.abort(), 8000);
     const r = await fetch(
       `https://api.scryfall.com/sets/${encodeURIComponent(setCode.toLowerCase().trim())}`,
-      { headers: { Accept: "application/json" } }
+      { headers: { Accept: "application/json" }, signal: ctrl.signal }
     );
+    clearTimeout(tid);
     if (!r.ok) return "";
     const data = await r.json();
     return data.name ?? "";
@@ -146,7 +149,10 @@ export async function scryfallSearch(query) {
     url.searchParams.set("q",      query);
     url.searchParams.set("unique", "prints");   // every distinct printing, not one per name
     url.searchParams.set("order",  "released"); // newest first so stale images aren't picked
-    const r = await fetch(url.toString(), { headers: { Accept: "application/json" } });
+    const ctrl = new AbortController();
+    const tid  = setTimeout(() => ctrl.abort(), 8000);
+    const r = await fetch(url.toString(), { headers: { Accept: "application/json" }, signal: ctrl.signal });
+    clearTimeout(tid);
     if (!r.ok) return [];
     const data = await r.json();
     return data.data ?? [];
@@ -251,9 +257,13 @@ export async function tcgMarketPriceLookup(productIds) {
   await Promise.all(chunks.map(async chunk => {
     await Promise.all(chunk.map(async id => {
       try {
+        // mp-search-api is a public endpoint — no auth cookies needed.
+        // Sending credentials here causes 500 for products flagged "duplicate:true"
+        // because the authenticated code path tries to resolve the canonical entry
+        // and throws internally.  The mpgateway price-lookup (below) still needs auth.
         const r = await fetch(
           `https://mp-search-api.tcgplayer.com/v2/product/${id}/details?mpfev=5762`,
-          { credentials: "include", headers: { Accept: "application/json" } }
+          { headers: { Accept: "application/json" } }
         );
         if (!r.ok) return;
         const d = await r.json();
@@ -334,7 +344,9 @@ export async function tcgSkuMarketPrices(skuIds) {
  * so searching "047" works; the full "OP17-047" does not.
  */
 export async function searchSellerInventory(cardName, cardNum = "",
-                                            categoryId = 68, limit = 25) {
+                                            categoryId = 68, limit = 25,
+                                            includeNumInQuery = false,
+                                            searchValueOverride = "") {
   // Normalise the card number for the catalog search query:
   //   • "OP17-047" (One Piece dash format) → "047" (part after last dash)
   //   • "71/99"    (Pokémon set notation)  → "71"  (part before the slash)
@@ -358,9 +370,36 @@ export async function searchSellerInventory(cardName, cardNum = "",
   // token so "005" and "5" both produce SearchValue "5 Forest" rather than
   // "005 Forest".  TCGplayer's full-text search treats them as different strings
   // and "005 Forest" can match a different set's product ("Forest (0005)").
+  //
+  // IMPORTANT: When a card name is also provided, do NOT include a plain numeric
+  // token in the search string.  TCGplayer's catalog endpoint does full-text
+  // search on product names; a card named "Syndicate Enforcer" has no "80" in
+  // its name, so "80 Syndicate Enforcer" returns zero results.  Number-based
+  // filtering is done client-side after results come back, so including the
+  // number here with a name is actively harmful.  Dash-format numbers (e.g.
+  // "OP17-047") remain because they ARE embedded in product names.
   const stripLeadingZeros = s => s.replace(/^0+(\d)/, "$1");
   const numToken    = rawNum.includes("-") ? rawNum : stripLeadingZeros(bareNum);
-  const searchValue = [numToken, cardName.trim()].filter(Boolean).join(" ");
+  // Decide what to put in TCGplayer's SearchValue for the number part:
+  //   • Dash-format (e.g. "OP17-047"): always include the full rawNum — it appears
+  //     verbatim as a suffix in TCGplayer product names ("Luffy - OP17-047").
+  //   • includeNumInQuery=true: include rawNum verbatim, preserving any leading
+  //     zeros.  Callers set this for a parallel "padded number + name" query that
+  //     finds MTG basic-land products whose name embeds the collector number
+  //     ("Plains (0251)").  "0251 plains" finds the card where "plains" alone
+  //     returns 25+ alphabetical results none of which are #251.
+  //   • Name provided, no override: omit the number.  TCGplayer searches product
+  //     names; "80" is not in "Syndicate Enforcer" so including it kills results.
+  //   • No name: include numToken (leading zeros stripped) as the only search term.
+  const numForSearch = rawNum.includes("-") ? rawNum
+                     : includeNumInQuery    ? rawNum   // preserve zero-padding for embedded numbers
+                     : cardName.trim()      ? ""       // name-only; number filtered client-side
+                     :                        numToken;
+  // searchValueOverride lets callers bypass the computed SearchValue entirely —
+  // used for Case E (token set browse) where the product names are compound
+  // ("Ape // Officer (0008) Double-Sided Token") and a plain substring filter
+  // on cardName would reject valid results.
+  const searchValue = searchValueOverride || [numForSearch, cardName.trim()].filter(Boolean).join(" ");
 
   const data = await storeFetch("/admin/product/searchcatalog", {
     method:  "POST",
@@ -410,6 +449,20 @@ export async function searchSellerInventory(cardName, cardNum = "",
           || normN(pNum)  === normN(bareUpper)
           || (!queryHasSlash && normN(pBase) === normN(bareUpper));
     });
+  }
+
+  // Filter to the supplied card name when present, using substring matching so that
+  // partial names work (e.g. "syndicate" matches "Syndicate Enforcer").
+  // TCGplayer's server-side full-text search handles most name matching, but client-side
+  // substring filtering ensures:
+  //   • partial names (prefixes, mid-word fragments) always narrow results correctly;
+  //   • no false positives slip through when TCGplayer's search is too broad.
+  // The check runs against the raw ProductName before it is stripped of number suffixes.
+  if (cardName.trim()) {
+    const nameQ = cardName.trim().toLowerCase();
+    products = products.filter(p =>
+      (p.ProductName || p.productName || "").toLowerCase().includes(nameQ)
+    );
   }
 
   const sliced = products.slice(0, limit);
@@ -774,6 +827,19 @@ export function parseLiveExportCSV(csvText) {
   }
 
   const map = new Map();
+  // Search indexes built in the same parse pass — used by searchInventoryMap.
+  //   nameIndex: lowercase card name → entry[]   (substring name search)
+  //   numIndex:  normalised number   → entry[]   (number lookup; each entry
+  //              is indexed under both its full normalised number AND the base
+  //              before the first "/" so "46" finds "46/83" entries directly)
+  const nameIndex = new Map();
+  const numIndex  = new Map();
+  const _normN    = s => s.replace(/^0+(\d)/, "$1");
+  const _pushIdx  = (idx, key, val) => {
+    const a = idx.get(key);
+    if (a) a.push(val); else idx.set(key, [val]);
+  };
+
   for (let n = 1; n < lines.length; n++) {
     const cols = splitCsvRow(lines[n]);
     const id = (cols[iId] ?? "").trim();
@@ -814,10 +880,25 @@ export function parseLiveExportCSV(csvText) {
         // Keys are stored lowercase so lookups are case-insensitive.
         // Store original-case metadata so searchInventoryMap can reconstruct card objects.
         const secKey = `${cardName}|${number}|${condition}|${foilType}`.toLowerCase();
-        map.set(secKey, { qty, price, skuId: parseInt(id, 10), cardName, number, condition, foilType, setName, productLine });
+        const entry  = { qty, price, skuId: parseInt(id, 10), cardName, number, condition, foilType, setName, productLine };
+        map.set(secKey, entry);
+
+        // ── Populate search indexes ────────────────────────────────
+        _pushIdx(nameIndex, cardName.toLowerCase(), entry);
+        const nNum = _normN(number.toLowerCase());
+        _pushIdx(numIndex, nNum, entry);
+        // Also index under the base number (before "/") so a query for
+        // "46" hits entries stored as "46/83", "46/165", etc.
+        if (number.includes("/")) {
+          const nBase = _normN(number.split("/")[0].toLowerCase());
+          if (nBase !== nNum) _pushIdx(numIndex, nBase, entry);
+        }
       }
     }
   }
+  // Attach indexes so searchInventoryMap can use them without a full scan.
+  map.nameIndex = nameIndex;
+  map.numIndex  = numIndex;
   return map;
 }
 
@@ -847,53 +928,73 @@ export function searchInventoryMap(invMap, cardNum = "", cardName = "", setCode 
   const plQ   = productLineName.trim().toLowerCase();
   if (!numQ && !nameQ) return [];
 
+  // Strip leading zeros once — constant for the life of this call.
+  const normN = s => s.replace(/^0+(\d)/, "$1");
+  const nQ    = numQ ? normN(numQ) : "";
+
+  // ── Gather candidates using the best available index ────────────────────
+  // Indexes are attached by parseLiveExportCSV.  When absent (e.g. a bare Map
+  // passed in a test) we fall back to a full scan of secondary keys.
+  const nameIndex = invMap.nameIndex;
+  const numIndex  = invMap.numIndex;
+
+  let candidates;
+  if (nameIndex && nameQ) {
+    // Iterate unique names (far fewer than total rows) for substring match;
+    // pull all entries for each matching name into a single flat list.
+    candidates = [];
+    for (const [n, entries] of nameIndex) {
+      if (n.includes(nameQ)) candidates.push(...entries);
+    }
+  } else if (numIndex && nQ) {
+    // numIndex stores entries under both their full normalised number and the
+    // base before "/" — a direct O(1) get covers every match variant at once.
+    candidates = numIndex.get(nQ) ?? [];
+  } else {
+    // Fallback: full scan, skipping primary (non-compound) keys.
+    candidates = [];
+    for (const [key, val] of invMap) {
+      if (!/\|/.test(key) || key.split("|").length < 4) continue;
+      candidates.push(val);
+    }
+  }
+
+  // ── Apply remaining filters and deduplicate ──────────────────────────────
   // Collect unique in-stock entries keyed by "name|number|foilType" so that
   // different printings of the same card (nonfoil vs surge foil) each get their
   // own result row.  Condition is NOT part of the key — the user picks it from
   // the dropdown, so we show the highest-qty entry for each name+num+foilType.
   const seen = new Map();   // "name|num|foilType" → best matching inv entry
-  for (const [key, val] of invMap) {
-    // Secondary keys look like "golem ex|46/83|near mint|holofoil"
-    // Primary keys are bare numeric strings — skip them.
-    if (!/\|/.test(key)) continue;
-    const parts = key.split("|");
-    if (parts.length < 4) continue;
-    const [kName, kNum, , kFoil] = parts;   // already lowercase
+  for (const val of candidates) {
+    if (val.qty <= 0) continue;   // skip out-of-stock entries early
 
-    // Filter to the active product line when the inventory entry carries that field.
-    // Entries parsed from older exports without a "Product Line" column have an empty
-    // productLine string and are not filtered out (safe fallback).
+    // Product-line filter — entries from older exports without that column are
+    // not filtered out (empty productLine is treated as "matches everything").
     if (plQ && val.productLine && val.productLine.toLowerCase() !== plQ) continue;
 
-    // All supplied criteria must match.
-    if (numQ) {
-      // Normalise both sides: strip leading zeros so "046" matches "46" and vice-versa.
-      const normNum = n => n.replace(/^0+(\d)/, "$1");
-      const nQ      = normNum(numQ);
-      const nK      = normNum(kNum);
-      const numMatch = nK === nQ
-        || nK.startsWith(nQ + "/")
-        || nK.split("/")[0] === nQ
-        || normNum(kNum.split("/")[0]) === nQ;
-      if (!numMatch) continue;
-    }
-    if (nameQ && !kName.includes(nameQ)) continue;
-    // In token mode only return entries whose product name contains "token".
-    if (isToken && !kName.includes("token")) continue;
-    if (setQ) {
-      const sn = (val.setName || "").toLowerCase();
-      if (!sn.includes(setQ)) continue;
+    // Number filter — always applied so the name-index path is narrowed and the
+    // num-index path (already pre-filtered) is cheaply confirmed.
+    if (nQ) {
+      const vNum  = normN(val.number.toLowerCase());
+      const vBase = val.number.includes("/") ? normN(val.number.split("/")[0].toLowerCase()) : vNum;
+      if (vNum !== nQ && vBase !== nQ) continue;
     }
 
-    const productKey = `${kName}|${kNum}|${kFoil}`;
-    // Keep the entry with the highest qty for each unique name+num+foilType.
+    // Name filter — applied to num-index candidates that haven't been name-filtered yet.
+    if (nameQ && !val.cardName.toLowerCase().includes(nameQ)) continue;
+
+    // Token mode: only entries whose product name contains "token".
+    if (isToken && !val.cardName.toLowerCase().includes("token")) continue;
+
+    if (setQ && !(val.setName || "").toLowerCase().includes(setQ)) continue;
+
+    const productKey = `${val.cardName}|${val.number}|${val.foilType}`.toLowerCase();
     if (!seen.has(productKey) || val.qty > seen.get(productKey).qty) {
       seen.set(productKey, val);
     }
   }
 
   return [...seen.values()]
-    .filter(val => val.qty > 0)   // only show products actually in stock
     .map(val => ({
       name:          val.cardName,
       num:           val.number,

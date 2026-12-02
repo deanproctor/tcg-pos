@@ -261,6 +261,12 @@ const el = {
   btnInStockToggle:  document.getElementById("btn-instock-toggle"),
   verifySetWrap:     document.getElementById("verify-set-wrap"),
   clearCartBtn:      document.getElementById("clear-cart-btn"),
+  settingsBtn:       document.getElementById("settings-btn"),
+  settingsPane:      document.getElementById("settings-pane"),
+  settingsOverlay:   document.getElementById("settings-overlay"),
+  closeSettingsBtn:  document.getElementById("close-settings-btn"),
+  themeDarkBtn:      document.getElementById("theme-dark-btn"),
+  themeLightBtn:     document.getElementById("theme-light-btn"),
 };
 
 // ── Focus trap for modals ────────────────────────────────────────────
@@ -2302,6 +2308,68 @@ async function loadInventory() {
     el.inventoryStatus.textContent = "Inventory unavailable — Market prices used";
   }
 }
+
+/* ── Settings pane ──────────────────────────────────────────────── */
+(function initSettings() {
+  // ── Theme ──
+  function getTheme() {
+    try {
+      // chrome.storage.local is async; we read back after save.
+      // The authoritative in-memory value is data-theme on <html>.
+      return document.documentElement.getAttribute("data-theme") || "dark";
+    } catch { return "dark"; }
+  }
+
+  function applyTheme(theme) {
+    if (theme === "light") {
+      document.documentElement.setAttribute("data-theme", "light");
+    } else {
+      document.documentElement.removeAttribute("data-theme");
+    }
+    // Update toggle button states
+    el.themeDarkBtn.classList.toggle("active", theme !== "light");
+    el.themeDarkBtn.setAttribute("aria-pressed", String(theme !== "light"));
+    el.themeLightBtn.classList.toggle("active", theme === "light");
+    el.themeLightBtn.setAttribute("aria-pressed", String(theme === "light"));
+    // Persist
+    try {
+      chrome.storage.local.set({ posTheme: theme }).catch(() => {});
+    } catch {
+      try { localStorage.setItem("posTheme", theme); } catch { /* ignore */ }
+    }
+  }
+
+  // Sync toggle state with whatever the inline script already applied
+  applyTheme(getTheme());
+
+  el.themeDarkBtn.addEventListener("click",  () => applyTheme("dark"));
+  el.themeLightBtn.addEventListener("click", () => applyTheme("light"));
+
+  // ── Open / close ──
+  function openSettings() {
+    el.settingsPane.classList.add("open");
+    el.settingsOverlay.classList.add("open");
+    el.settingsPane.removeAttribute("aria-hidden");
+    el.settingsOverlay.setAttribute("aria-hidden", "false");
+    el.settingsBtn.setAttribute("aria-expanded", "true");
+    el.closeSettingsBtn.focus();
+  }
+  function closeSettings() {
+    el.settingsPane.classList.remove("open");
+    el.settingsOverlay.classList.remove("open");
+    el.settingsPane.setAttribute("aria-hidden", "true");
+    el.settingsOverlay.setAttribute("aria-hidden", "true");
+    el.settingsBtn.setAttribute("aria-expanded", "false");
+    el.settingsBtn.focus();
+  }
+
+  el.settingsBtn.addEventListener("click", openSettings);
+  el.closeSettingsBtn.addEventListener("click", closeSettings);
+  el.settingsOverlay.addEventListener("click", closeSettings);
+  el.settingsPane.addEventListener("keydown", e => {
+    if (e.key === "Escape") closeSettings();
+  });
+})();
 
 /* ── Initialise ─────────────────────────────────────────────────── */
 (async () => {

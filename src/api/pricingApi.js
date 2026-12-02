@@ -242,12 +242,18 @@ export function parseLiveExportCSV(csvText) {
  * @param {string} setCode  - optional set abbreviation, e.g. "IKO"
  * @returns {Array} unique product objects (one per product/number)
  */
-export function searchInventoryMap(invMap, cardNum = "", cardName = "", setCode = "", isToken = false, productLineName = "") {
-  const numQ  = cardNum.trim().toLowerCase();
-  const nameQ = cardName.trim().toLowerCase();
-  const setQ  = setCode.trim().toLowerCase();
-  const plQ   = productLineName.trim().toLowerCase();
-  if (!numQ && !nameQ) return [];
+export function searchInventoryMap(invMap, cardNum = "", cardName = "", setCode = "", isToken = false, productLineName = "", conditionFilter = "", foilTypeFilter = "", setCodeFilter = "") {
+  const numQ     = cardNum.trim().toLowerCase();
+  const nameQ    = cardName.trim().toLowerCase();
+  const setQ     = setCode.trim().toLowerCase();     // full set-name substring filter
+  const setCodeQ = setCodeFilter.trim().toUpperCase(); // exact set-code filter ("LTC")
+  const plQ      = productLineName.trim().toLowerCase();
+  // conditionFilter / foilTypeFilter: when non-empty, only entries matching that
+  // value survive.  Because the skuId dedup key already encodes condition + foilType
+  // uniquely, every variant naturally gets its own result row — no key widening needed.
+  const condQ = conditionFilter.trim().toLowerCase();
+  const foilQ = foilTypeFilter.trim().toLowerCase();
+  if (!numQ && !nameQ && !condQ && !foilQ && !setQ && !setCodeQ) return [];
 
   // Strip leading zeros once — constant for the life of this call.
   const normN = s => s.replace(/^0+(\d)/, "$1");
@@ -281,11 +287,11 @@ export function searchInventoryMap(invMap, cardNum = "", cardName = "", setCode 
   }
 
   // ── Apply remaining filters and deduplicate ──────────────────────────────
-  // Collect unique in-stock entries keyed by "name|number|foilType" so that
-  // different printings of the same card (nonfoil vs surge foil) each get their
-  // own result row.  Condition is NOT part of the key — the user picks it from
-  // the dropdown, so we show the highest-qty entry for each name+num+foilType.
-  const seen = new Map();   // "name|num|foilType" → best matching inv entry
+  // The TCGplayer ID (skuId) already uniquely identifies every combination of
+  // card name, printing, and condition — no need to construct a composite key.
+  // Multiple CSV rows with the same skuId (e.g. add/remove adjustments) are
+  // collapsed to the highest-qty entry.
+  const seen = new Map();   // skuId → best matching inv entry
   for (const val of candidates) {
     if (val.qty <= 0) continue;   // skip out-of-stock entries early
 
@@ -311,43 +317,72 @@ export function searchInventoryMap(invMap, cardNum = "", cardName = "", setCode 
     // Token mode: only entries whose product name contains "token".
     if (isToken && !val.cardName.toLowerCase().includes("token")) continue;
 
-    if (setQ && !(val.setName || "").toLowerCase().includes(setQ)) continue;
+    // Set filter: prefer exact _setCode match (reliable, no string fragility) and
+    // fall back to a set-name substring check for entries not yet enriched.
+    if (setCodeQ || setQ) {
+      const codeOk = setCodeQ && val._setCode && val._setCode.toUpperCase() === setCodeQ;
+      const nameOk = setQ && (val.setName || "").toLowerCase().includes(setQ);
+      if (!codeOk && !nameOk) continue;
+    }
 
-    // Dedup key intentionally excludes set name: collector numbers are unique within a set,
-    // so the same name+number+foilType from two different set editions is only possible
-    // for promo reprints.  Showing the highest-qty entry is the right choice for the
-    // in-stock display in that rare case.
-    const productKey = `${val.cardName}|${val.number}|${val.foilType}`.toLowerCase();
+    // Condition + foilType filters — when the caller specifies these (inStockOnly mode)
+    // only matching entries are kept.
+    if (condQ && val.condition.toLowerCase() !== condQ) continue;
+    if (foilQ && val.foilType.toLowerCase() !== foilQ) continue;
+
+    // Use the TCGplayer SKU ID as the dedup key: it already encodes name + printing +
+    // condition uniquely, so NM and MP of the same card are naturally separate entries.
+    // Fall back to a composite key only for entries from exports that pre-date the ID column.
+    const productKey = val.skuId
+      ? String(val.skuId)
+      : `${val.cardName}|${val.number}|${val.foilType}|${val.condition}`.toLowerCase();
     if (!seen.has(productKey) || val.qty > seen.get(productKey).qty) {
       seen.set(productKey, val);
     }
   }
 
-  // Warn in development when the product-line filter silently excluded everything
-  // (indicates a mismatch between PRODUCT_LINE_CONFIGS.productLineName and the
-  // CSV's "Product Line" column value).
+  // Warn only when the product-line filter is itself the culprit — i.e. every
+  // candidate's productLine disagrees with plQ.  If some candidates pass the
+  // productLine check but are later removed by the qty / name / set filters
+  // (e.g. all matching cards are out of stock) the config is correct and no
+  // warning should fire.
   if (plQ && candidates.length > 0 && seen.size === 0) {
-    const sample = candidates[0]?.productLine ?? "(none)";
-    console.warn(
-      `[searchInventoryMap] Product-line filter "${plQ}" matched nothing.` +
-      ` CSV sample value: "${sample}". Check PRODUCT_LINE_CONFIGS.productLineName.`
+    const anyPassPL = candidates.some(
+      c => !c.productLine || c.productLine.toLowerCase() === plQ
     );
+    if (!anyPassPL) {
+      const sample = candidates[0]?.productLine ?? "(none)";
+      console.warn(
+        `[searchInventoryMap] Product-line filter "${plQ}" matched nothing.` +
+        ` CSV sample value: "${sample}". Check PRODUCT_LINE_CONFIGS.productLineName.`
+      );
+    }
   }
 
   return [...seen.values()]
     .map(val => ({
       name:          val.cardName,
       num:           val.number,
-      set:           val.number.includes("-")
-                       ? val.number.slice(0, val.number.lastIndexOf("-")).toUpperCase()
-                       : val.number.split("/")[0],
+      // Prefer the Scryfall-resolved set code stamped by enrichInventoryWithSetCodes()
+      // (_setCode = "LTC", "LTR", etc.).  Fall back to deriving the code from the
+      // collector number for formats where it is embedded (One Piece "OP17-047" → "OP17",
+      // Pokémon "71/99" stays as the bare number until catalog enrichment replaces it).
+      set:           val._setCode
+                       || (val.number.includes("-")
+                           ? val.number.slice(0, val.number.lastIndexOf("-")).toUpperCase()
+                           : val.number.split("/")[0]),
       setName:       val.setName || "",
       tcgplayerId:   null,
       baseSku:       0,
       marketPrice:   val.price || 1.00,
       img:           `https://placehold.co/96x134/1c212e/94a3b8?text=${encodeURIComponent(val.cardName.slice(0,6))}`,
       fromInventory: true,
-      // foilType from inventory (e.g. "Holofoil", "Foil") is itself a variant tag
+      // condition and foilType from the inventory CSV — carried through so that
+      // addCardToCartWithFlash can pre-populate the cart row with the actual
+      // attributes of the card being sold rather than defaulting to Near Mint/Normal.
+      condition:     val.condition   || "Near Mint",
+      foilType:      val.foilType    || "Normal",
+      // foilType is also surfaced as a variant tag so it renders as a chip
       variantTags:   val.foilType && val.foilType !== "Normal" ? [val.foilType] : [],
     }));
 }

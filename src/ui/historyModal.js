@@ -5,7 +5,7 @@
  * searchable, sortable, paginated table.
  */
 
-import { getAuthToken, refreshAuthToken, sheetsReadAll } from "./sheetsIntegration.js";
+import { getAuthToken, refreshAuthToken, sheetsReadAll, sheetsDeleteRows } from "./sheetsIntegration.js";
 
 function fmt(n) { return "$" + (Number(n)||0).toFixed(2); }
 function esc(s) {
@@ -13,8 +13,8 @@ function esc(s) {
     .replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 }
 
-export function initHistoryModal(trapFocus) {
-  const PAGE_SIZE   = 10;   // transactions per page
+export function initHistoryModal(trapFocus, getPageSize = () => 10) {
+  // PAGE_SIZE is read dynamically so the settings pane can change it at runtime
   const modal       = document.getElementById("history-modal");
   const searchInput = document.getElementById("history-search");
   const resultsDiv  = document.getElementById("history-results");
@@ -59,6 +59,8 @@ export function initHistoryModal(trapFocus) {
   let page    = 0;
   // Track which saleIds are expanded { saleId: bool }
   const expanded = {};
+  // saleId pending inline-confirm delete, or null
+  let pendingDelete = null;
 
   const DATA_COLS = [
     { key: "name",      label: "Card",       align: "left",  cellStyle: "" },
@@ -75,11 +77,17 @@ export function initHistoryModal(trapFocus) {
     { key: "total", label: "Txn Total",   align: "right" },
     { key: "items", label: "Items",       align: "right" },
   ];
-  const N_COLS = DATA_COLS.length + 1; // +1 for the expand-toggle column
+  // N_COLS: 1 (expand toggle) + DATA_COLS + 1 (delete col) = DATA_COLS.length + 2
+  // Sort header:  [toggle] [Date…colspan DATE_SPAN] [Txn Total] [Items] [delete]
+  // Txn row:      [toggle] [date…colspan DATE_SPAN] [total]     [items] [del-btn]
+  // Data header:  [empty]  [Card] [Set] … [LineTotal]           [empty]
+  // Data rows:    [empty]  [card] [set] … [lineTotal]           [empty]
+  const N_COLS    = DATA_COLS.length + 2;          // 9
+  const DATE_SPAN = N_COLS - SORT_COLS.length - 1; // 9 - 3 - 1 = 5
 
   // Date=0, SaleID=1, Card=2, Set=3, SetName=4, Num=5,
   // Foil=6, Condition=7, Qty=8, UnitPrice=9, LineTotal=10, SKU=11
-  function rowToHit(row) {
+  function rowToHit(row, sheetRow = 0) {
     return {
       ts:        row[0] || "",
       saleId:    row[1] || "",
@@ -93,6 +101,7 @@ export function initHistoryModal(trapFocus) {
       unitPrice: Number(row[9])  || 0,
       lineTotal: Number(row[10]) || 0,
       sku:       row[11] || "",
+      _sheetRow: sheetRow,   // 1-based sheet row number, used for deletion
     };
   }
 
@@ -137,6 +146,7 @@ export function initHistoryModal(trapFocus) {
   }
 
   function render() {
+    const PAGE_SIZE = Math.max(5, Math.min(100, Number(getPageSize()) || 10));
     const totalPages = Math.max(1, Math.ceil(txnList.length / PAGE_SIZE));
     page = Math.min(page, totalPages - 1);
     const pageTxns = txnList.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
@@ -154,42 +164,70 @@ export function initHistoryModal(trapFocus) {
     }
 
     // ── Sort header ───────────────────────────────────────────────
-    const thHtml = `<th style="width:24px"></th>` + SORT_COLS.map(c => {
-      const active  = c.key === sortCol;
-      const arrow   = active ? (sortDir === 1 ? "\u2191" : "\u2193") : "\u21c5";
-      const alignSt = c.align === "right" ? "text-align:right;" : "";
-      return `<th class="history-th${active ? " history-th--active" : ""}" data-col="${c.key}" style="${alignSt}" colspan="${c.key === "ts" ? N_COLS - SORT_COLS.length : 1}">${esc(c.label)}<span class="history-sort-icon">${arrow}</span></th>`;
-    }).join("");
+    // Columns: [toggle] [Date…DATE_SPAN] [Txn Total] [Items] [delete]
+    const thHtml = `<th style="width:24px"></th>`
+      + SORT_COLS.map(c => {
+          const active  = c.key === sortCol;
+          const arrow   = active ? (sortDir === 1 ? "\u2191" : "\u2193") : "\u21c5";
+          const alignSt = c.align === "right" ? "text-align:right;" : "";
+          const span    = c.key === "ts" ? DATE_SPAN : 1;
+          return `<th class="history-th${active ? " history-th--active" : ""}" data-col="${c.key}" style="${alignSt}" colspan="${span}">${esc(c.label)}<span class="history-sort-icon">${arrow}</span></th>`;
+        }).join("")
+      + `<th style="width:32px"></th>`;
 
     // ── Transaction rows ──────────────────────────────────────────
     const tbHtml = pageTxns.map(txn => {
       const isOpen   = !!expanded[txn.saleId];
-      const matchIds = new Set(txn.matchHits.map((_, i) => i));
-      // Transaction summary row
-      const txnRow = `<tr class="history-txn-row${isOpen ? " open" : ""}" data-sale="${esc(txn.saleId)}">
-        <td colspan="${N_COLS}">
-          <span class="history-txn-toggle">\u25B6</span>
-          <strong>${esc(txn.ts)}</strong>
-          <span style="margin-left:12px;color:var(--muted)">
-            ${txn.itemCount} item${txn.itemCount !== 1 ? "s" : ""}
-            &nbsp;&middot;&nbsp;
-            ${fmt(txn.total)}
-            ${q ? `&nbsp;&middot;&nbsp;<span style="color:var(--accent)">${txn.matchHits.length} match${txn.matchHits.length !== 1 ? "es" : ""}</span>` : ""}
-          </span>
-        </td>
-      </tr>`;
+      const isPending = txn.saleId === pendingDelete;
+      const _matchIds = new Set(txn.matchHits.map((_, i) => i)); // reserved for future per-row highlighting
+
+      // Transaction summary row — columns align with SORT header
+      let txnRow;
+      if (isPending) {
+        // Inline confirmation state: replace row content with confirm UI
+        txnRow = `<tr class="history-txn-row history-txn-row--pending${isOpen ? " open" : ""}" data-sale="${esc(txn.saleId)}">
+          <td><span class="history-txn-toggle">\u25B6</span></td>
+          <td colspan="${DATE_SPAN}" style="color:var(--text)">
+            <strong>Delete this transaction?</strong>
+            <span style="color:var(--muted);margin-left:8px">${txn.itemCount} item${txn.itemCount !== 1 ? "s" : ""} \u00b7 ${fmt(txn.total)}</span>
+          </td>
+          <td style="text-align:right">
+            <button class="btn-sm history-confirm-del" data-sale="${esc(txn.saleId)}" style="background:var(--red,#ef4444);color:#fff;border:none">Delete</button>
+          </td>
+          <td style="text-align:right">
+            <button class="btn-sm history-cancel-del" data-sale="${esc(txn.saleId)}">Cancel</button>
+          </td>
+          <td></td>
+        </tr>`;
+      } else {
+        txnRow = `<tr class="history-txn-row${isOpen ? " open" : ""}" data-sale="${esc(txn.saleId)}">
+          <td><span class="history-txn-toggle">\u25B6</span></td>
+          <td colspan="${DATE_SPAN}">
+            <strong>${esc(txn.ts)}</strong>
+            ${q ? `&nbsp;<span style="color:var(--accent);font-size:10px">${txn.matchHits.length} match${txn.matchHits.length !== 1 ? "es" : ""}</span>` : ""}
+          </td>
+          <td style="text-align:right">${fmt(txn.total)}</td>
+          <td style="text-align:right">${txn.itemCount} item${txn.itemCount !== 1 ? "s" : ""}</td>
+          <td><button class="history-del-btn" title="Delete transaction" data-sale="${esc(txn.saleId)}">\u2715</button></td>
+        </tr>`;
+      }
+
       // Data header (always rendered, hidden when closed)
+      // Columns: [empty toggle] [Card] [Set] [Foil] [Condition] [Qty] [Unit Price] [Line Total] [empty delete]
       const dataHeader = `<tr class="history-sibling-row${isOpen ? "" : " hidden"}" data-sale="${esc(txn.saleId)}">
+        <th></th>
         ${DATA_COLS.map(c => {
           const alignSt = c.align === "right" ? "text-align:right;" : "";
           return `<th class="history-th" style="font-size:11px;${alignSt}cursor:default">${esc(c.label)}</th>`;
         }).join("")}<th></th>
       </tr>`;
+
       // Line item rows — matches highlighted
       const matchSaleIds = new Set(txn.matchHits.map(h => h.name));
       const itemRows = txn.hits.map(h => {
         const isMatch = q && matchSaleIds.has(h.name);
         return `<tr class="history-sibling-row${isMatch ? " history-match-row" : ""}${isOpen ? "" : " hidden"}" data-sale="${esc(txn.saleId)}">
+          <td></td>
           ${DATA_COLS.map(c => {
             const alignSt = c.align === "right" ? "text-align:right;" : "";
             return `<td style="${alignSt}${c.cellStyle}">${cellHtml(h, c.key)}</td>`;
@@ -224,7 +262,9 @@ export function initHistoryModal(trapFocus) {
 
     // Expand / collapse transaction rows
     resultsDiv.querySelectorAll(".history-txn-row").forEach(row => {
-      row.addEventListener("click", () => {
+      row.addEventListener("click", e => {
+        // Don't expand/collapse when clicking action buttons inside the row
+        if (e.target.closest("button")) return;
         const id   = row.dataset.sale;
         expanded[id] = !expanded[id];
         const isNowOpen = expanded[id];
@@ -234,10 +274,77 @@ export function initHistoryModal(trapFocus) {
       });
     });
 
+    // Delete button — start inline confirmation
+    resultsDiv.querySelectorAll(".history-del-btn").forEach(btn => {
+      btn.addEventListener("click", e => {
+        e.stopPropagation();
+        pendingDelete = btn.dataset.sale;
+        render();
+      });
+    });
+
+    // Inline confirm — proceed with deletion
+    resultsDiv.querySelectorAll(".history-confirm-del").forEach(btn => {
+      btn.addEventListener("click", async e => {
+        e.stopPropagation();
+        btn.disabled = true;
+        btn.textContent = "\u2026";
+        await deleteTransaction(btn.dataset.sale);
+      });
+    });
+
+    // Inline cancel — dismiss confirmation
+    resultsDiv.querySelectorAll(".history-cancel-del").forEach(btn => {
+      btn.addEventListener("click", e => {
+        e.stopPropagation();
+        pendingDelete = null;
+        render();
+      });
+    });
+
     // Pagination clicks
     resultsDiv.querySelectorAll(".history-pager-btn").forEach(btn => {
       btn.addEventListener("click", () => { page += Number(btn.dataset.dir); render(); });
     });
+  }
+
+  /** Delete all sheet rows for a transaction, then refresh the view. */
+  async function deleteTransaction(saleId) {
+    const hitsForTxn = allHits.filter(h => h.saleId === saleId);
+    if (!hitsForTxn.length) { pendingDelete = null; render(); return; }
+
+    const rowNums = hitsForTxn.map(h => h._sheetRow).filter(n => n > 0);
+    if (rowNums.length !== hitsForTxn.length) {
+      // Some hits lack row numbers — cannot safely delete partial transaction
+      resultsDiv.insertAdjacentHTML("beforeend",
+        `<div style="color:var(--red,#ef4444);padding:6px 8px;font-size:12px">\u26a0 Row numbers missing \u2014 please reload the history and try again.</div>`);
+      pendingDelete = null; render(); return;
+    }
+
+    let token;
+    try { token = await getAuthToken(false); }
+    catch {
+      setSheetsStatus("error");
+      pendingDelete = null; render(); return;
+    }
+
+    try {
+      await sheetsDeleteRows(rowNums, token);
+      // Remove from in-memory list and re-render
+      allHits = allHits.filter(h => h.saleId !== saleId);
+      delete expanded[saleId];
+      pendingDelete = null;
+      buildTxnList(searchInput.value);
+      render();
+    } catch (err) {
+      if (err.status === 401) {
+        chrome.identity.removeCachedAuthToken({ token }, () => {});
+        setSheetsStatus("error");
+      } else {
+        console.error("[POS] History delete failed:", err);
+      }
+      pendingDelete = null; render();
+    }
   }
 
   async function loadAll() {
@@ -263,7 +370,8 @@ export function initHistoryModal(trapFocus) {
       }
       throw err;
     }
-    allHits = rows.map(rowToHit);
+    // Pass each row's 1-based sheet row number (header is row 1, data starts at row 2)
+    allHits = rows.map((row, i) => rowToHit(row, i + 2));
     setSheetsStatus("connected");
   }
 
@@ -279,6 +387,7 @@ export function initHistoryModal(trapFocus) {
     searchInput.focus();
     resultsDiv.innerHTML = `<div class="history-empty">Loading\u2026</div>`;
     countSpan.textContent = "";
+    pendingDelete = null;
     await loadAll();
     sortCol = "ts"; sortDir = -1;
     applyFilter();

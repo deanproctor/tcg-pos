@@ -4,20 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TCGplayer POS</title>
-  <!-- Apply saved theme before first paint to avoid flash -->
-  <script>
-    (function(){
-      try {
-        chrome.storage.local.get("posTheme", function(r){
-          if (r.posTheme === "light") document.documentElement.setAttribute("data-theme","light");
-        });
-      } catch(e) {
-        // Fallback: check localStorage (non-extension context)
-        if (localStorage.getItem("posTheme") === "light")
-          document.documentElement.setAttribute("data-theme","light");
-      }
-    })();
-  </script>
+  <!-- Apply saved theme before first paint to avoid flash.
+       External file required — MV3 CSP blocks inline scripts. -->
+  <script src="theme-init.js"></script>
   <style>
     /* ── Dark theme (default) ── */
     :root {
@@ -47,6 +36,8 @@
     [data-theme="light"] .history-txn-row:hover td { background: rgba(0,0,0,.07); }
     [data-theme="light"] .history-sibling-row td { background: rgba(0,0,0,.015); }
     [data-theme="light"] .history-match-row td { background: rgba(37,99,235,.06); }
+    [data-theme="light"] .history-txn-row--pending td { background: rgba(239,68,68,.06) !important; }
+    [data-theme="light"] .history-txn-row--pending:hover td { background: rgba(239,68,68,.1) !important; }
     [data-theme="light"] .camera-stage { background: #e2e8f0; }
     [data-theme="light"] .card-reticle { box-shadow: 0 0 0 1500px rgba(0,0,0,.35); }
     [data-theme="light"] .result-card--in-stock { background: rgba(22,163,74,.10); border-color: var(--green); }
@@ -382,6 +373,16 @@
     .history-sibling-row.hidden { display:none; }
     .history-match-row td { background:rgba(99,179,237,.07); }
     .history-match-row td:nth-child(2) strong { color:var(--accent); }
+    /* Delete button — hidden until row is hovered */
+    .history-del-btn { background:none; border:none; cursor:pointer; color:transparent;
+                       font-size:12px; padding:1px 4px; border-radius:3px;
+                       transition:color .15s; line-height:1; }
+    .history-txn-row:hover .history-del-btn { color:var(--muted); }
+    .history-del-btn:hover { color:var(--red,#ef4444) !important; }
+    /* Pending-delete row: muted background, action buttons aligned */
+    .history-txn-row--pending td { background:rgba(239,68,68,.08) !important; }
+    .history-txn-row--pending:hover td { background:rgba(239,68,68,.13) !important; }
+    .history-confirm-del, .history-cancel-del { font-size:11px; padding:2px 7px; white-space:nowrap; }
 
     /* ── Settings pane ── */
     .settings-overlay { position:fixed; inset:0; background:var(--settings-overlay);
@@ -420,6 +421,89 @@
                     transition:background .15s, color .15s; }
     .btn-settings:hover { color:var(--text); background:#262c3b; }
     [data-theme="light"] .btn-settings:hover { background:#e2e8f0; }
+    /* Settings rows */
+    .settings-row { display:flex; align-items:center; justify-content:space-between;
+                    gap:8px; padding:3px 0; }
+    .settings-row label { font-size:12px; color:var(--text); flex-shrink:0; }
+    .settings-row--stacked { flex-direction:column; align-items:stretch; gap:4px; }
+    .settings-row--stacked label { font-size:11px; color:var(--muted); }
+    .settings-row--actions { justify-content:flex-start; gap:10px; }
+    .settings-input { width:100%; padding:5px 7px; font-size:12px;
+                      background:var(--panel-alt); color:var(--text);
+                      border:1px solid var(--border); border-radius:5px;
+                      box-sizing:border-box; }
+    .settings-input:focus { outline:none; border-color:var(--accent); }
+    .settings-select { padding:4px 6px; font-size:12px; background:var(--panel-alt);
+                       color:var(--text); border:1px solid var(--border);
+                       border-radius:5px; }
+    .settings-select:focus { outline:none; border-color:var(--accent); }
+    .settings-num-input { width:68px; text-align:right; padding:4px 6px; font-size:12px;
+                          background:var(--panel-alt); color:var(--text);
+                          border:1px solid var(--border); border-radius:5px; }
+    .settings-num-input:focus { outline:none; border-color:var(--accent); }
+    .settings-status { font-size:11px; color:var(--muted); flex:1; min-width:0; overflow:hidden;
+                       text-overflow:ellipsis; white-space:nowrap; }
+    .settings-status--ok  { color:var(--green) !important; }
+    .settings-status--err { color:var(--red,#ef4444) !important; }
+    /* Foil multiplier details blocks */
+    .settings-details { border:1px solid var(--border); border-radius:6px;
+                        overflow:hidden; margin-bottom:6px; }
+    .settings-details summary { padding:6px 10px; font-size:11px; font-weight:600;
+                                cursor:pointer; background:var(--panel-alt);
+                                list-style:none; display:flex; align-items:center;
+                                justify-content:space-between; color:var(--text);
+                                user-select:none; }
+    .settings-details summary::-webkit-details-marker { display:none; }
+    .settings-details summary::after { content:"▾"; font-size:10px; color:var(--muted); }
+    .settings-details[open] summary::after { content:"▴"; }
+    .settings-mults-grid { display:grid; grid-template-columns:1fr auto; gap:5px 10px;
+                           padding:8px 10px; align-items:center; }
+    .settings-mults-grid span { font-size:11px; color:var(--muted); }
+    [data-theme="light"] .settings-input,
+    [data-theme="light"] .settings-num-input,
+    [data-theme="light"] .settings-select { background:#fff; }
+
+    /* ── Set-code typeahead ───────────────────────────────────────── */
+    .set-typeahead-list {
+      position: absolute;
+      top: calc(100% + 2px);
+      left: 0;
+      width: 100%;
+      min-width: 260px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      box-shadow: 0 6px 20px rgba(0,0,0,.35);
+      list-style: none;
+      margin: 0; padding: 2px 0;
+      z-index: 200;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .set-typeahead-item {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      padding: 6px 10px;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .set-typeahead-item:hover,
+    .set-typeahead-item--active { background: var(--panel-alt); }
+    .sta-code {
+      font-family: monospace;
+      font-weight: 700;
+      font-size: 12px;
+      color: var(--accent);
+      min-width: 36px;
+    }
+    .sta-name {
+      font-size: 12px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
   </style>
 </head>
 <body>
@@ -734,17 +818,91 @@
     <button id="close-settings-btn" class="btn-sm" aria-label="Close settings">Close</button>
   </div>
   <div class="settings-body">
+
+    <!-- ── Appearance ──────────────────────────────────────────── -->
     <div>
       <div class="settings-section-label">Appearance</div>
       <div class="theme-toggle" role="group" aria-label="Color theme">
-        <button id="theme-dark-btn" class="active" aria-pressed="true">
-          <span>🌙</span> Dark
-        </button>
-        <button id="theme-light-btn" aria-pressed="false">
-          <span>☀️</span> Light
-        </button>
+        <button id="theme-dark-btn" class="active" aria-pressed="true"><span>🌙</span> Dark</button>
+        <button id="theme-light-btn" aria-pressed="false"><span>☀️</span> Light</button>
       </div>
     </div>
+
+    <!-- ── Defaults ────────────────────────────────────────────── -->
+    <div>
+      <div class="settings-section-label">Defaults</div>
+      <div class="settings-row">
+        <label for="settings-default-pl">Product line</label>
+        <select id="settings-default-pl" class="settings-select">
+          <option value="1">MTG</option>
+          <option value="3">Pokémon</option>
+          <option value="4">One Piece</option>
+          <option value="89">Riftbound</option>
+        </select>
+      </div>
+      <div class="settings-row">
+        <label for="settings-default-cond">Condition</label>
+        <select id="settings-default-cond" class="settings-select">
+          <option>Near Mint</option>
+          <option>Lightly Played</option>
+          <option>Moderately Played</option>
+          <option>Heavily Played</option>
+          <option>Damaged</option>
+        </select>
+      </div>
+      <div class="settings-row">
+        <label for="settings-default-foil">Foil type</label>
+        <select id="settings-default-foil" class="settings-select">
+          <!-- options populated by initSettings based on the selected product line above -->
+        </select>
+      </div>
+      <div class="settings-row">
+        <label for="settings-tax-rate">Tax rate (%)</label>
+        <input id="settings-tax-rate" type="number" min="0" max="20" step="0.1"
+               class="settings-num-input" placeholder="0.0" />
+      </div>
+    </div>
+
+    <!-- ── Google Sheets ───────────────────────────────────────── -->
+    <div>
+      <div class="settings-section-label">Google Sheets</div>
+      <div class="settings-row settings-row--stacked">
+        <label for="settings-sheet-id">Spreadsheet ID</label>
+        <input id="settings-sheet-id" type="text" class="settings-input"
+               placeholder="spreadsheet ID" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="settings-row settings-row--stacked" style="margin-top:6px">
+        <label for="settings-sheet-tab">Tab name</label>
+        <input id="settings-sheet-tab" type="text" class="settings-input"
+               placeholder="Sheet1" autocomplete="off" />
+      </div>
+      <div class="settings-row settings-row--actions" style="margin-top:6px">
+        <button id="settings-test-sheets" class="btn-sm">Test</button>
+        <span id="settings-sheets-status" class="settings-status"></span>
+      </div>
+    </div>
+
+    <!-- ── Inventory ───────────────────────────────────────────── -->
+    <div>
+      <div class="settings-section-label">Inventory</div>
+      <div class="settings-row settings-row--actions">
+        <button id="settings-reload-inv" class="btn-sm">Reload inventory</button>
+        <span id="settings-inv-status" class="settings-status"></span>
+      </div>
+    </div>
+
+    <!-- ── Pricing ─────────────────────────────────────────────── -->
+    <div>
+      <div class="settings-section-label">Pricing</div>
+      <!-- Foil multiplier details blocks generated by initSettings() -->
+      <div id="settings-mults-container"></div>
+      <div class="settings-row" style="border-top:1px solid var(--border);padding-top:8px;margin-top:4px">
+        <label for="settings-hist-page-size">History page size</label>
+        <input id="settings-hist-page-size" type="number" min="5" max="100" step="5"
+               class="settings-num-input" />
+      </div>
+    </div>
+
   </div>
 </aside>
 

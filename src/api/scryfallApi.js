@@ -62,6 +62,42 @@ export async function scryfallSetLookup(setCode) {
 }
 
 /**
+ * Fetch the full Scryfall sets catalogue and return a lightweight array.
+ * Used at startup to build a code↔name lookup table (for inventory set-code
+ * resolution) and to power the set-code typeahead in the search bar.
+ *
+ * Result shape: Array<{ code: string, name: string, type: string }>
+ *   code  — uppercase set abbreviation, e.g. "LTR"
+ *   name  — full English name, e.g. "The Lord of the Rings: Tales of Middle-earth"
+ *   type  — Scryfall set_type, e.g. "expansion" | "commander" | "masters" | …
+ *
+ * Returns [] on any network or parse error (non-blocking at call site).
+ * The result is memoised for the lifetime of the page — sets never change mid-session.
+ */
+let _setsCache = null;
+export async function fetchScryfallSets() {
+  if (_setsCache) return _setsCache;
+  try {
+    const ctrl = new AbortController();
+    const tid  = setTimeout(() => ctrl.abort(), 15_000);
+    const r    = await fetch("https://api.scryfall.com/sets",
+                             { headers: { Accept: "application/json" }, signal: ctrl.signal });
+    clearTimeout(tid);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const data = await r.json();
+    _setsCache = (data.data ?? []).map(s => ({
+      code: s.code.toUpperCase(),
+      name: s.name,
+      type: s.set_type,
+    }));
+    return _setsCache;
+  } catch (e) {
+    console.warn("[scryfall] fetchScryfallSets failed:", e.message);
+    return [];
+  }
+}
+
+/**
  * Extract the best available card-art image URL from a Scryfall card object.
  * Prefers the front face of DFCs.  Returns "" if no image is available.
  * The normal-size image (488 × 680 px) is used to match TCGplayer quality.

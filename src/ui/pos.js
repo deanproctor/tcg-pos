@@ -7,10 +7,10 @@ import {
   downloadLiveExportCSV, parseLiveExportCSV,
   buildDeductionCSV, runDeductionPipeline,
   searchSellerInventory, searchInventoryMap,
-  scryfallCardLookup, scryfallImageUrl, scryfallSearch, scryfallSetLookup,
+  scryfallCardLookup, scryfallImageUrl, scryfallSearch, scryfallSetLookup, fetchScryfallSets,
   tcgMarketPriceLookup, tcgSkuMarketPrices,
 } from "../api/tcgApi.js";
-import { appendSaleToSheets }  from "./sheetsIntegration.js";
+import { appendSaleToSheets, setSheetConfig, testSheetConnection } from "./sheetsIntegration.js";
 import { initHistoryModal }    from "./historyModal.js";
 
 "use strict";
@@ -172,6 +172,10 @@ let _searchSeq      = 0;        // incremented on each new manual search to canc
 let lastCsv       = "";
 // productConditionId (string) → { qty: number, price: number }
 let inventory     = new Map();  // populated from Live Export CSV at startup
+// Scryfall sets catalogue — loaded at startup, used for set-code resolution and typeahead.
+let scryfallSets    = [];          // [{code, name, type}], all MTG sets
+let setCodeByName   = new Map();   // name.toLowerCase() → "LTR"
+let setNameByCode   = new Map();   // "LTR" → "The Lord of the Rings: Tales of Middle-earth"
 
 // resolvePrice cache — keyed by "rowId|condition|foilType", cleared when inventory changes
 const _priceCache = new Map();
@@ -267,6 +271,19 @@ const el = {
   closeSettingsBtn:  document.getElementById("close-settings-btn"),
   themeDarkBtn:      document.getElementById("theme-dark-btn"),
   themeLightBtn:     document.getElementById("theme-light-btn"),
+  // ── Settings controls ──
+  settingsDefaultPL:   document.getElementById("settings-default-pl"),
+  settingsDefaultCond: document.getElementById("settings-default-cond"),
+  settingsDefaultFoil: document.getElementById("settings-default-foil"),
+  settingsTaxRate:     document.getElementById("settings-tax-rate"),
+  settingsSheetId:     document.getElementById("settings-sheet-id"),
+  settingsSheetTab:    document.getElementById("settings-sheet-tab"),
+  settingsTestSheets:  document.getElementById("settings-test-sheets"),
+  settingsSheetsStatus:document.getElementById("settings-sheets-status"),
+  settingsReloadInv:   document.getElementById("settings-reload-inv"),
+  settingsInvStatus:   document.getElementById("settings-inv-status"),
+  settingsMultsCont:   document.getElementById("settings-mults-container"),
+  settingsHistPageSize:document.getElementById("settings-hist-page-size"),
 };
 
 // ── Focus trap for modals ────────────────────────────────────────────
@@ -304,17 +321,20 @@ function trapFocus(modalEl) {
   }
 
   // Upgrade to the largest available source resolution.
-  // TCGplayer CDN: try _1000w first; onerror falls back to _400w.
+  // TCGplayer's API vends Image200 / Image75 / Image400 — there is no _1000w
+  // variant on their CDN and requesting it returns 403.  Use _400w as the
+  // hover-preview target and step down to _200w as the fallback so the error
+  // handler has somewhere meaningful to go without re-requesting the same URL.
   function getLargeSrc(src) {
     if (!src) return src;
-    if (src.includes("tcgplayer-cdn"))     return src.replace(/_\d+w\./, "_1000w.");
+    if (src.includes("tcgplayer-cdn"))     return src.replace(/_\d+w\./, "_400w.");
     if (src.includes("cards.scryfall.io")) return src.replace("/small/", "/normal/");
     return src;
   }
 
   function getFallbackSrc(src) {
     if (!src) return src;
-    if (src.includes("tcgplayer-cdn")) return src.replace(/_\d+w\./, "_400w.");
+    if (src.includes("tcgplayer-cdn")) return src.replace(/_\d+w\./, "_200w.");
     return src;
   }
 
@@ -890,16 +910,23 @@ window.addEventListener("keydown", e => {
 });
 
 function addCardToCartWithFlash(card, foilType, condition) {
-  // If the user left printing/condition as "Any", resolve to the best in-stock
-  // match from inventory, otherwise default to Normal / Near Mint.
   const foilTypesMap  = buildFoilTypes(card.availableVariants);
-  // Resolve foilType: use explicitly passed value if available in this product's
-  // variants, otherwise fall back to the first available variant (usually Normal).
   const firstVariant  = Object.keys(foilTypesMap)[0] ?? "Normal";
-  const resolvedFoil  = (foilType && foilTypesMap[foilType])
-    ? foilType
-    : (card.variantTags?.find(t => foilTypesMap[t]) ?? firstVariant);
-  const resolvedCond  = condition || "Near Mint";
+
+  // Inventory items carry condition and foilType from the CSV — those are the
+  // actual attributes of the physical card being sold, so they take precedence
+  // over the form defaults.  For catalog-only results the form values (or the
+  // variant-tag / first-variant fallback chain) are used as before.
+  let resolvedFoil, resolvedCond;
+  if (card.fromInventory) {
+    resolvedFoil = card.foilType  || "Normal";
+    resolvedCond = card.condition || "Near Mint";
+  } else {
+    resolvedFoil = (foilType && foilTypesMap[foilType])
+      ? foilType
+      : (card.variantTags?.find(t => foilTypesMap[t]) ?? firstVariant);
+    resolvedCond = condition || "Near Mint";
+  }
   const row = {
     rowId: nextRowId++, ...card,
     condition: resolvedCond, foilType: resolvedFoil,
@@ -926,7 +953,7 @@ async function handleManualSubmit(e) {
   const condition = el.manualCond.value;
   const isToken   = el.btnTokenToggle.classList.contains("active");
   const inStockOnly = el.btnInStockToggle.classList.contains("active");
-  if (!setCode && !cardNum && !cardName) {
+  if (!setCode && !cardNum && !cardName && !(inStockOnly && condition)) {
     el.manualStatus.textContent = "Enter Set Code, Card #, or Name.";
     return;
   }
@@ -1002,7 +1029,11 @@ async function handleManualSubmit(e) {
     // If Scryfall failed or returned nothing, use "" (no set filter) rather than the
     // raw set abbreviation ("TMP"), which is not a substring of the full name ("Tempest")
     // and would silently exclude every inventory item in that set.
-    const resolvedSetName = sfSetName || "";
+    // Use the pre-loaded set table as a cheap fallback before the per-request
+    // Scryfall lookup.  For in-stock-only searches the catalog call is skipped
+    // entirely, so this avoids a network round-trip just to get a set name that
+    // we already have from the startup fetch.
+    const resolvedSetName = sfSetName || (setCode ? setNameByCode.get(setCode.toUpperCase()) || "" : "");
 
     // Run catalog search and inventory scan in parallel.
     // Token toggle appends " Token" to the search name so TCGplayer filters to tokens.
@@ -1110,9 +1141,16 @@ async function handleManualSubmit(e) {
     // the target set is not pushed off the first page (default 25, alphabetical).
     const catalogLimit = sfSetName ? 100 : 25;
     const catalogPromise =
+      // ── In-stock-only mode: inventory is already fully loaded in memory, so
+      // there is nothing the TCGplayer catalog search can contribute — every
+      // result it would return gets discarded at the merge step anyway.
+      // Skip straight to an empty array; the targeted invNeedingImages passes
+      // below still fire to supply images for any inventory hit that lacks one.
+      (inStockOnly && inventory.size > 0)
+      ? Promise.resolve([])
       // ── Case A: no name, number only ─────────────────────────────────────────
       // Parallel queries for stripped ("46") and zero-padded ("0046") number forms.
-      paddedNum
+      : paddedNum
       ? Promise.all([
           searchSellerInventory(searchName, cardNum,   activeConfig.categoryId, catalogLimit),
           searchSellerInventory(searchName, paddedNum, activeConfig.categoryId, catalogLimit, true),
@@ -1160,7 +1198,7 @@ async function handleManualSubmit(e) {
       : searchSellerInventory(searchName, cardNum, activeConfig.categoryId, catalogLimit);
 
     const invPromise = inventory.size > 0
-      ? Promise.resolve(searchInventoryMap(inventory, cardNum, resolvedName, resolvedSetName, isToken, activeConfig.productLineName))
+      ? Promise.resolve(searchInventoryMap(inventory, cardNum, resolvedName, resolvedSetName, isToken, activeConfig.productLineName, inStockOnly ? condition : "", inStockOnly ? foilType : "", setCode.toUpperCase()))
       : Promise.resolve([]);
 
     const [catalogRaw, invRaw] = await Promise.all([catalogPromise, invPromise]);
@@ -1272,14 +1310,14 @@ async function handleManualSubmit(e) {
           //   finds keyword-variant items (Surge Foil, Showcase, Borderless) that sit
           //   beyond the first-page of results for a broad name query.
           //   Only attempted when c.name differs from the stripped searchName.
-          return searchSellerInventory(searchName, num, activeConfig.categoryId, undefined, true)
+          return searchSellerInventory(searchName, num, activeConfig.categoryId, undefined, true, "", {}, false)
             .catch(() => [])
             .then(async hits => {
               if (hits.length > 0) return hits;
               if (!searchName) return hits;
 
               // Pass 2: name-only query, client-side num filter.
-              const nameOnly = await searchSellerInventory(searchName, "", activeConfig.categoryId)
+              const nameOnly = await searchSellerInventory(searchName, "", activeConfig.categoryId, undefined, false, "", {}, false)
                 .catch(() => []);
               const normN = s => s.replace(/^0+/, "") || "0";
               const filtered = (() => {
@@ -1295,7 +1333,7 @@ async function handleManualSubmit(e) {
 
               // Pass 3: exact product name — only when it differs from searchName.
               if (!c.name || c.name.trim() === searchName) return filtered;
-              return searchSellerInventory(c.name.trim(), "", activeConfig.categoryId)
+              return searchSellerInventory(c.name.trim(), "", activeConfig.categoryId, undefined, false, "", {}, false)
                 .catch(() => []);
             });
         })
@@ -1316,10 +1354,34 @@ async function handleManualSubmit(e) {
                ?? catalogByKey.get(firstFaceKey(c))
                ?? catalogByBareKey.get(baseNameKey(c))
                ?? catalogByCoreKey.get(coreNameKey(c));
-      if (!hit) return c;
+      if (!hit) {
+        // No catalog match — resolve the set code from the Scryfall sets table if
+        // available (inventory CSV has no set-code column, only the full set name).
+        const resolvedSet = setCodeByName.get((c.setName || "").toLowerCase()) || c.set;
+        return resolvedSet !== c.set ? { ...c, set: resolvedSet } : c;
+      }
       // Keep the inventory result's own variantTags (they come from the CSV foilType
-      // and are authoritative).  Only take image, tcgplayerId, setName from the catalog.
-      return { ...c, img: hit.img, tcgplayerId: hit.tcgplayerId, setName: hit.setName || c.setName };
+      // and are authoritative).  Take image, tcgplayerId, and setName from the catalog.
+      //
+      // Set code: prefer the Scryfall-derived code already on c.set (e.g. "LTC")
+      // when it looks like a real code (non-numeric).  TCGplayer's SetAbbreviation
+      // uses internal codes like "COMM" for all Commander sets regardless of the
+      // actual set, so we must not let hit.set overwrite a good Scryfall code.
+      const setFromScryfall = c.set && isNaN(c.set);  // "LTC" → true, "102" → false
+      // Set name: when we have a reliable Scryfall-derived set code, derive the
+      // display name from setNameByCode rather than trusting hit.setName.  The
+      // targeted catalog search is set-agnostic and can return a product from a
+      // *different* set that shares the same name and collector number (e.g. Island
+      // #275 appears in both LTR and Foundations; TCGplayer may return the Foundations
+      // product first, whose setName "Foundations" would otherwise overwrite the LTR
+      // inventory entry's set name, producing the misleading "LTR #275 · Foundations").
+      const displaySetName = setFromScryfall
+        ? (setNameByCode.get(c.set) || c.setName)   // canonical Scryfall name, or inventory original
+        : (hit.setName || c.setName);               // no reliable code — trust catalog hit
+      return { ...c, img: hit.img, tcgplayerId: hit.tcgplayerId,
+               set: setFromScryfall ? c.set
+                                    : (hit.set || setCodeByName.get((c.setName || "").toLowerCase()) || c.set),
+               setName: displaySetName };
     });
 
     // Merge: inventory hits first (in-stock, sorted by qty desc), then catalog
@@ -1343,8 +1405,8 @@ async function handleManualSubmit(e) {
 
     // Sort inventory hits by stock qty descending so the most-stocked card is first.
     invEnriched.sort((a, b) => {
-      const pa = resolvePrice({ baseSku: a.baseSku, name: a.name, num: a.num, marketPrice: a.marketPrice, foilType, condition });
-      const pb = resolvePrice({ baseSku: b.baseSku, name: b.name, num: b.num, marketPrice: b.marketPrice, foilType, condition });
+      const pa = resolvePrice({ baseSku: a.baseSku, name: a.name, num: a.num, marketPrice: a.marketPrice, foilType: a.foilType || foilType, condition: a.condition || condition });
+      const pb = resolvePrice({ baseSku: b.baseSku, name: b.name, num: b.num, marketPrice: b.marketPrice, foilType: b.foilType || foilType, condition: b.condition || condition });
       return (pb.stock ?? 0) - (pa.stock ?? 0);
     });
 
@@ -1410,8 +1472,8 @@ async function handleManualSubmit(e) {
     // product names like "Ape // Officer (0008) Double-Sided Token" don't dedup
     // cleanly against plain inventory keys).
     results.sort((a, b) => {
-      const pa = resolvePrice({ baseSku: a.baseSku, name: a.name, num: a.num, marketPrice: a.marketPrice, foilType, condition });
-      const pb = resolvePrice({ baseSku: b.baseSku, name: b.name, num: b.num, marketPrice: b.marketPrice, foilType, condition });
+      const pa = resolvePrice({ baseSku: a.baseSku, name: a.name, num: a.num, marketPrice: a.marketPrice, foilType: a.foilType || foilType, condition: a.condition || condition });
+      const pb = resolvePrice({ baseSku: b.baseSku, name: b.name, num: b.num, marketPrice: b.marketPrice, foilType: b.foilType || foilType, condition: b.condition || condition });
       const sa = pa.stock ?? 0;
       const sb = pb.stock ?? 0;
       if (sb !== sa) return sb - sa;   // higher stock first
@@ -1459,7 +1521,7 @@ async function handleManualSubmit(e) {
   el.trayTitle.textContent = `${results.length} matches — click to add`;
   el.manualResultsGrid._results = results;
   el.manualResultsGrid.innerHTML = results.map((c,i) => {
-    const p = resolvePrice({ baseSku:c.baseSku, name:c.name, num:c.num, marketPrice:c.marketPrice, foilType, condition });
+    const p = resolvePrice({ baseSku:c.baseSku, name:c.name, num:c.num, marketPrice:c.marketPrice, foilType: c.foilType || foilType, condition: c.condition || condition });
     const inStock  = p.stock != null && p.stock > 0;
     const badge    = `<span style="color:var(--${inStock ? "green" : "amber"});font-weight:700;">${fmt(p.unitPrice)}</span>`;
     const stockBadge = inStock
@@ -2283,7 +2345,7 @@ el.clearCartBtn?.addEventListener("click", async () => {
 });
 
 /* ── History modal ───────────────────────────────────────────────── */
-initHistoryModal(trapFocus);
+initHistoryModal(trapFocus, () => settingsCfg.posHistPageSize || 10);
 
 
 el.checkoutBtn.addEventListener("click", runCheckoutPipeline);
@@ -2294,14 +2356,283 @@ el.closeCheckoutX.addEventListener("click", () => {
   el.checkoutModal.classList.remove("open");
 });
 
+/* ── Set-code typeahead ─────────────────────────────────────────── */
+// Set types that are unlikely to be useful in a retail POS — purely digital sets,
+// art series, tokens, etc.  Everything else (expansions, commander, masters, …) shows.
+const _TYPEAHEAD_SKIP_TYPES = new Set(["token", "memorabilia", "minigame"]);
+
+function initSetTypeahead() {
+  const input = el.manualSet;
+  if (!input || !scryfallSets.length) return;
+
+  // Build the filtered + sorted list once: expansions first, then everything else,
+  // alphabetically within each group.
+  const usable = scryfallSets
+    .filter(s => !_TYPEAHEAD_SKIP_TYPES.has(s.type))
+    .sort((a, b) => {
+      const rank = t => t === "expansion" ? 0 : t === "core" ? 1 : t === "masters" ? 2 : 3;
+      const dr = rank(a.type) - rank(b.type);
+      return dr !== 0 ? dr : a.name.localeCompare(b.name);
+    });
+
+  // Create the dropdown container and anchor it inside #manual-set-wrap.
+  const wrap = document.getElementById("manual-set-wrap");
+  wrap.style.position = "relative";
+  const list = document.createElement("ul");
+  list.id        = "set-typeahead-list";
+  list.className = "set-typeahead-list";
+  list.hidden    = true;
+  wrap.appendChild(list);
+
+  let activeIdx = -1;
+
+  function show(matches) {
+    activeIdx = -1;
+    list.innerHTML = matches.slice(0, 10).map((s, i) =>
+      `<li class="set-typeahead-item" data-idx="${i}" data-code="${s.code}" role="option">`+
+        `<span class="sta-code">${s.code}</span>`+
+        `<span class="sta-name">${s.name}</span>`+
+      `</li>`
+    ).join("");
+    list.hidden = matches.length === 0;
+  }
+
+  function pick(code) {
+    input.value = code;
+    list.hidden = true;
+    activeIdx   = -1;
+    // Trigger any change listeners so the form knows the field updated
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function highlight(idx) {
+    [...list.querySelectorAll(".set-typeahead-item")].forEach((el, i) => {
+      el.classList.toggle("set-typeahead-item--active", i === idx);
+    });
+  }
+
+  input.addEventListener("input", () => {
+    const q = input.value.trim().toLowerCase();
+    if (!q) { list.hidden = true; return; }
+    const matches = usable.filter(s => s.code.toLowerCase().startsWith(q));
+    show(matches);
+  });
+
+  input.addEventListener("keydown", e => {
+    if (list.hidden) return;
+    const items = list.querySelectorAll(".set-typeahead-item");
+    if (e.key === "ArrowDown")  { e.preventDefault(); activeIdx = Math.min(activeIdx + 1, items.length - 1); highlight(activeIdx); }
+    else if (e.key === "ArrowUp")    { e.preventDefault(); activeIdx = Math.max(activeIdx - 1, 0); highlight(activeIdx); }
+    else if (e.key === "Enter" && activeIdx >= 0) { e.preventDefault(); pick(items[activeIdx].dataset.code); }
+    else if (e.key === "Escape")     { list.hidden = true; }
+  });
+
+  input.addEventListener("blur", () => setTimeout(() => { list.hidden = true; }, 150));
+
+  list.addEventListener("mousedown", e => {
+    const item = e.target.closest("[data-code]");
+    if (item) { e.preventDefault(); pick(item.dataset.code); }
+  });
+}
+
+/* ── Card-name typeahead (from in-stock inventory) ──────────────── */
+function initCardNameTypeahead() {
+  const input = el.manualName;
+  if (!input) return;
+
+  const wrap = input.closest(".field") || input.parentElement;
+  wrap.style.position = "relative";
+  const list = document.createElement("ul");
+  list.id        = "name-typeahead-list";
+  list.className = "set-typeahead-list";   // reuse the same dropdown CSS
+  list.setAttribute("role", "listbox");
+  list.hidden = true;
+  wrap.appendChild(list);
+
+  let activeIdx = -1;
+
+  const normN = s => s.replace(/^0+(\d)/, "$1");
+
+  function getMatches(q) {
+    if (!q || !inventory?.nameIndex) return [];
+
+    // Read every active filter from the form at call-time so the intersection
+    // updates live as other fields are filled in.
+    const plQ       = activeConfig.productLineName.trim().toLowerCase();
+    const inStockOn = el.btnInStockToggle.classList.contains("active");
+
+    // Set filter: only apply when the entered code resolves to a known set name.
+    const setCode   = el.manualSet.value.trim().toUpperCase();
+    const setNameQ  = setCode ? (setNameByCode.get(setCode) || "").toLowerCase() : "";
+
+    // Number filter: normalise once.
+    const rawNum    = el.manualNum.value.trim();
+    const numQ      = rawNum ? normN(rawNum.toLowerCase()) : "";
+
+    // Condition / foilType: honour only when in-stock mode is active (they are
+    // form defaults otherwise and shouldn't silently narrow the suggestions).
+    const condQ     = inStockOn ? el.manualCond.value.trim().toLowerCase() : "";
+    const foilQ     = inStockOn ? el.manualFoil.value.trim().toLowerCase() : "";
+
+    const out = [];
+    for (const [nameLower, entries] of inventory.nameIndex) {
+      if (!nameLower.startsWith(q)) continue;
+
+      const hasMatch = entries.some(e => {
+        if (e.qty <= 0) return false;                                      // always in-stock only
+        if (plQ && e.productLine && e.productLine.toLowerCase() !== plQ) return false;
+        if (setNameQ && (!e.setName || e.setName.toLowerCase() !== setNameQ)) return false;
+        if (numQ) {
+          const eNum    = normN(e.number.toLowerCase());
+          const eBase   = e.number.includes("/")
+            ? normN(e.number.split("/")[0].toLowerCase()) : eNum;
+          const eSuffix = e.number.includes("-")
+            ? normN(e.number.split("-").slice(-1)[0].toLowerCase()) : null;
+          if (eNum !== numQ && eBase !== numQ && eSuffix !== numQ) return false;
+        }
+        if (condQ && e.condition.toLowerCase() !== condQ) return false;
+        if (foilQ && e.foilType.toLowerCase()  !== foilQ) return false;
+        return true;
+      });
+
+      if (hasMatch) out.push(entries[0].cardName);
+    }
+    out.sort((a, b) => a.localeCompare(b));
+    return out.slice(0, 10);
+  }
+
+  function show(matches) {
+    activeIdx = -1;
+    list.innerHTML = matches.map((name, i) =>
+      `<li class="set-typeahead-item" data-idx="${i}" data-name="${name.replace(/"/g,"&quot;")}" role="option">`+
+        `<span class="sta-name" style="color:var(--text)">${name}</span>`+
+      `</li>`
+    ).join("");
+    list.hidden = matches.length === 0;
+  }
+
+  function pick(name) {
+    input.value = name;
+    list.hidden = true;
+    activeIdx   = -1;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function highlight(idx) {
+    [...list.querySelectorAll(".set-typeahead-item")].forEach((el, i) =>
+      el.classList.toggle("set-typeahead-item--active", i === idx)
+    );
+  }
+
+  input.addEventListener("input", () => {
+    const q = input.value.trim().toLowerCase();
+    show(q ? getMatches(q) : []);
+  });
+
+  input.addEventListener("keydown", e => {
+    if (list.hidden) return;
+    const items = list.querySelectorAll(".set-typeahead-item");
+    if      (e.key === "ArrowDown") { e.preventDefault(); activeIdx = Math.min(activeIdx + 1, items.length - 1); highlight(activeIdx); }
+    else if (e.key === "ArrowUp")   { e.preventDefault(); activeIdx = Math.max(activeIdx - 1, 0); highlight(activeIdx); }
+    else if (e.key === "Enter" && activeIdx >= 0) { e.preventDefault(); pick(items[activeIdx].dataset.name); }
+    else if (e.key === "Escape")    { list.hidden = true; }
+  });
+
+  input.addEventListener("blur",  () => setTimeout(() => { list.hidden = true; }, 150));
+  list.addEventListener("mousedown", e => {
+    const item = e.target.closest("[data-name]");
+    if (item) { e.preventDefault(); pick(item.dataset.name); }
+  });
+}
+
+/* ── Set-code enrichment ────────────────────────────────────────── */
+// Walk every inventory entry (via nameIndex) and stamp _setCode using the
+// pre-loaded setCodeByName table.  Called after EITHER load completes so we
+// enrich as soon as both sources are available, regardless of which arrives first.
+//
+// TCGplayer and Scryfall use different set-name conventions — the matching
+// requires several strategies beyond a direct lookup:
+//
+//   Direct       "Modern Masters 2017"              → "MM3"
+//   UB prefix    "Universes Beyond: LTR"            → strip "Universes Beyond: " → "LTR"
+//   Commander    "Commander: Adventures in…"         → reorder to "Adventures in… Commander"
+//                but Scryfall sometimes shortens the name ("Tales of Middle-earth Commander"
+//                instead of "The Lord of the Rings: Tales of Middle-earth Commander"), so
+//                we fall back to a substring match against every Scryfall Commander set.
+function enrichInventoryWithSetCodes() {
+  if (!inventory?.nameIndex || !setCodeByName.size) return;
+
+  // Build once: Scryfall commander sets with their base name (minus " Commander").
+  // Used for the fuzzy Commander fallback.
+  const scryfallCmdSets = scryfallSets
+    .filter(s => s.type === "commander")
+    .map(s => ({ code: s.code, base: s.name.toLowerCase().replace(/\s+commander$/i, "").trim() }));
+
+  function resolveCode(tcgName) {
+    const lc = tcgName.toLowerCase();
+
+    // 1. Direct match.
+    let code = setCodeByName.get(lc);
+    if (code) return code;
+
+    // 2. Strip "Universes Beyond: " prefix.
+    const ubStripped = lc.replace(/^universes beyond:\s*/i, "");
+    code = setCodeByName.get(ubStripped);
+    if (code) return code;
+
+    // 3. "Commander: X" sets.
+    const cmdM = tcgName.match(/^Commander:\s*(.+)$/i);
+    if (cmdM) {
+      const baseNorm = cmdM[1].toLowerCase().replace(/^universes beyond:\s*/i, "");
+      // 3a. Try re-ordered name "X Commander".
+      code = setCodeByName.get(baseNorm + " commander");
+      if (code) return code;
+      // 3b. Fuzzy: find the Scryfall commander set whose short base name is a
+      //     substring of our (possibly longer) TCGplayer base name.
+      for (const cs of scryfallCmdSets) {
+        if (baseNorm.includes(cs.base)) return cs.code;
+      }
+    }
+
+    return "";
+  }
+
+  for (const entries of inventory.nameIndex.values()) {
+    for (const e of entries) {
+      if (!e._setCode && e.setName) {
+        e._setCode = resolveCode(e.setName);
+      }
+    }
+  }
+}
+
+/* ── Scryfall sets catalogue ────────────────────────────────────── */
+async function loadScryfallSets() {
+  try {
+    const sets = await fetchScryfallSets();
+    scryfallSets = sets;
+    for (const s of sets) {
+      setCodeByName.set(s.name.toLowerCase(), s.code);
+      setNameByCode.set(s.code, s.name);
+    }
+    enrichInventoryWithSetCodes();
+    initSetTypeahead();
+  } catch (e) {
+    console.warn("[POS] Scryfall sets load failed:", e.message);
+  }
+}
+
 /* ── Inventory load ─────────────────────────────────────────────── */
+let _cardNameTypeaheadInited = false;
 async function loadInventory() {
   try {
     el.inventoryStatus.textContent = "Loading inventory…";
     const csv = await downloadLiveExportCSV();
     inventory = parseLiveExportCSV(csv);
     _priceCache.clear();
+    enrichInventoryWithSetCodes();
     el.inventoryStatus.textContent = `Inventory: ${inventory.size} SKUs loaded`;
+    if (!_cardNameTypeaheadInited) { initCardNameTypeahead(); _cardNameTypeaheadInited = true; }
     renderCart();   // refresh price/stock badges if cart already has items
   } catch (e) {
     console.warn("[POS] Inventory load failed:", e.message);
@@ -2309,71 +2640,315 @@ async function loadInventory() {
   }
 }
 
-/* ── Settings pane ──────────────────────────────────────────────── */
-(function initSettings() {
-  // ── Theme ──
-  function getTheme() {
-    try {
-      // chrome.storage.local is async; we read back after save.
-      // The authoritative in-memory value is data-theme on <html>.
-      return document.documentElement.getAttribute("data-theme") || "dark";
-    } catch { return "dark"; }
+/* ── Settings ───────────────────────────────────────────────────── */
+
+// Default values for every persisted setting.
+// posFoilMults mirrors the mult fields in PRODUCT_LINE_CONFIGS.
+const SETTINGS_DEFAULTS = {
+  posTheme:        "dark",
+  posSheetId:      "135zI2id5QMKjwcY_UiB9h2D7AKC960VaaLRtihCmi9w",
+  posSheetTab:     "Sheet1",
+  posTaxRate:      0,
+  posDefaultCond:  "Near Mint",
+  posDefaultFoil:  { "1":"Normal","3":"Normal","4":"Normal","89":"Normal" },
+  posDefaultPL:    1,
+  posHistPageSize: 10,
+  posFoilMults: {
+    "1":  { "Foil":1.38, "Nontraditional Foil":1.38 },
+    "3":  { "Reverse Holofoil":1.50, "Holofoil":1.75 },
+    "4":  { "Alternate Art":1.50, "Jolly Roger Foil":1.75 },
+    "89": { "Foil":1.50, "Epic":3.00, "Showcase":2.00, "Rare":1.25 },
+  },
+};
+
+// Live settings — read on startup, updated by initSettingsUI()
+let settingsCfg = { ...SETTINGS_DEFAULTS };
+
+async function loadAllSettings() {
+  try {
+    const stored = await chrome.storage.local.get(null);
+    const cfg = { ...SETTINGS_DEFAULTS };
+    for (const key of Object.keys(SETTINGS_DEFAULTS)) {
+      if (stored[key] !== undefined) cfg[key] = stored[key];
+    }
+    // Deep-merge foil mults and default-foil (stored objects may be partial)
+    cfg.posFoilMults   = { ...SETTINGS_DEFAULTS.posFoilMults,   ...(stored.posFoilMults   || {}) };
+    cfg.posDefaultFoil = { ...SETTINGS_DEFAULTS.posDefaultFoil, ...(stored.posDefaultFoil || {}) };
+    return cfg;
+  } catch { return { ...SETTINGS_DEFAULTS }; }
+}
+
+function saveSettings(partial) {
+  try { chrome.storage.local.set(partial).catch(() => {}); } catch (_) { /* storage unavailable */ }
+}
+
+/** Apply foil multipliers from settings to PRODUCT_LINE_CONFIGS. */
+function applyFoilMults(mults) {
+  for (const [plIdStr, printings] of Object.entries(mults || {})) {
+    const plCfg = PRODUCT_LINE_CONFIGS[Number(plIdStr)];
+    if (!plCfg) continue;
+    for (const [printing, mult] of Object.entries(printings)) {
+      if (plCfg.printingConfig[printing]) {
+        plCfg.printingConfig[printing].mult = Number(mult) || plCfg.printingConfig[printing].mult;
+      }
+    }
+  }
+}
+
+/** Populate the settings-pane foil dropdown for a given product line. */
+function updateSettingsFoilOptions(plId) {
+  const plCfg = PRODUCT_LINE_CONFIGS[plId] || PRODUCT_LINE_CONFIGS[1];
+  el.settingsDefaultFoil.innerHTML = Object.keys(plCfg.printingConfig)
+    .map(k => `<option value="${k}">${k}</option>`).join("");
+  const saved = (settingsCfg.posDefaultFoil || {})[String(plId)] || "Normal";
+  el.settingsDefaultFoil.value = saved;
+}
+
+/** Fill the settings pane fields from the current cfg, then wire all listeners. */
+function initSettingsUI() {
+  const cfg = settingsCfg;
+
+  // ── Populate fields ──────────────────────────────────────────────
+  el.settingsSheetId.value      = cfg.posSheetId;
+  el.settingsSheetTab.value     = cfg.posSheetTab;
+  el.settingsTaxRate.value      = (Number(cfg.posTaxRate) || 0).toFixed(1);
+  el.settingsDefaultCond.value  = cfg.posDefaultCond;
+  el.settingsDefaultPL.value    = String(cfg.posDefaultPL);
+  el.settingsHistPageSize.value = String(cfg.posHistPageSize || 10);
+  updateSettingsFoilOptions(Number(el.settingsDefaultPL.value));
+
+  // ── Foil multiplier inputs (generated) ───────────────────────────
+  const multInputs = new Map();  // "plId:printing" → <input>
+  el.settingsMultsCont.innerHTML = "";
+  for (const [plIdStr, plCfg] of Object.entries(PRODUCT_LINE_CONFIGS)) {
+    const nonNormal = Object.entries(plCfg.printingConfig)
+      .filter(([k]) => k !== "Normal");
+    if (!nonNormal.length) continue;
+    const details = document.createElement("details");
+    details.className = "settings-details";
+    const summary = document.createElement("summary");
+    summary.textContent = `${plCfg.label} foil multipliers`;
+    details.appendChild(summary);
+    const grid = document.createElement("div");
+    grid.className = "settings-mults-grid";
+    for (const [printing, pcfg] of nonNormal) {
+      const span = document.createElement("span");
+      span.textContent = printing;
+      const inp = document.createElement("input");
+      inp.type = "number"; inp.min = "0.5"; inp.max = "10"; inp.step = "0.01";
+      inp.className = "settings-num-input";
+      inp.value = String(
+        (cfg.posFoilMults?.[plIdStr]?.[printing] ?? pcfg.mult).toFixed(2)
+      );
+      grid.appendChild(span);
+      grid.appendChild(inp);
+      multInputs.set(`${plIdStr}:${printing}`, inp);
+    }
+    details.appendChild(grid);
+    el.settingsMultsCont.appendChild(details);
   }
 
+  // ── Theme ────────────────────────────────────────────────────────
   function applyTheme(theme) {
-    if (theme === "light") {
-      document.documentElement.setAttribute("data-theme", "light");
-    } else {
-      document.documentElement.removeAttribute("data-theme");
-    }
-    // Update toggle button states
-    el.themeDarkBtn.classList.toggle("active", theme !== "light");
+    if (theme === "light") document.documentElement.setAttribute("data-theme","light");
+    else                   document.documentElement.removeAttribute("data-theme");
+    el.themeDarkBtn.classList.toggle("active",   theme !== "light");
     el.themeDarkBtn.setAttribute("aria-pressed", String(theme !== "light"));
-    el.themeLightBtn.classList.toggle("active", theme === "light");
-    el.themeLightBtn.setAttribute("aria-pressed", String(theme === "light"));
-    // Persist
-    try {
-      chrome.storage.local.set({ posTheme: theme }).catch(() => {});
-    } catch {
-      try { localStorage.setItem("posTheme", theme); } catch { /* ignore */ }
-    }
+    el.themeLightBtn.classList.toggle("active",  theme === "light");
+    el.themeLightBtn.setAttribute("aria-pressed",String(theme === "light"));
+    settingsCfg.posTheme = theme;
+    saveSettings({ posTheme: theme });
   }
-
-  // Sync toggle state with whatever the inline script already applied
-  applyTheme(getTheme());
-
+  applyTheme(cfg.posTheme);
   el.themeDarkBtn.addEventListener("click",  () => applyTheme("dark"));
   el.themeLightBtn.addEventListener("click", () => applyTheme("light"));
 
-  // ── Open / close ──
+  // ── Open / close ─────────────────────────────────────────────────
   function openSettings() {
     el.settingsPane.classList.add("open");
     el.settingsOverlay.classList.add("open");
     el.settingsPane.removeAttribute("aria-hidden");
-    el.settingsOverlay.setAttribute("aria-hidden", "false");
-    el.settingsBtn.setAttribute("aria-expanded", "true");
+    el.settingsBtn.setAttribute("aria-expanded","true");
     el.closeSettingsBtn.focus();
   }
   function closeSettings() {
     el.settingsPane.classList.remove("open");
     el.settingsOverlay.classList.remove("open");
-    el.settingsPane.setAttribute("aria-hidden", "true");
-    el.settingsOverlay.setAttribute("aria-hidden", "true");
-    el.settingsBtn.setAttribute("aria-expanded", "false");
+    el.settingsPane.setAttribute("aria-hidden","true");
+    el.settingsBtn.setAttribute("aria-expanded","false");
     el.settingsBtn.focus();
   }
-
   el.settingsBtn.addEventListener("click", openSettings);
   el.closeSettingsBtn.addEventListener("click", closeSettings);
   el.settingsOverlay.addEventListener("click", closeSettings);
-  el.settingsPane.addEventListener("keydown", e => {
-    if (e.key === "Escape") closeSettings();
+  el.settingsPane.addEventListener("keydown", e => { if (e.key==="Escape") closeSettings(); });
+
+  // ── Default product line ─────────────────────────────────────────
+  el.settingsDefaultPL.addEventListener("change", async () => {
+    const newPL = Number(el.settingsDefaultPL.value);
+    settingsCfg.posDefaultPL = newPL;
+    saveSettings({ posDefaultPL: newPL });
+    updateSettingsFoilOptions(newPL);
+    // Also switch the active product line immediately
+    if (newPL !== productLineId) await switchProductLine(newPL);
+    // After switch, restore foil default for the new PL
+    const savedFoil = (settingsCfg.posDefaultFoil || {})[String(newPL)] || "Normal";
+    if ([...el.manualFoil.options].some(o => o.value === savedFoil))
+      el.manualFoil.value = savedFoil;
+    updateSettingsFoilOptions(newPL);  // re-sync after switch
   });
-})();
+
+  // ── Default condition ────────────────────────────────────────────
+  el.settingsDefaultCond.addEventListener("change", () => {
+    const v = el.settingsDefaultCond.value;
+    settingsCfg.posDefaultCond = v;
+    saveSettings({ posDefaultCond: v });
+    el.manualCond.value = v;
+  });
+
+  // ── Default foil ─────────────────────────────────────────────────
+  el.settingsDefaultFoil.addEventListener("change", () => {
+    const plId = String(el.settingsDefaultPL.value);
+    const v    = el.settingsDefaultFoil.value;
+    settingsCfg.posDefaultFoil = { ...(settingsCfg.posDefaultFoil || {}), [plId]: v };
+    saveSettings({ posDefaultFoil: settingsCfg.posDefaultFoil });
+    // Apply to search bar if this is the active PL
+    if (Number(plId) === productLineId &&
+        [...el.manualFoil.options].some(o => o.value === v))
+      el.manualFoil.value = v;
+  });
+
+  // ── Default tax rate ─────────────────────────────────────────────
+  el.settingsTaxRate.addEventListener("change", () => {
+    const v = Math.min(20, Math.max(0, parseFloat(el.settingsTaxRate.value) || 0));
+    el.settingsTaxRate.value = v.toFixed(1);
+    settingsCfg.posTaxRate = v;
+    saveSettings({ posTaxRate: v });
+    el.taxInput.value = v.toFixed(1);
+    updateTotals();
+  });
+
+  // ── Sheets ID / Tab ──────────────────────────────────────────────
+  function saveSheetConfig() {
+    const id  = el.settingsSheetId.value.trim();
+    const tab = el.settingsSheetTab.value.trim() || "Sheet1";
+    settingsCfg.posSheetId  = id;
+    settingsCfg.posSheetTab = tab;
+    saveSettings({ posSheetId: id, posSheetTab: tab });
+    setSheetConfig(id, tab);
+  }
+  el.settingsSheetId.addEventListener("blur",  saveSheetConfig);
+  el.settingsSheetTab.addEventListener("blur", saveSheetConfig);
+
+  // ── Test Sheets connection ───────────────────────────────────────
+  el.settingsTestSheets.addEventListener("click", async () => {
+    saveSheetConfig();
+    el.settingsSheetsStatus.textContent = "Testing…";
+    el.settingsSheetsStatus.className   = "settings-status";
+    el.settingsTestSheets.disabled = true;
+    try {
+      const { getAuthToken } = await import("./sheetsIntegration.js");
+      const token = await getAuthToken(false);
+      const info = await testSheetConnection(
+        el.settingsSheetId.value.trim(),
+        el.settingsSheetTab.value.trim() || "Sheet1",
+        token
+      );
+      if (info.tabFound) {
+        el.settingsSheetsStatus.textContent = `✓ "${info.title}"`;
+        el.settingsSheetsStatus.className   = "settings-status settings-status--ok";
+      } else {
+        const tabs = info.tabs.slice(0,3).join(", ");
+        el.settingsSheetsStatus.textContent = `Sheet found but tab not in [${tabs}]`;
+        el.settingsSheetsStatus.className   = "settings-status settings-status--err";
+      }
+    } catch (err) {
+      el.settingsSheetsStatus.textContent = err.status === 404 ? "Spreadsheet not found"
+                                          : err.status === 401 ? "Not authorized"
+                                          : `Error: ${err.message}`;
+      el.settingsSheetsStatus.className   = "settings-status settings-status--err";
+    } finally {
+      el.settingsTestSheets.disabled = false;
+    }
+  });
+
+  // ── Reload inventory ─────────────────────────────────────────────
+  el.settingsReloadInv.addEventListener("click", async () => {
+    el.settingsInvStatus.textContent = "Reloading…";
+    el.settingsInvStatus.className   = "settings-status";
+    el.settingsReloadInv.disabled = true;
+    try {
+      await loadInventory();
+      const skus = inventory.size;
+      el.settingsInvStatus.textContent = `✓ ${skus.toLocaleString()} SKUs`;
+      el.settingsInvStatus.className   = "settings-status settings-status--ok";
+    } catch {
+      el.settingsInvStatus.textContent = "Failed — check session";
+      el.settingsInvStatus.className   = "settings-status settings-status--err";
+    } finally {
+      el.settingsReloadInv.disabled = false;
+    }
+  });
+
+  // ── Foil multipliers ─────────────────────────────────────────────
+  function saveAllMults() {
+    const mults = {};
+    for (const [key, inp] of multInputs) {
+      const [plIdStr, printing] = key.split(/:(.+)/);
+      const v = Math.max(0.5, Math.min(10, parseFloat(inp.value) || 1));
+      inp.value = v.toFixed(2);
+      if (!mults[plIdStr]) mults[plIdStr] = {};
+      mults[plIdStr][printing] = v;
+      // Update live config
+      const plCfg = PRODUCT_LINE_CONFIGS[Number(plIdStr)];
+      if (plCfg?.printingConfig?.[printing])
+        plCfg.printingConfig[printing].mult = v;
+    }
+    settingsCfg.posFoilMults = mults;
+    saveSettings({ posFoilMults: mults });
+    _priceCache.clear();
+  }
+  for (const inp of multInputs.values()) {
+    inp.addEventListener("change", saveAllMults);
+  }
+
+  // ── History page size ────────────────────────────────────────────
+  el.settingsHistPageSize.addEventListener("change", () => {
+    const v = Math.max(5, Math.min(100, parseInt(el.settingsHistPageSize.value) || 10));
+    el.settingsHistPageSize.value = String(v);
+    settingsCfg.posHistPageSize = v;
+    saveSettings({ posHistPageSize: v });
+  });
+}
 
 /* ── Initialise ─────────────────────────────────────────────────── */
 (async () => {
-  // Restore cart from previous session if tab was accidentally closed
+  // 1. Load all persisted settings and apply early side-effects
+  settingsCfg = await loadAllSettings();
+
+  // Apply foil multipliers before any pricing call
+  applyFoilMults(settingsCfg.posFoilMults);
+
+  // Apply saved product line (direct state mutation — no cart warning, no inv reload yet)
+  const savedPL = Number(settingsCfg.posDefaultPL) || 1;
+  if (savedPL !== 1 && PRODUCT_LINE_CONFIGS[savedPL]) {
+    productLineId = savedPL;
+    activeConfig  = PRODUCT_LINE_CONFIGS[savedPL];
+    FOIL_TYPES    = { ...activeConfig.printingConfig };
+    el.productLineTxt.textContent = activeConfig.label;
+    const showSet = activeConfig.showSetCode === true;
+    el.manualSetWrap.style.display = showSet ? "" : "none";
+    el.verifySetWrap.style.display = showSet ? "" : "none";
+    el.manualSet.placeholder = activeConfig.setPlaceholder;
+    el.manualNum.placeholder = activeConfig.numPlaceholder;
+    const tokenField = document.getElementById("token-toggle-field");
+    if (tokenField) tokenField.style.display = (savedPL === 1) ? "" : "none";
+  }
+
+  // Apply Sheets config
+  setSheetConfig(settingsCfg.posSheetId, settingsCfg.posSheetTab);
+
+  // 2. Restore cart from previous session
   try {
     const saved = await chrome.storage.session.get("posCart");
     if (saved.posCart && Array.isArray(saved.posCart) && saved.posCart.length) {
@@ -2384,22 +2959,32 @@ async function loadInventory() {
 
   await checkSession();
 
-  // Populate foil-type selects and chips for the initial product line (MTG)
+  // 3. Populate foil-type selects and chips for the active product line
   updateFoilSelects();
   updateChips();
 
-  // Load scan batch options from ql-api; fall back to hardcoded MTG defaults
+  // 4. Apply UI defaults from settings (after selects are populated)
+  const savedFoil = (settingsCfg.posDefaultFoil || {})[String(productLineId)] || "Normal";
+  if ([...el.manualFoil.options].some(o => o.value === savedFoil))
+    el.manualFoil.value = savedFoil;
+  el.manualCond.value  = settingsCfg.posDefaultCond || "Near Mint";
+  el.taxInput.value    = (Number(settingsCfg.posTaxRate) || 0).toFixed(1);
+
+  // 5. Load scan batch options from ql-api; fall back to hardcoded MTG defaults
   if (sessionOk) {
     try {
       const variants = await getProductLineVariants(activeConfig.qlProductLineId);
       batchOptions   = buildBatchOptions(variants);
       applyVariants(variants, activeConfig);
       updateFoilSelects();
+      // Re-apply foil default after variants update regenerated the select
+      if ([...el.manualFoil.options].some(o => o.value === savedFoil))
+        el.manualFoil.value = savedFoil;
     } catch {
       batchOptions = MTG_DEFAULT_OPTIONS;
     }
-    // Load live inventory in parallel (non-blocking — cart still works without it)
     loadInventory();
+    loadScryfallSets();
   } else {
     batchOptions = MTG_DEFAULT_OPTIONS;
     el.inventoryStatus.textContent = "Session expired — please log into TCGplayer.";
@@ -2407,6 +2992,9 @@ async function loadInventory() {
 
   renderQueue();
   renderCart();
+
+  // 6. Init settings pane UI (event listeners + DOM population)
+  initSettingsUI();
 })();
 
 // ── Test hook (activated only when test runner sets window.__POS_TEST_MODE) ──

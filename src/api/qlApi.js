@@ -178,7 +178,8 @@ export async function searchSellerInventory(cardName, cardNum = "",
                                             categoryId = 68, limit = 25,
                                             includeNumInQuery = false,
                                             searchValueOverride = "",
-                                            searchOptions = {}) {
+                                            searchOptions = {},
+                                            fetchPrices = true) {
   // Normalise the card number for the catalog search query:
   //   • "OP17-047" (One Piece dash format) → "047" (part after last dash)
   //   • "71/99"    (Pokémon set notation)  → "71"  (part before the slash)
@@ -257,13 +258,23 @@ export async function searchSellerInventory(cardName, cardNum = "",
     })
   });
 
-  let products = data?.products ?? data?.Products ??
-                 data?.results  ?? (Array.isArray(data) ? data : []);
+  // Use Array.isArray guards so a null Products value ("Products": null) is
+  // treated as an empty array rather than falling through the ?? chain into an
+  // unrelated key.  The warning is reserved for truly unexpected shapes where
+  // none of the expected array keys ('products', 'Products', 'results') exist
+  // at all — it should NOT fire for ordinary empty-result pages.
+  const rawProds = data?.products ?? data?.Products ?? data?.results;
+  let products = Array.isArray(rawProds) ? rawProds
+               : Array.isArray(data)     ? data
+               : [];
   if (!products.length && data != null && typeof data === "object" && !Array.isArray(data)) {
-    console.warn(
-      "[searchSellerInventory] Unexpected response shape — no products array found.",
-      "Keys present:", Object.keys(data).slice(0, 10)
-    );
+    const hasExpectedKey = "products" in data || "Products" in data || "results" in data;
+    if (!hasExpectedKey) {
+      console.warn(
+        "[searchSellerInventory] Unexpected response shape — no products array found.",
+        "Keys present:", Object.keys(data)
+      );
+    }
   }
 
   // Filter to the supplied card number when present.
@@ -343,7 +354,7 @@ export async function searchSellerInventory(cardName, cardNum = "",
     .filter(r => !r.marketPrice && r.tcgplayerId)
     .map(r => r.tcgplayerId);
 
-  if (missingIds.length) {
+  if (fetchPrices && missingIds.length) {
     const lookup = await tcgMarketPriceLookup(missingIds);
     for (const r of results) {
       if (r.tcgplayerId) {
@@ -367,6 +378,13 @@ export async function searchSellerInventory(cardName, cardNum = "",
  *   "Relic of Sauron (Extended Art)"
  *   "Forest (Showcase Scrolls)"
  */
+// Foreign-language printing names used by TCGplayer in product names.
+const _LANG_PARENS = new Set([
+  "french", "german", "italian", "spanish", "portuguese",
+  "japanese", "korean", "russian", "thai",
+  "chinese simplified", "chinese traditional",
+]);
+
 export function tcgplayerVariantTags(productName) {
   const tags = [];
   // Extract all (...) groups
@@ -383,17 +401,33 @@ export function tcgplayerVariantTags(productName) {
     else if (pl.includes("full art"))       tags.push("Full Art");
     else if (pl.includes("extended art"))   tags.push("Extended Art");
     else if (pl.includes("retro frame"))    tags.push("Retro Frame");
+    else if (pl.includes("schematic"))      tags.push("Schematic");
+    else if (pl.includes("art series"))     tags.push("Art Series");
     else if (pl.includes("showcase"))       tags.push("Showcase");
     else if (pl.includes("borderless"))     tags.push("Borderless");
     else if (pl.includes("alternate art"))  tags.push("Alternate Art");
+    else if (pl.includes("white border"))   tags.push("White Border");
     else if (pl.includes("serial"))         tags.push("Serialized");
     else if (pl.includes("thick stock") || pl.includes("display commander")) { /* skip non-visual */ }
     else if (pl.includes("gold-stamped"))   tags.push("Gold-Stamped");
     else if (pl.includes("prerelease"))     tags.push("Prerelease");
     else if (pl.includes("promo"))          tags.push("Promo");
+    // Bundle-exclusive promos: "(LTR Bundle)", "(MOM Bundle)", "(Bundle)", etc.
+    else if (pl.includes("bundle"))         tags.push("Bundle Promo");
+    // Collector's Edition (CE) and International Edition (IE) — gold-bordered 1993 sets.
+    else if (pl === "ce")                   tags.push("Collector's Edition");
+    else if (pl === "ie")                   tags.push("International Edition");
+    // Sideboard card in a World Championship / tournament deck product.
+    else if (pl === "sb")                   tags.push("Sideboard");
+    // Foreign-language printings: push the language name as-is (e.g. "French").
+    else if (_LANG_PARENS.has(pl))          tags.push(p);
+    // Short all-uppercase tokens in World Championship deck names are set-code
+    // provenance tags (e.g. "NMS" = Nemesis, "UDS" = Urza's Destiny).
+    // Push as-is — they're informational and not worth a warning.
+    else if (/^[A-Z]{2,5}$/.test(p))       tags.push(p);
     // ignore number-only parens like (46) or (074/165)
     else if (!/^\d/.test(p)) {
-      // Unknown paren group — log it so new TCGplayer variant types become visible
+      // Genuinely unknown — log so new TCGplayer variant types become visible.
       console.warn(`[tcgplayerVariantTags] Unknown variant paren: "${p}" in product "${productName}"`);
       tags.push(p);
     }

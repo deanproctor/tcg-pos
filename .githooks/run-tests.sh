@@ -41,4 +41,4 @@ if ! python3 -c "import websocket" 2>/dev/null; then
 fi
 
 echo "→ Functional test suite …"
-python3 tests/pos_functional_tests.py
+python3 tests/run_tests.py

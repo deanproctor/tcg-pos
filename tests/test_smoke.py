@@ -139,7 +139,7 @@ class TestSmoke(POSFunctionalTestBase):
              "showSetCode": True},
         4:  {"label": "ONE",  "categoryId": 68, "qlProductLineId": 4,
              "productLineName": "One Piece Card Game",
-             "searchCard": "Luffy", "searchNum": "ST18-005",
+             "searchCard": "Luffy", "searchNum": "OP06-018",
              "printings": {"Normal", "Alternate Art", "Jolly Roger Foil"},
              "showSetCode": False},
         89: {"label": "RFT",  "categoryId": 89, "qlProductLineId": None,

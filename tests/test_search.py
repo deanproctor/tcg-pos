@@ -200,6 +200,13 @@ class TestSearch(POSFunctionalTestBase):
         results (name contains 'token'), or at minimum must NOT return a known
         non-token card by that name.
         """
+        if not self._api_available(s):
+            run._skip("search", "Token toggle becomes active on click",
+                      "TCGplayer catalog API unavailable")
+            run._skip("search", "Token toggle: results contain only token-named cards",
+                      "TCGplayer catalog API unavailable")
+            return
+
         # Ensure toggle is OFF first
         active = s.js("document.getElementById('btn-token-toggle').classList.contains('active')")
         if active:

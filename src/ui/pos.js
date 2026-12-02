@@ -9,7 +9,9 @@ import {
   searchSellerInventory, searchInventoryMap,
   scryfallCardLookup, scryfallImageUrl, scryfallSearch, scryfallSetLookup,
   tcgMarketPriceLookup, tcgSkuMarketPrices,
-} from "./tcgApi.js";
+} from "../api/tcgApi.js";
+import { appendSaleToSheets }  from "./sheetsIntegration.js";
+import { initHistoryModal }    from "./historyModal.js";
 
 "use strict";
 
@@ -952,6 +954,17 @@ async function handleManualSubmit(e) {
       if (_searchSeq !== mySeq) return;
       sfImg     = sfCard ? scryfallImageUrl(sfCard) : "";
       sfSetName = sfCard?.set_name ?? "";
+      // The card-level lookup can return null if the collector number format
+      // doesn't match what Scryfall stores (e.g. "0046" vs "46") or on any
+      // transient network failure.  In that case sfSetName stays "" which
+      // disables both the inventory set filter and the catalog setNameFilter —
+      // causing unfiltered results from every set.  Fall back to a set-level
+      // lookup so the full name ("Double Masters") is always resolved from the
+      // code when it isn't coming from the card object.
+      if (!sfSetName) {
+        sfSetName = await scryfallSetLookup(setCode);
+        if (_searchSeq !== mySeq) return;
+      }
     }
 
     // ── Scryfall set-only lookup (MTG, set code given, no collector number) ──
@@ -969,12 +982,21 @@ async function handleManualSubmit(e) {
 
     // Resolved search inputs: Scryfall name overrides an empty name field, but
     // the user's explicit name is kept if they typed one (Scryfall is a fallback).
-    // When token mode is on, only use the Scryfall name if the card Scryfall found
-    // is itself a token — otherwise the name would be a regular card name and
-    // "Blue Ward Token" would match nothing (or worse, a wrong card).
-    const sfIsToken   = /\btoken\b/i.test(sfCard?.type_line ?? "");
-    resolvedName          = cardName || (sfIsToken ? sfCard?.name : "") || "";
-    const resolvedSetName = sfSetName || setCode;    // prefer full set name for inventory filter
+    // In normal mode, always use the Scryfall-resolved name — the set+number lookup
+    // uniquely identifies the card, so using its name makes the TCGplayer query
+    // specific rather than a broad number-only sweep across all sets.
+    // In token mode, only use the Scryfall name when the card Scryfall found is
+    // itself a token — if the set+number resolves to a regular card its name would
+    // produce zero token results (or worse, add the wrong card).
+    const sfIsToken  = /\btoken\b/i.test(sfCard?.type_line ?? "");
+    resolvedName     = cardName
+      || (isToken ? (sfIsToken ? sfCard?.name : "") : sfCard?.name)
+      || "";
+    // Only pass a confirmed full set name to the inventory filter.
+    // If Scryfall failed or returned nothing, use "" (no set filter) rather than the
+    // raw set abbreviation ("TMP"), which is not a substring of the full name ("Tempest")
+    // and would silently exclude every inventory item in that set.
+    const resolvedSetName = sfSetName || "";
 
     // Run catalog search and inventory scan in parallel.
     // Token toggle appends " Token" to the search name so TCGplayer filters to tokens.
@@ -998,6 +1020,8 @@ async function handleManualSubmit(e) {
       const stripped = n.replace(/^0+/, "");
       if (!stripped || !/^\d+$/.test(stripped)) return null;
       if (n.startsWith("0")) return stripped;                       // "046" → "46"
+      // TCGplayer currently uses 4-digit zero-padding in product names ("Island (0046)").
+      // Update this padStart width if TCGplayer changes their convention.
       return stripped.padStart(4, "0");                             // "46"  → "0046"
     };
     // ensurePadded: ALWAYS returns the zero-padded form, regardless of input direction.
@@ -1011,6 +1035,7 @@ async function handleManualSubmit(e) {
       const stripped = n.replace(/^0+/, "");
       if (!stripped || !/^\d+$/.test(stripped)) return null;
       if (n.startsWith("0")) return n;                              // "0251" → "0251" (keep)
+      // Same 4-digit convention as altNum above.
       return stripped.padStart(4, "0");                             // "251"  → "0251"
     };
 
@@ -1051,8 +1076,16 @@ async function handleManualSubmit(e) {
     let sfTokenNames = [];
     if (isToken && setCode && !cardNum && !cardName) {
       el.manualStatus.textContent = "Searching Scryfall…";
+      // Scryfall stores tokens in a companion set named "t" + main-set-code (e.g. "ttrk"
+      // for the Star Trek main set "trk").  If the set code arriving here is already the
+      // token companion (e.g. the scanner returned "ttrk" directly from a Scryfall lookup),
+      // prepending "t" again gives a bogus code like "tttrk".  Try the prefixed form first;
+      // fall back to the code itself when that returns nothing.
       const tokenSetCode  = "t" + setCode.toLowerCase();
-      const sfTokenCards  = await scryfallSearch(`type:token set:${tokenSetCode}`);
+      let   sfTokenCards  = await scryfallSearch(`type:token set:${tokenSetCode}`);
+      if (!sfTokenCards.length) {
+        sfTokenCards = await scryfallSearch(`type:token set:${setCode.toLowerCase()}`);
+      }
       if (_searchSeq !== mySeq) return;
       sfTokenNames = [...new Set(sfTokenCards.map(sf => sf.name).filter(Boolean))];
     }
@@ -1086,9 +1119,17 @@ async function handleManualSubmit(e) {
       // The broad name-only query ("plains") is intentionally omitted — with 982
       // "plains" in TCGplayer, alphabetical page 1 of 100 never reaches #251.
       : sfSetNums.length
-      ? Promise.all(sfSetNums.map(num =>
-          searchSellerInventory(searchName, num, activeConfig.categoryId, catalogLimit, true)
-        )).then(mergeCatalog)
+      ? (async () => {
+          // Limit to 6 concurrent requests to avoid overwhelming TCGplayer's API.
+          const tasks = sfSetNums.map(num => () =>
+            searchSellerInventory(searchName, num, activeConfig.categoryId, catalogLimit, true));
+          const results = [];
+          for (let i = 0; i < tasks.length; i += 6) {
+            const batch = await Promise.all(tasks.slice(i, i + 6).map(t => t()));
+            results.push(...batch);
+          }
+          return mergeCatalog(results);
+        })()
       // ── Case C: name + plain integer number ───────────────────────────────────
       // Dual query: (1) name-only → finds Syndicate Enforcer via TCGplayer FTS;
       //             (2) padded-number+name → finds "Plains (0251)" specifically.
@@ -1121,16 +1162,18 @@ async function handleManualSubmit(e) {
 
     // Key helpers — defined here so they're available throughout the merge logic.
     const dedupKey    = c => `${c.name}|${normNum(c.num)}`.toLowerCase();
-    const _invDedupKey = c => `${c.name}|${normNum(c.num)}|${(c.variantTags||[]).join(",")}`.toLowerCase(); // reserved for future variant-aware dedup
     // firstFaceKey: matches DFC tokens "A // B|4 // 17" → "A|4"
     const firstFaceKey = c => {
       const firstName = c.name.includes(" // ") ? c.name.split(" // ")[0].trim() : c.name;
       const firstNum  = c.num.includes(" // ")  ? c.num.split(" // ")[0].trim()  : c.num;
       return `${firstName}|${bareNum(firstNum)}`.toLowerCase();
     };
-    // baseNameKey: strips the trailing paren variant from name + normalises num.
-    // e.g. "Sanguinary Priest (Surge Foil)|53" → "sanguinary priest|53"
-    //      "Sanguinary Priest|53★"             → "sanguinary priest|53"
+    // baseNameKey: strips only the LAST parenthetical suffix from the name.
+    // "Sanguinary Priest (Surge Foil)|53" → "sanguinary priest|53"
+    // "Sauron (Borderless) (Surge Foil)|53" → "sauron (borderless)|53"
+    // This is intentional: each distinct catalog variant should map to its own key
+    // so that "Sauron (Borderless)" and "Sauron (Borderless) (Surge Foil)" stay separate.
+    // coreNameKey (which strips ALL parens) is the last-resort fallback.
     const baseNameKey = c => {
       const baseName = c.name.replace(/\s*\([^)]+\)\s*$/, "").trim();
       return `${baseName}|${bareNum(c.num)}`.toLowerCase();
@@ -1168,7 +1211,8 @@ async function handleManualSubmit(e) {
     const invNeedingImages = invRaw.filter(c =>
       !catalogByKey.has(dedupKey(c)) &&
       !catalogByKey.has(firstFaceKey(c)) &&
-      !catalogByBareKey.has(baseNameKey(c))
+      !catalogByBareKey.has(baseNameKey(c)) &&
+      !catalogByCoreKey.has(coreNameKey(c))  // skip items already matched by core-name fallback
     );
     if (invNeedingImages.length > 0) {
       // Search per unique name+num pair so basic lands (many sets, same name) each
@@ -1307,6 +1351,10 @@ async function handleManualSubmit(e) {
     // " Token" so TCGplayer filters mostly correctly, but a card at the same
     // collector number in the same set can still slip through if TCGplayer's
     // full-text search scores it higher than the actual token.
+    // Token heuristic: relies on "token" appearing in the TCGplayer product name.
+    // This works for MTG and One Piece.  Product lines where token-equivalent items
+    // don't use "token" in their name would be incorrectly excluded — this is an
+    // acceptable trade-off for current supported product lines.
     if (isToken) {
       results = results.filter(r => (r.name || "").toLowerCase().includes("token"));
     }
@@ -1326,7 +1374,10 @@ async function handleManualSubmit(e) {
     // fetch all tokens for that companion set and match by collector number.
     if (isToken && setCode && results.some(r => !r.img || r.img.includes("placehold.co"))) {
       const tokenSetCode = "t" + setCode.toLowerCase();
-      const sfTokenCards = await scryfallSearch(`type:token set:${tokenSetCode}`);
+      let   sfTokenCards = await scryfallSearch(`type:token set:${tokenSetCode}`);
+      if (!sfTokenCards.length) {
+        sfTokenCards = await scryfallSearch(`type:token set:${setCode.toLowerCase()}`);
+      }
       if (_searchSeq !== mySeq) return;
       if (sfTokenCards.length) {
         // Build map: stripped collector number → image URL.
@@ -1623,10 +1674,19 @@ function resolvePrice(item) {
 
     if (foilsToTry && dropCond) {
       // Both condition and foilType known — try exact keys.
+      // Also try with the number normalised (leading zeros stripped) so that
+      // a catalog item.num "046/83" matches an inventory key built from CSV "46/83".
+      const numNorm = normNum(item.num || "");
       for (const ft of foilsToTry) {
         const secKey = `${nameLow}|${item.num}|${dropCond}|${ft}`.toLowerCase();
         hit = inventory.get(secKey);
         if (hit) break;
+        // Try normalised number if it differs
+        if (numNorm !== (item.num || "").toLowerCase()) {
+          const normKey = `${nameLow}|${numNorm}|${dropCond}|${ft}`.toLowerCase();
+          hit = inventory.get(normKey);
+          if (hit) break;
+        }
       }
     } else {
       // At least one is "Any" — scan inventory for best matching entry.
@@ -2143,128 +2203,6 @@ function copyCsvToClipboard() {
   });
 }
 
-/* ── Google Sheets ────────────────────────────────────────────────── */
-const SHEET_ID  = "135zI2id5QMKjwcY_UiB9h2D7AKC960VaaLRtihCmi9w";
-const SHEET_TAB = "Sheet1";
-const SHEET_COLS = ["Date","Sale ID","Card","Set","Set Name","#","Foil","Condition","Qty","Unit Price","Line Total","SKU"];
-
-/** Obtain a Google OAuth token silently; throws if not yet authorized. */
-function getAuthToken(interactive = false) {
-  return new Promise((resolve, reject) => {
-    chrome.identity.getAuthToken(
-      { interactive, scopes: ["https://www.googleapis.com/auth/spreadsheets"] },
-      token => {
-        const err = chrome.runtime.lastError?.message;
-        if (err || !token) reject(new Error(err || "No token"));
-        else resolve(token);
-      }
-    );
-  });
-}
-
-/** Evict the stale cached token then get a fresh one interactively. */
-async function refreshAuthToken() {
-  return new Promise((resolve, reject) => {
-    chrome.identity.getAuthToken({ interactive: false,
-      scopes: ["https://www.googleapis.com/auth/spreadsheets"] }, old => {
-      const evict = old
-        ? cb => chrome.identity.removeCachedAuthToken({ token: old }, cb)
-        : cb => cb();
-      evict(() => {
-        chrome.identity.getAuthToken({ interactive: true,
-          scopes: ["https://www.googleapis.com/auth/spreadsheets"] }, token => {
-          const err = chrome.runtime.lastError?.message;
-          if (err || !token) reject(new Error(err || "No token"));
-          else resolve(token);
-        });
-      });
-    });
-  });
-}
-
-/** Low-level append: POST rows to the sheet, return rows written. */
-async function sheetsAppend(rows, token) {
-  if (!rows.length) return 0;
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/`
-    + `${encodeURIComponent(SHEET_TAB)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
-  const resp = await fetch(url, {
-    method:  "POST",
-    headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
-    body:    JSON.stringify({ values: rows }),
-  });
-  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
-  if (!resp.ok) throw new Error(`Sheets API HTTP ${resp.status}`);
-  return (await resp.json()).updates?.updatedRows ?? rows.length;
-}
-
-/** Read all data rows from the sheet (skips header). Returns array of row arrays. */
-async function sheetsReadAll(token) {
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/`
-    + encodeURIComponent(SHEET_TAB);
-  const resp = await fetch(url, { headers: { "Authorization": `Bearer ${token}` } });
-  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
-  if (!resp.ok) throw new Error(`Sheets API HTTP ${resp.status}`);
-  const rows = (await resp.json()).values || [];
-  // Skip header row (first row where col 0 === "Date")
-  if (rows.length && rows[0][0] === "Date") return rows.slice(1);
-  return rows;
-}
-
-/**
- * Write the header row if A1 is empty. Runs at most once per page load
- * (session-scoped flag), and only if A1 is actually empty.
- */
-let _headerEnsured = false;
-async function ensureSheetsHeader(token) {
-  if (_headerEnsured) return;
-  const url  = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/`
-    + encodeURIComponent(SHEET_TAB + "!A1");
-  const resp = await fetch(url, { headers: { "Authorization": `Bearer ${token}` } });
-  if (resp.ok) {
-    const a1 = ((await resp.json()).values?.[0]?.[0] || "").toString().trim();
-    if (a1 === "Date") { _headerEnsured = true; return; }
-  }
-  await sheetsAppend([SHEET_COLS], token);
-  _headerEnsured = true;
-}
-
-/** Convert a sale record into sheet row arrays (one per line item). */
-function saleToRows(record) {
-  const dateStr = new Date(record.ts).toLocaleString("en-US", {
-    year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", hour12: true,
-  });
-  return record.items.map(item => [
-    dateStr, String(record.id),
-    item.name, item.set || "", item.setName || "", item.num || "",
-    item.foilType || "", item.condition || "",
-    item.qty, item.unitPrice,
-    parseFloat((item.unitPrice * item.qty).toFixed(2)),
-    item.sku || "",
-  ]);
-}
-
-/**
- * Append a single sale record to the sheet.
- * Tries silently; on 401 evicts the stale token and surfaces a re-auth nudge.
- */
-async function appendSaleToSheets(record) {
-  let token;
-  try { token = await getAuthToken(false); }
-  catch { return { noAuth: true }; }
-  try {
-    await ensureSheetsHeader(token);
-    await sheetsAppend(saleToRows(record), token);
-    return { ok: true };
-  } catch (err) {
-    if (err.status === 401) {
-      chrome.identity.removeCachedAuthToken({ token }, () => {});
-      return { needsReauth: true };
-    }
-    throw err;
-  }
-}
-
 function finishAndClear() {
   // Build sale record from the cart before wiping it.
   const items = state.cart.map(row => {
@@ -2339,316 +2277,7 @@ el.clearCartBtn?.addEventListener("click", async () => {
 });
 
 /* ── History modal ───────────────────────────────────────────────── */
-(function () {
-  const PAGE_SIZE   = 10;   // transactions per page
-  const modal       = document.getElementById("history-modal");
-  const searchInput = document.getElementById("history-search");
-  const resultsDiv  = document.getElementById("history-results");
-  const countSpan   = document.getElementById("history-count");
-  const openBtn        = document.getElementById("history-btn");
-  const closeFtrBtn    = document.getElementById("close-history-footer-btn");
-  const sheetsPill     = document.getElementById("sheets-status-pill");
-  const sheetsStatusDot  = document.getElementById("sheets-status-dot");
-  const sheetsStatusText = document.getElementById("sheets-status-text");
-  let trapCleanup      = null;
-
-  function setSheetsStatus(state) {
-    // state: "checking" | "connected" | "error"
-    sheetsPill.classList.remove("checking", "expired");
-    sheetsStatusDot.className = "";
-    if (state === "checking") {
-      sheetsPill.classList.add("checking");
-      sheetsStatusDot.className = "dot-blue";
-      sheetsStatusText.textContent = "Checking\u2026";
-      sheetsPill.title = "Google Sheets \u2014 checking connection";
-    } else if (state === "connected") {
-      sheetsStatusDot.className = "dot";   // green dot
-      sheetsStatusText.textContent = "Sheets Connected";
-      sheetsPill.title = "Google Sheets \u2014 connected";
-    } else {
-      sheetsPill.classList.add("expired");
-      sheetsStatusDot.className = "dot";   // .expired .dot → red via CSS
-      sheetsStatusText.textContent = "Re-authorize";
-      sheetsPill.title = "Google Sheets \u2014 click to re-authorize";
-    }
-  }
-
-  // All rows loaded from the sheet, as hit objects
-  let allHits = [];
-  // Map of saleId → hit[] (all rows in that transaction), built once after load
-  let txnMap  = new Map();
-  // The de-duped, sorted list of transactions shown; each entry = { saleId, ts, hits, matchHits }
-  // matchHits: hits that matched the query (highlighted); hits: full transaction
-  let txnList = [];
-  let sortCol = "ts";
-  let sortDir = -1;
-  let page    = 0;
-  // Track which saleIds are expanded { saleId: bool }
-  const expanded = {};
-
-  const DATA_COLS = [
-    { key: "name",      label: "Card",       align: "left",  cellStyle: "" },
-    { key: "set",       label: "Set",        align: "left",  cellStyle: "color:var(--muted)" },
-    { key: "foilType",  label: "Foil",       align: "left",  cellStyle: "color:var(--muted)" },
-    { key: "condition", label: "Condition",  align: "left",  cellStyle: "color:var(--muted)" },
-    { key: "qty",       label: "Qty",        align: "right", cellStyle: "" },
-    { key: "unitPrice", label: "Unit Price", align: "right", cellStyle: "" },
-    { key: "lineTotal", label: "Line Total", align: "right", cellStyle: "color:var(--green)" },
-  ];
-  // Sortable header columns (transaction-level sort)
-  const SORT_COLS = [
-    { key: "ts",    label: "Date",        align: "left" },
-    { key: "total", label: "Txn Total",   align: "right" },
-    { key: "items", label: "Items",       align: "right" },
-  ];
-  const N_COLS = DATA_COLS.length + 1; // +1 for the expand-toggle column
-
-  // Date=0, SaleID=1, Card=2, Set=3, SetName=4, Num=5,
-  // Foil=6, Condition=7, Qty=8, UnitPrice=9, LineTotal=10, SKU=11
-  function rowToHit(row) {
-    return {
-      ts:        row[0] || "",
-      saleId:    row[1] || "",
-      name:      row[2] || "",
-      set:       row[3] || "",
-      setName:   row[4] || "",
-      num:       row[5] || "",
-      foilType:  row[6] || "",
-      condition: row[7] || "",
-      qty:       Number(row[8])  || 0,
-      unitPrice: Number(row[9])  || 0,
-      lineTotal: Number(row[10]) || 0,
-      sku:       row[11] || "",
-    };
-  }
-
-  function cellHtml(h, key) {
-    switch (key) {
-      case "name":      return `<strong>${esc(h.name)}</strong>`;
-      case "set":       return esc(h.set) + (h.num ? ` #${esc(h.num)}` : "");
-      case "foilType":  return esc(h.foilType);
-      case "condition": return esc(h.condition);
-      case "qty":       return String(h.qty);
-      case "unitPrice": return fmt(h.unitPrice);
-      case "lineTotal": return fmt(h.lineTotal);
-    }
-    return "";
-  }
-
-  /** Build txnMap and txnList from allHits, applying query filter. */
-  function buildTxnList(query) {
-    const q = query.trim().toLowerCase();
-    // Rebuild txnMap (always from full allHits)
-    txnMap = new Map();
-    for (const h of allHits) {
-      if (!txnMap.has(h.saleId)) txnMap.set(h.saleId, []);
-      txnMap.get(h.saleId).push(h);
-    }
-    // Build txnList: one entry per transaction that has >=1 match
-    txnList = [];
-    for (const [saleId, hits] of txnMap) {
-      const matchHits = q ? hits.filter(h => h.name.toLowerCase().includes(q)) : hits.slice();
-      if (!matchHits.length) continue;
-      const total = hits.reduce((s, h) => s + h.lineTotal, 0);
-      const ts    = hits[0].ts;   // all rows in a txn share the same ts
-      txnList.push({ saleId, ts, hits, matchHits, total, itemCount: hits.length });
-    }
-    // Apply sort
-    const col = sortCol, dir = sortDir;
-    txnList.sort((a, b) => {
-      const av = col === "ts" ? a.ts : col === "total" ? a.total : a.itemCount;
-      const bv = col === "ts" ? b.ts : col === "total" ? b.total : b.itemCount;
-      return av < bv ? -dir : av > bv ? dir : 0;
-    });
-  }
-
-  function render() {
-    const totalPages = Math.max(1, Math.ceil(txnList.length / PAGE_SIZE));
-    page = Math.min(page, totalPages - 1);
-    const pageTxns = txnList.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-
-    const q = searchInput.value.trim().toLowerCase();
-    countSpan.textContent = txnList.length === txnMap.size
-      ? `${allHits.length} item${allHits.length !== 1 ? "s" : ""} across ${txnMap.size} sale${txnMap.size !== 1 ? "s" : ""}`
-      : `${txnList.length} matching sale${txnList.length !== 1 ? "s" : ""} (of ${txnMap.size})`;
-
-    if (!txnList.length) {
-      resultsDiv.innerHTML = allHits.length
-        ? `<div class="history-empty">No results for \u201c${esc(searchInput.value.trim())}\u201d.</div>`
-        : `<div class="history-empty">No sales recorded yet.</div>`;
-      return;
-    }
-
-    // ── Sort header ───────────────────────────────────────────────
-    const thHtml = `<th style="width:24px"></th>` + SORT_COLS.map(c => {
-      const active  = c.key === sortCol;
-      const arrow   = active ? (sortDir === 1 ? "\u2191" : "\u2193") : "\u21c5";
-      const alignSt = c.align === "right" ? "text-align:right;" : "";
-      return `<th class="history-th${active ? " history-th--active" : ""}" data-col="${c.key}" style="${alignSt}" colspan="${c.key === "ts" ? N_COLS - SORT_COLS.length : 1}">${esc(c.label)}<span class="history-sort-icon">${arrow}</span></th>`;
-    }).join("");
-
-    // ── Transaction rows ──────────────────────────────────────────
-    const tbHtml = pageTxns.map(txn => {
-      const isOpen   = !!expanded[txn.saleId];
-      const matchIds = new Set(txn.matchHits.map((_, i) => i));
-      // Transaction summary row
-      const txnRow = `<tr class="history-txn-row${isOpen ? " open" : ""}" data-sale="${esc(txn.saleId)}">
-        <td colspan="${N_COLS}">
-          <span class="history-txn-toggle">\u25B6</span>
-          <strong>${esc(txn.ts)}</strong>
-          <span style="margin-left:12px;color:var(--muted)">
-            ${txn.itemCount} item${txn.itemCount !== 1 ? "s" : ""}
-            &nbsp;&middot;&nbsp;
-            ${fmt(txn.total)}
-            ${q ? `&nbsp;&middot;&nbsp;<span style="color:var(--accent)">${txn.matchHits.length} match${txn.matchHits.length !== 1 ? "es" : ""}</span>` : ""}
-          </span>
-        </td>
-      </tr>`;
-      // Data header (always rendered, hidden when closed)
-      const dataHeader = `<tr class="history-sibling-row${isOpen ? "" : " hidden"}" data-sale="${esc(txn.saleId)}">
-        ${DATA_COLS.map(c => {
-          const alignSt = c.align === "right" ? "text-align:right;" : "";
-          return `<th class="history-th" style="font-size:11px;${alignSt}cursor:default">${esc(c.label)}</th>`;
-        }).join("")}<th></th>
-      </tr>`;
-      // Line item rows — matches highlighted
-      const matchSaleIds = new Set(txn.matchHits.map(h => h.name));
-      const itemRows = txn.hits.map(h => {
-        const isMatch = q && matchSaleIds.has(h.name);
-        return `<tr class="history-sibling-row${isMatch ? " history-match-row" : ""}${isOpen ? "" : " hidden"}" data-sale="${esc(txn.saleId)}">
-          ${DATA_COLS.map(c => {
-            const alignSt = c.align === "right" ? "text-align:right;" : "";
-            return `<td style="${alignSt}${c.cellStyle}">${cellHtml(h, c.key)}</td>`;
-          }).join("")}<td></td>
-        </tr>`;
-      }).join("");
-      return txnRow + dataHeader + itemRows;
-    }).join("");
-
-    // ── Pagination ────────────────────────────────────────────────
-    const pagerHtml = txnList.length > PAGE_SIZE
-      ? `<div class="history-pager">
-           <button class="btn-sm history-pager-btn" data-dir="-1"${page === 0 ? " disabled" : ""}>\u2190 Prev</button>
-           <span>Page ${page + 1} of ${totalPages}</span>
-           <button class="btn-sm history-pager-btn" data-dir="1"${page >= totalPages - 1 ? " disabled" : ""}>Next \u2192</button>
-         </div>`
-      : "";
-
-    resultsDiv.innerHTML =
-      `<table class="history-table"><thead><tr>${thHtml}</tr></thead><tbody>${tbHtml}</tbody></table>${pagerHtml}`;
-
-    // Sort-header clicks
-    resultsDiv.querySelectorAll(".history-th[data-col]").forEach(th => {
-      th.addEventListener("click", () => {
-        const col = th.dataset.col;
-        if (col === sortCol) { sortDir = -sortDir; }
-        else { sortCol = col; sortDir = col === "ts" || col === "total" ? -1 : 1; }
-        buildTxnList(searchInput.value);
-        render();
-      });
-    });
-
-    // Expand / collapse transaction rows
-    resultsDiv.querySelectorAll(".history-txn-row").forEach(row => {
-      row.addEventListener("click", () => {
-        const id   = row.dataset.sale;
-        expanded[id] = !expanded[id];
-        const isNowOpen = expanded[id];
-        row.classList.toggle("open", isNowOpen);
-        resultsDiv.querySelectorAll(`.history-sibling-row[data-sale="${CSS.escape(id)}"]`)
-          .forEach(r => r.classList.toggle("hidden", !isNowOpen));
-      });
-    });
-
-    // Pagination clicks
-    resultsDiv.querySelectorAll(".history-pager-btn").forEach(btn => {
-      btn.addEventListener("click", () => { page += Number(btn.dataset.dir); render(); });
-    });
-  }
-
-  async function loadAll() {
-    setSheetsStatus("checking");
-    let token;
-    try { token = await getAuthToken(false); }
-    catch {
-      allHits = []; txnMap = new Map(); txnList = [];
-      countSpan.textContent = "";
-      setSheetsStatus("error");
-      resultsDiv.innerHTML = `<div class="history-empty">\u26a0 Not authorized \u2014 click <strong>Re-authorize</strong> in the header to connect.</div>`;
-      return;
-    }
-    let rows;
-    try { rows = await sheetsReadAll(token); }
-    catch (err) {
-      if (err.status === 401) {
-        chrome.identity.removeCachedAuthToken({ token }, () => {});
-        allHits = []; txnMap = new Map(); txnList = [];
-        setSheetsStatus("error");
-        resultsDiv.innerHTML = `<div class="history-empty">\u26a0 Session expired \u2014 click <strong>Re-authorize</strong> in the header.</div>`;
-        return;
-      }
-      throw err;
-    }
-    allHits = rows.map(rowToHit);
-    setSheetsStatus("connected");
-  }
-
-  function applyFilter() {
-    buildTxnList(searchInput.value);
-    page = 0;
-    render();
-  }
-
-  async function open() {
-    modal.classList.add("open");
-    trapCleanup = trapFocus(modal);
-    searchInput.focus();
-    resultsDiv.innerHTML = `<div class="history-empty">Loading\u2026</div>`;
-    countSpan.textContent = "";
-    await loadAll();
-    sortCol = "ts"; sortDir = -1;
-    applyFilter();
-  }
-
-  function close() {
-    if (trapCleanup) { trapCleanup(); trapCleanup = null; }
-    modal.classList.remove("open");
-  }
-
-  openBtn.addEventListener("click", open);
-  closeFtrBtn.addEventListener("click", close);
-  modal.addEventListener("click", e => { if (e.target === modal) close(); });
-  modal.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
-
-  let _debounce = null;
-  searchInput.addEventListener("input", () => {
-    clearTimeout(_debounce);
-    _debounce = setTimeout(applyFilter, 200);
-  });
-  searchInput.addEventListener("keydown", e => {
-    if (e.key === "Enter") { clearTimeout(_debounce); applyFilter(); }
-  });
-
-  // ── Sheets status pill — click to re-authorize when in error state ──
-  sheetsPill.addEventListener("click", async () => {
-    if (!sheetsPill.classList.contains("expired")) return;  // only act when errored
-    setSheetsStatus("checking");
-    sheetsPill.classList.add("checking");   // disable while working
-    try {
-      await refreshAuthToken();
-      _headerEnsured = false;
-      await loadAll();
-      sortCol = "ts"; sortDir = -1;
-      applyFilter();
-    } catch (err) {
-      setSheetsStatus("error");
-      console.warn("[POS] Re-auth failed:", err);
-    }
-  });
-})();
-
-
-
+initHistoryModal(trapFocus);
 
 
 el.checkoutBtn.addEventListener("click", runCheckoutPipeline);

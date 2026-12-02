@@ -17,21 +17,32 @@
   ],
 
   "background": {
-    "service_worker": "background.js",
+    "service_worker": "src/background.js",
     "type": "module"
   },
 
   "action": {
     "default_title": "Open TCGplayer POS",
     "default_icon": {
-      "16":  "icons/icon16.png",
-      "48":  "icons/icon48.png",
-      "128": "icons/icon128.png"
+      "16":  "public/icons/icon16.png",
+      "48":  "public/icons/icon48.png",
+      "128": "public/icons/icon128.png"
     }
   },
 
   "web_accessible_resources": [{
-    "resources": ["pos.html", "pos.js", "tcgApi.js"],
+    "resources": [
+      "public/pos.html",
+      "src/background.js",
+      "src/ui/pos.js",
+      "src/ui/historyModal.js",
+      "src/ui/sheetsIntegration.js",
+      "src/api/tcgApi.js",
+      "src/api/httpHelpers.js",
+      "src/api/scryfallApi.js",
+      "src/api/qlApi.js",
+      "src/api/pricingApi.js"
+    ],
     "matches": ["chrome-extension://*/*"]
   }]
 }

@@ -8,7 +8,7 @@ export default [
 
   // ── Extension source files ──────────────────────────────────────────
   {
-    files: ["*.js"],
+    files: ["src/**/*.js"],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: "module",
@@ -60,20 +60,19 @@ export default [
     },
   },
 
-  // ── ESLint config file itself (Node context) ────────────────────────
+  // ── Config and tooling scripts (Node context) ───────────────────────
   {
-    files: ["eslint.config.js"],
+    files: ["eslint.config.js", "scripts/**/*.js"],
     languageOptions: {
       sourceType: "module",
       globals: { ...globals.node },
     },
   },
 
-  // ── Ignore build output, test cache, and node_modules ──────────────
+  // ── Ignore generated output, test tooling, and node_modules ────────
   {
     ignores: [
       "node_modules/",
-      "dist/",
       "tests/",          // Python files — ESLint doesn't parse them
     ],
   },

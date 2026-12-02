@@ -27,7 +27,7 @@ Key discoveries made during debugging (saves future rediscovery time):
   • Form IDs: manual-add-form, inputs: manual-set / manual-num / manual-name.
     Submit button: #manual-add-form [type=submit]
   • Load the live source to confirm a code change is active:
-      fetch(chrome.runtime.getURL('pos.js'))  — see verify_source() below.
+      fetch(chrome.runtime.getURL('src/ui/pos.js'))  — see verify_source() below.
 """
 
 import json, threading, time
@@ -249,7 +249,7 @@ def verify_source(cdp_conn, symbol, context=300):
         verify_source(c, 'altNumForNameQuery')
     """
     src = cdp_conn.wait("""(async()=>{
-      const r = await fetch(chrome.runtime.getURL('pos.js'));
+      const r = await fetch(chrome.runtime.getURL('src/ui/pos.js'));
       return await r.text();
     })()""", timeout=15)
     if not src or isinstance(src, str) and src.startswith("ERR"):

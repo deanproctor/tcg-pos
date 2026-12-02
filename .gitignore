@@ -8,8 +8,7 @@ package-lock.json
 yarn.lock
 pnpm-lock.yaml
 
-# ── Build output ─────────────────────────────────────────────────────────
-dist/
+# ── Pack output ──────────────────────────────────────────────────────────
 *.zip
 *.crx
 *.pem

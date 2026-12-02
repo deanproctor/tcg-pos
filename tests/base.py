@@ -22,6 +22,36 @@ class POSFunctionalTestBase:
         return s.js("window.__posTest.state.cart.length") > 0
 
     @staticmethod
+    def _api_available(s: CDPSession) -> bool:
+        """
+        Return True if the TCGplayer catalog API is reachable and returning products.
+        Uses a lightweight direct fetch rather than driving the UI, so it does not
+        disturb the search tray or sequence counter.
+        """
+        result = s.js("""
+            (async () => {
+                try {
+                    const r = await fetch('/admin/product/searchcatalog', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json; charset=UTF-8'},
+                        credentials: 'include',
+                        body: JSON.stringify({SearchOptions:{
+                            SearchValue: 'Lightning Bolt',
+                            OnlyMyInventory: false, ListingType: 'AllListings',
+                            SortColumn: 'GameName', SortDirection: 'ASC',
+                            PageIndex: 1, ItemsPerPage: '1',
+                            CategoryId: '1', SetNameId: '0', Rarity: '0', IsSealed: ''
+                        }})
+                    });
+                    const d = await r.json();
+                    const prods = d.products || d.Products || [];
+                    return prods.length > 0;
+                } catch (e) { return false; }
+            })()
+        """, timeout=20)
+        return bool(result)
+
+    @staticmethod
     def _do_search(s: CDPSession, name: str = "", num: str = "") -> str:
         s.js(f"document.getElementById('manual-name').value = {json.dumps(name)}")
         s.js(f"document.getElementById('manual-num').value  = {json.dumps(num)}")

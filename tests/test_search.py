@@ -9,6 +9,10 @@ class TestSearch(POSFunctionalTestBase):
 
     def test_search__by_name_returns_results(self, s, run):
         """Searching a common card name must open the results tray."""
+        if not self._api_available(s):
+            run._skip("search", "Search by name returns results (tray opens)",
+                      "TCGplayer catalog API unavailable")
+            return
         status = self._do_search(s, "Lightning Bolt")
         tray   = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
         run._assert("search", "Search by name returns results (tray opens)", tray,
@@ -64,6 +68,10 @@ class TestSearch(POSFunctionalTestBase):
         """Submitting a card number with no name must still produce results."""
         s.js("window.__posTest.switchProductLine(1)")
         time.sleep(0.5)
+        if not self._api_available(s):
+            run._skip("search", "Search by number only opens results tray",
+                      "TCGplayer catalog API unavailable")
+            return
         status = self._do_search(s, name="", num="1")
         tray   = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
         run._assert("search", "Search by number only opens results tray", tray,
@@ -73,6 +81,11 @@ class TestSearch(POSFunctionalTestBase):
         """Set code + card number must both be forwarded and narrow the results."""
         s.js("window.__posTest.switchProductLine(1)")
         time.sleep(0.5)
+        if not self._api_available(s):
+            run._skip("search", "Search by set+number opens results tray",
+                      "TCGplayer catalog API unavailable")
+            s.js("document.getElementById('manual-set').value = ''")
+            return
         s.js("document.getElementById('manual-set').value = '2XM'")
         status = self._do_search(s, name="", num="0046")
         tray   = s.js("document.getElementById('manual-results-tray').classList.contains('open')")

@@ -259,6 +259,7 @@ export function searchInventoryMap(invMap, cardNum = "", cardName = "", setCode 
   const normN = s => s.replace(/^0+(\d)/, "$1");
   const nQ    = numQ ? normN(numQ) : "";
 
+
   // ── Gather candidates using the best available index ────────────────────
   // Indexes are attached by parseLiveExportCSV.  When absent (e.g. a bare Map
   // passed in a test) we fall back to a full scan of secondary keys.
@@ -293,7 +294,7 @@ export function searchInventoryMap(invMap, cardNum = "", cardName = "", setCode 
   // collapsed to the highest-qty entry.
   const seen = new Map();   // skuId → best matching inv entry
   for (const val of candidates) {
-    if (val.qty <= 0) continue;   // skip out-of-stock entries early
+    if (val.qty <= 0) continue;
 
     // Product-line filter — entries from older exports without that column are
     // not filtered out (empty productLine is treated as "matches everything").

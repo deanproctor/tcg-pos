@@ -613,7 +613,7 @@
           <label for="manual-name">Card Name</label>
           <input id="manual-name" type="text" placeholder="Optional" />
         </div>
-        <div class="field">
+        <div id="manual-foil-wrap" class="field">
           <label for="manual-foil">Printing</label>
           <select id="manual-foil">
             <option value="">Any</option>
@@ -663,11 +663,9 @@
           <label for="credit-input">Credit ($)</label>
           <input id="credit-input" type="text" inputmode="decimal" value="0.00" style="width:80px;" />
         </div>
-        <div class="toolbar-field">
-          <label for="tax-input">Tax %</label>
-          <input id="tax-input" type="number" min="0" max="20" step="0.25" value="7" style="width:60px;" />
-        </div>
       </div>
+      <!-- Tax rate is set in Settings (⚙); hidden input keeps JS references working -->
+      <input id="tax-input" type="hidden" value="7" />
       <div class="totals">
         <div class="total-item">
           <label>Items</label>
@@ -823,8 +821,8 @@
     <div>
       <div class="settings-section-label">Appearance</div>
       <div class="theme-toggle" role="group" aria-label="Color theme">
-        <button id="theme-dark-btn" class="active" aria-pressed="true"><span>🌙</span> Dark</button>
-        <button id="theme-light-btn" aria-pressed="false"><span>☀️</span> Light</button>
+        <button id="theme-dark-btn" aria-pressed="false"><span>🌙</span> Dark</button>
+        <button id="theme-light-btn" class="active" aria-pressed="true"><span>☀️</span> Light</button>
       </div>
     </div>
 
@@ -843,6 +841,7 @@
       <div class="settings-row">
         <label for="settings-default-cond">Condition</label>
         <select id="settings-default-cond" class="settings-select">
+          <option value="">Any</option>
           <option>Near Mint</option>
           <option>Lightly Played</option>
           <option>Moderately Played</option>

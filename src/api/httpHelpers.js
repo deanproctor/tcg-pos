@@ -8,8 +8,9 @@
  * forwards them automatically.
  */
 
-export const QL_BASE    = "https://ql-api.tcgplayer.com";
-export const STORE_BASE = "https://store.tcgplayer.com";
+export const QL_BASE        = "https://ql-api.tcgplayer.com";
+export const STORE_BASE     = "https://store.tcgplayer.com";
+export const MP_SEARCH_BASE = "https://mp-search-api.tcgplayer.com";
 
 /* ── Low-level helpers ───────────────────────────────────────────── */
 

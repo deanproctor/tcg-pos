@@ -1,4 +1,4 @@
-import { qlFetch, storeFetch } from "./httpHelpers.js";
+import { qlFetch, storeFetch, MP_SEARCH_BASE } from "./httpHelpers.js";
 
 /* ═══════════════════════════════════════════════════════════════════
    SCAN & IDENTIFY  (ql-api.tcgplayer.com)
@@ -182,22 +182,25 @@ export async function searchSellerInventory(cardName, cardNum = "",
                                             fetchPrices = true) {
   // Normalise the card number for the catalog search query:
   //   • "OP17-047" (One Piece dash format) → "047" (part after last dash)
-  //   • "71/99"    (Pokémon set notation)  → "71"  (part before the slash)
+  //   • "077/298"  (Riftbound / Pokémon slash notation) → "077" (part before the slash)
   // The full rawNum is kept for filtering after results come back.
   const rawNum  = cardNum.trim();
   const bareNum = rawNum.includes("-")
     ? rawNum.split("-").slice(1).join("-")   // OP17-047 → 047
     : rawNum.includes("/")
-      ? rawNum.split("/")[0]                 // 71/99    → 71
+      ? rawNum.split("/")[0]                 // 077/298  → 077
       : rawNum;
 
   // SearchValue = number token + card name, space-separated, both optional.
+  //
   // For dash-format numbers (e.g. "OP15-092") we include the full raw number
-  // rather than just the bare part ("092"), because TCGplayer product names
-  // embed the full number as a suffix ("Monkey D. Luffy - OP15-092") and the
-  // catalog full-text search will scope the results to that specific set.
-  // Using only "092" would return any card numbered 092 across all OP sets and
-  // the first 25 results might not include the target.
+  // because TCGplayer product names embed it as a suffix ("Luffy - OP15-092").
+  //
+  // For slash-format numbers (e.g. "077/298") we also include the full raw number.
+  // TCGplayer product names for games like Riftbound embed the complete notation
+  // in the product name ("Jinx (077/298)") — sending just "77" (the stripped base)
+  // does not match those products.  Sending "077/298" verbatim scopes the query
+  // precisely and the client-side filter confirms the match against the Number field.
   //
   // For plain numeric numbers, strip leading zeros before using as the search
   // token so "005" and "5" both produce SearchValue "5 Forest" rather than
@@ -209,25 +212,25 @@ export async function searchSellerInventory(cardName, cardNum = "",
   // search on product names; a card named "Syndicate Enforcer" has no "80" in
   // its name, so "80 Syndicate Enforcer" returns zero results.  Number-based
   // filtering is done client-side after results come back, so including the
-  // number here with a name is actively harmful.  Dash-format numbers (e.g.
-  // "OP17-047") remain because they ARE embedded in product names.
+  // number here with a name is actively harmful.  Dash-format and slash-format
+  // numbers remain because they ARE embedded in product names.
   const stripLeadingZeros = s => s.replace(/^0+(\d)/, "$1");
-  const numToken    = rawNum.includes("-") ? rawNum : stripLeadingZeros(bareNum);
+  const numToken    = stripLeadingZeros(bareNum);
   // Decide what to put in TCGplayer's SearchValue for the number part:
-  //   • Dash-format (e.g. "OP17-047"): always include the full rawNum — it appears
-  //     verbatim as a suffix in TCGplayer product names ("Luffy - OP17-047").
-  //   • includeNumInQuery=true: include rawNum verbatim, preserving any leading
-  //     zeros.  Callers set this for a parallel "padded number + name" query that
-  //     finds MTG basic-land products whose name embeds the collector number
-  //     ("Plains (0251)").  "0251 plains" finds the card where "plains" alone
-  //     returns 25+ alphabetical results none of which are #251.
-  //   • Name provided, no override: omit the number.  TCGplayer searches product
-  //     names; "80" is not in "Syndicate Enforcer" so including it kills results.
-  //   • No name: include numToken (leading zeros stripped) as the only search term.
-  const numForSearch = rawNum.includes("-") ? rawNum
-                     : includeNumInQuery    ? rawNum   // preserve zero-padding for embedded numbers
-                     : cardName.trim()      ? ""       // name-only; number filtered client-side
-                     :                        numToken;
+  //   • Dash-format (e.g. "OP17-047"): full rawNum — embedded as a suffix in product names.
+  //   • Slash-format, no name (e.g. "077/298"): full rawNum — pos.js fires a parallel
+  //     stripped query ("77/298") separately; here we only handle the with-leading-zero form.
+  //     When a name IS also present, the number is omitted and filtered client-side, the same
+  //     as for plain integers — prepending "077/298" to a card name rarely helps TCGplayer FTS.
+  //   • includeNumInQuery=true: rawNum verbatim — preserves leading zeros for MTG
+  //     basic-land products whose name embeds the collector number ("Plains (0251)").
+  //   • Name provided, no override: omit the number.  Number filtered client-side.
+  //   • No name: numToken (leading zeros stripped for plain integers).
+  const numForSearch = rawNum.includes("-")                        ? rawNum  // "OP17-047" verbatim
+                     : rawNum.includes("/") && !cardName.trim()   ? rawNum  // "077/298" no-name: full notation
+                     : includeNumInQuery                           ? rawNum  // preserve zero-padding
+                     : cardName.trim()                            ? ""      // name-only; filter client-side
+                     :                                               numToken;
   // NOTE: includeNumInQuery=true preserves the raw number including any leading zeros.
   // TCGplayer currently uses 4-digit zero-padding in MTG product names ("Island (0046)").
   // If TCGplayer changes padding width, the callers that set includeNumInQuery=true
@@ -391,12 +394,27 @@ export function tcgplayerVariantTags(productName) {
   const parens = [...productName.matchAll(/\(([^)]+)\)/g)].map(m => m[1].trim());
   for (const p of parens) {
     const pl = p.toLowerCase();
+    // ── Cross-game foil / treatment types ────────────────────────────────────
     if (pl.includes("surge foil"))          tags.push("Surge Foil");
     else if (pl.includes("rainbow foil"))   tags.push("Rainbow Foil");
     else if (pl.includes("halo foil"))      tags.push("Halo Foil");
     else if (pl.includes("galaxy foil"))    tags.push("Galaxy Foil");
     else if (pl.includes("oil slick"))      tags.push("Oil Slick");
     else if (pl.includes("etched"))         tags.push("Etched Foil");
+    // ── Pokémon-specific printing types ──────────────────────────────────────
+    // "Cosmos Holo" is a TCGplayer printing name used for some Pokémon reprint
+    // sets (McDonald's promos, etc.).  Must come before the generic holo checks.
+    else if (pl.includes("cosmos holo"))    tags.push("Cosmos Holo");
+    else if (pl.includes("reverse holo"))   tags.push("Reverse Holofoil");
+    else if (pl.includes("holofoil"))       tags.push("Holofoil");
+    else if (pl.includes("holo"))           tags.push("Holofoil");
+    // 1st Edition and Shadowless are Base Set / early-era printing distinctions.
+    else if (pl.includes("1st edition"))    tags.push("1st Edition");
+    else if (pl.includes("shadowless"))     tags.push("Shadowless");
+    // Alpha / Beta are Base Set print-run variants.
+    else if (pl === "alpha")                tags.push("Alpha");
+    else if (pl === "beta")                 tags.push("Beta");
+    // ── MTG / shared treatment types ─────────────────────────────────────────
     else if (pl.includes("foil"))           tags.push("Foil");
     else if (pl.includes("full art"))       tags.push("Full Art");
     else if (pl.includes("extended art"))   tags.push("Extended Art");
@@ -408,7 +426,9 @@ export function tcgplayerVariantTags(productName) {
     else if (pl.includes("alternate art"))  tags.push("Alternate Art");
     else if (pl.includes("white border"))   tags.push("White Border");
     else if (pl.includes("serial"))         tags.push("Serialized");
-    else if (pl.includes("thick stock") || pl.includes("display commander")) { /* skip non-visual */ }
+    // Non-visual / product-info parens — skip silently.
+    else if (pl.includes("thick stock") || pl.includes("display commander")) { /* skip */ }
+    else if (/^set of \d+$/i.test(p))                                         { /* bundle quantity — skip */ }
     else if (pl.includes("gold-stamped"))   tags.push("Gold-Stamped");
     else if (pl.includes("prerelease"))     tags.push("Prerelease");
     else if (pl.includes("promo"))          tags.push("Promo");
@@ -427,8 +447,11 @@ export function tcgplayerVariantTags(productName) {
     else if (/^[A-Z]{2,5}$/.test(p))       tags.push(p);
     // ignore number-only parens like (46) or (074/165)
     else if (!/^\d/.test(p)) {
-      // Genuinely unknown — log so new TCGplayer variant types become visible.
-      console.warn(`[tcgplayerVariantTags] Unknown variant paren: "${p}" in product "${productName}"`);
+      // Push as an informational chip — useful for Pokémon set-name disambiguation
+      // ("EX Emerald") and World Championship attribution ("Reed Weichler").
+      // Logged at debug level only; these are expected noise for non-MTG products.
+      // Switch to console.warn here if hunting new MTG variant types.
+      console.debug(`[tcgplayerVariantTags] Unknown variant paren: "${p}" in product "${productName}"`);
       tags.push(p);
     }
   }
@@ -573,5 +596,161 @@ export async function listScanBatches({ pageIndex = 0, pageSize = 25 } = {}) {
   return qlFetch("/search/batch/summaries", {
     method: "POST",
     body:   JSON.stringify({ pageIndex, pageSize, sortBy: "createdAt", isAscending: false })
+  });
+}
+
+/**
+ * Searches TCGplayer's marketplace search API for a card by query string,
+ * scoped to a specific product line.  Used for games (e.g. Riftbound) whose
+ * collector numbers are not embedded in product names and therefore cannot be
+ * found via the admin catalog FTS endpoint.
+ *
+ * The marketplace search API indexes collector numbers directly — searching
+ * "077/298" with productLineName="riftbound-…" returns exactly that card.
+ *
+ * @param {string} query            - raw search string, e.g. "077/298" or "Jinx"
+ * @param {string} productLineSlug  - URL slug, e.g. "riftbound-league-of-legends-trading-card-game"
+ * @param {string} [cardNum=""]     - optional number filter applied client-side after the fetch
+ * @param {string} [cardName=""]    - optional name filter applied client-side after the fetch
+ * @param {number} [limit=24]       - max results (maps to body `size`)
+ * @returns {Promise<Array>}        - same result shape as searchSellerInventory
+ */
+export async function searchMpCatalog(query, productLineSlug, cardNum = "", cardName = "", limit = 24) {
+  const url = `${MP_SEARCH_BASE}/v1/search/request?q=${encodeURIComponent(query)}&isList=false&mpfev=5800`;
+
+  let data;
+  try {
+    const r = await fetch(url, {
+      method:      "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept":        "application/json, text/plain, */*",
+      },
+      body: JSON.stringify({
+        algorithm: "sales_dismax",
+        from:       0,
+        size:       limit,
+        filters: {
+          term:  { productLineName: [productLineSlug] },
+          range: {},
+          match: {},
+        },
+        listingSearch: {
+          context: { cart: { packages: {} } },
+          filters: {
+            term:    { sellerStatus: "Live", channelId: 0 },
+            range:   { quantity: { gte: 1 } },
+            exclude: { channelExclusion: 0 },
+          },
+        },
+        context: {
+          cart:            { packages: {} },
+          shippingCountry: "US",
+        },
+        settings: { useFuzzySearch: true, didYouMean: {} },
+        sort: {},
+      }),
+    });
+    if (!r.ok) {
+      console.warn("[searchMpCatalog] HTTP", r.status, "for", url);
+      return [];
+    }
+    data = await r.json();
+  } catch (e) {
+    console.warn("[searchMpCatalog] fetch failed:", e.message);
+    return [];
+  }
+
+  // Actual response shape (from TCGplayer):
+  //   { errors: [], results: [ { aggregations:{…}, results: [ <products> ], totalResults, … } ] }
+  // The outer `results` is an array of search-result groups; the actual product objects
+  // live one level deeper at results[0].results.
+  const outerResults = Array.isArray(data?.results) ? data.results : [];
+  const rawProds     = outerResults[0]?.results ?? outerResults[0]?.products ?? [];
+  const products     = Array.isArray(rawProds) ? rawProds : [];
+
+  // Client-side number filter — same logic as searchSellerInventory.
+  let filtered = products;
+  if (cardNum.trim()) {
+    const rawNum    = cardNum.trim();
+    const bareNum   = rawNum.includes("-") ? rawNum.split("-").slice(1).join("-")
+                    : rawNum.includes("/") ? rawNum.split("/")[0]
+                    : rawNum;
+    const rawUpper  = rawNum.toUpperCase();
+    const bareUpper = bareNum.toUpperCase();
+    const normN     = s => s.replace(/^0+/, "") || "0";
+    const queryHasSlash = rawNum.includes("/");
+    filtered = filtered.filter(p => {
+      // Number may live in customAttributes.number, number, collectorNumber, or the product name.
+      const pNum = (
+        p.customAttributes?.number ||
+        p.collectorNumber          ||
+        p.number                   ||
+        p.Number                   ||
+        // Fall back to extracting from the product name: "Jinx (077/298)" → "077/298"
+        (p.productName || p.ProductName || "").match(/\(([^)]+)\)\s*$/)?.[1] ||
+        ""
+      ).toUpperCase();
+      const pBase = pNum.includes("/") ? pNum.split("/")[0] : pNum;
+      return pNum === rawUpper
+          || normN(pNum)  === normN(rawUpper)
+          || normN(pNum)  === normN(bareUpper)
+          || (!queryHasSlash && normN(pBase) === normN(bareUpper));
+    });
+  }
+
+  // Client-side name filter.
+  if (cardName.trim()) {
+    const nameQ = cardName.trim().toLowerCase();
+    filtered = filtered.filter(p =>
+      (p.productName || p.ProductName || "").toLowerCase().includes(nameQ)
+    );
+  }
+
+  const sliced = filtered.slice(0, limit);
+
+  return sliced.map(p => {
+    const fullNum = (
+      p.customAttributes?.number ||
+      p.collectorNumber          ||
+      p.number                   ||
+      p.Number                   ||
+      (p.productName || p.ProductName || "").match(/\(([^)]+)\)\s*$/)?.[1] ||
+      ""
+    );
+    // setCode ("OGN") is preferred over slicing the set name ("Orig").
+    const dash    = fullNum.lastIndexOf("-");
+    const setAbbr = p.setCode                                     ? p.setCode.toUpperCase()
+                  : dash > 0                                      ? fullNum.slice(0, dash).toUpperCase()
+                  : (p.setName || p.SetName || "").slice(0, 4).toUpperCase();
+
+    let productName = p.productName || p.ProductName || "Unknown";
+    // Strip trailing " - OP17-047" style suffix if present.
+    if (fullNum && productName.endsWith(` - ${fullNum}`)) {
+      productName = productName.slice(0, productName.length - fullNum.length - 3).trim();
+    }
+    // Strip trailing " (077/298)" collector-number suffix from the display name.
+    if (fullNum && productName.endsWith(` (${fullNum})`)) {
+      productName = productName.slice(0, productName.length - fullNum.length - 3).trim();
+    }
+
+    // The MP search API does not include an image URL.  Leave img null so the
+    // invNeedingImages pipeline fires a targeted searchSellerInventory call that
+    // returns a proper Image200 URL from the admin catalog.
+    const imgUrl = p.imageUrl || p.image?.front || p.Image200 || p.Image75 || null;
+
+    return {
+      name:        productName,
+      set:         setAbbr,
+      setName:     p.setName    || p.SetName    || "",
+      num:         fullNum,
+      tcgplayerId: p.productId  || p.ProductId  || null,
+      baseSku:     0,
+      marketPrice: p.marketPrice || p.lowestSalePrice || p.lowestListingPrice ||
+                   p.lowestPrice || p.price || 0,
+      img:         imgUrl,
+      variantTags: tcgplayerVariantTags(productName),
+    };
   });
 }

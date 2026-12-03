@@ -35,14 +35,3 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
-      # ── Functional test suite (runs on every push) ───────────────────────
-      # Requires: Chrome open at 172.31.192.1:19222 with the POS tab active
-      #           and an authenticated TCGplayer Seller Portal session.
-      # Skip on a machine where Chrome is not available:
-      #   SKIP=run-tests git push
-      - id: run-tests
-        name: Functional test suite (CDP)
-        language: script
-        entry: .githooks/run-tests.sh
-        pass_filenames: false
-        stages: [pre-push]

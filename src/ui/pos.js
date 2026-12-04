@@ -3183,6 +3183,19 @@ function initSettingsUI() {
   // 1. Load all persisted settings and apply early side-effects
   settingsCfg = await loadAllSettings();
 
+  // Auto-detect the TCGplayer seller key from the LastSeller cookie if the
+  // user hasn't manually set one.  TCGplayer writes this cookie whenever the
+  // browser visits a seller's store page, so it's available without any extra
+  // login step.  It is used as the effective seller key for all mp-search
+  // requests so that "in stock = on" searches are automatically scoped to that
+  // seller's live listings, not the entire TCGplayer marketplace.
+  if (!settingsCfg.posSellerKey) {
+    try {
+      const { sellerKey } = await chrome.runtime.sendMessage({ type: "GET_TCGP_SELLER_KEY" });
+      if (sellerKey) settingsCfg.posSellerKey = sellerKey;
+    } catch { /* background may not be ready yet — ignore */ }
+  }
+
   // Apply foil multipliers before any pricing call
   applyFoilMults(settingsCfg.posFoilMults);
 

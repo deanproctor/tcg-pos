@@ -7,7 +7,6 @@ import {
   downloadLiveExportCSV, parseLiveExportCSV,
   buildDeductionCSV, runDeductionPipeline,
   searchSellerInventory, searchInventoryMap, searchMpCatalog,
-  getMpSetSlug, fetchMpSetSlugs,
   scryfallCardLookup, scryfallImageUrl, scryfallSearch, scryfallSetLookup, fetchScryfallSets,
   tcgMarketPriceLookup, tcgSkuMarketPrices,
 } from "../api/tcgApi.js";
@@ -35,6 +34,7 @@ const PRODUCT_LINE_CONFIGS = {
     showSetCode:     true,
     // Must match the "Product Line" column in the live export CSV exactly.
     productLineName: "Magic",
+    mpProductLineSlug: "magic",   // mp-search-api.tcgplayer.com productLineName filter value
     categoryId:      1,
     setPlaceholder:  "2XM",
     numPlaceholder:  "0046",
@@ -53,6 +53,7 @@ const PRODUCT_LINE_CONFIGS = {
     showSetCode:     true,
     // Must match the "Product Line" column in the live export CSV exactly.
     productLineName: "Pokemon",
+    mpProductLineSlug: "pokemon",  // mp-search-api.tcgplayer.com productLineName filter value
     categoryId:      3,
     setPlaceholder:  "SVI",
     numPlaceholder:  "001",
@@ -1083,7 +1084,10 @@ async function handleManualSubmit(e) {
     // column — "TMP" is not a substring of "Tempest".  A lightweight /sets/{code}
     // call resolves the full name so both the inventory filter and the catalog
     // set-filter below work correctly.
-    if (setCode && !cardNum && activeConfig.categoryId === 1 /* MTG */ && !sfSetName) {
+    // Skip when no card name is given — set-code-only browse (Case F) resolves the
+    // set via the TCGplayer mp-search setCode filter and doesn't need sfSetName.
+    // Case B (name + set, no number) still needs sfSetName for sfSetNums enumeration.
+    if (setCode && !cardNum && resolvedName && activeConfig.categoryId === 1 /* MTG */ && !sfSetName) {
       el.manualStatus.textContent = "Searching Scryfall…";
       sfSetName = await scryfallSetLookup(setCode);
       if (_searchSeq !== mySeq) return;
@@ -1216,64 +1220,67 @@ async function handleManualSubmit(e) {
     // When a set name was resolved (e.g. "Tempest"), fetch up to 100 results so
     // the target set is not pushed off the first page (default 25, alphabetical).
     const catalogLimit = sfSetName ? 100 : 25;
+    // Use mp-search-api.tcgplayer.com for all catalog lookups when the active
+    // product line has a known slug (confirmed empirically for all four games).
+    // Falls back to searchSellerInventory for games without a slug.
+    const mpSlug    = activeConfig.mpProductLineSlug || "";
+    const sellerKey = settingsCfg.posSellerKey       || "";
     const catalogPromise =
       // ── In-stock-only mode: inventory is already fully loaded in memory, so
-      // there is nothing the TCGplayer catalog search can contribute — every
-      // result it would return gets discarded at the merge step anyway.
-      // Skip straight to an empty array; the targeted invNeedingImages passes
-      // below still fire to supply images for any inventory hit that lacks one.
-      (inStockOnly && inventory.size > 0)
+      // there is nothing the TCGplayer catalog search can contribute for a
+      // specific card/number lookup — every result it would return gets discarded
+      // at the merge step anyway.  Skip straight to an empty array and let the
+      // targeted invNeedingImages passes supply images for any inventory hit.
+      //
+      // Exception: set-code-only browse (!searchName && !cardNum).  In that case
+      // Case F runs a paginated mp-search filtered to the set, and those results
+      // are the ONLY source of catalog images.  Skipping them forces every
+      // inventory item through individual searchSellerInventory enrichment calls
+      // (up to 3 calls × N items — hundreds of requests for a large set).
+      (inStockOnly && inventory.size > 0 && (searchName || cardNum))
       ? Promise.resolve([])
       // ── Case A: no name, number only ─────────────────────────────────────────
       // Parallel queries for stripped ("46") and zero-padded ("0046") number forms.
       : paddedNum
-      ? Promise.all([
-          searchSellerInventory(searchName, cardNum,   activeConfig.categoryId, catalogLimit),
-          searchSellerInventory(searchName, paddedNum, activeConfig.categoryId, catalogLimit, true),
-        ]).then(([a, b]) => mergeCatalog([a, b]))
+      ? (mpSlug
+          ? Promise.all([
+              searchMpCatalog(cardNum,   mpSlug, cardNum,   searchName, catalogLimit, "", false, sellerKey),
+              searchMpCatalog(paddedNum, mpSlug, paddedNum, searchName, catalogLimit, "", false, sellerKey),
+            ]).then(([a, b]) => mergeCatalog([a, b]))
+          : Promise.all([
+              searchSellerInventory(searchName, cardNum,   activeConfig.categoryId, catalogLimit),
+              searchSellerInventory(searchName, paddedNum, activeConfig.categoryId, catalogLimit, true),
+            ]).then(([a, b]) => mergeCatalog([a, b])))
       // ── Case A-slash: slash-format number, no name (e.g. "077/298") ──────────
-      // If the active product line has an mpProductLineSlug, use the marketplace
-      // search API (mp-search-api.tcgplayer.com) which indexes collector numbers
-      // directly — it reliably finds "077/298" in Riftbound regardless of how
-      // TCGplayer embeds the number in the product name.
-      //
-      // For product lines without a slug (e.g. Pokémon) fall back to two parallel
-      // admin-catalog queries: one with leading zeros ("077/298") and one stripped
-      // ("77/298"), so whichever format TCGplayer uses in its product names matches.
+      // All product lines now have mpProductLineSlug; mp-search indexes collector
+      // numbers directly so "077/298" is a reliable exact match.  The admin-catalog
+      // fallback (two queries for leading-zero variants) is kept for any future game
+      // added to the config before its slug is confirmed.
       : (cardNum.includes("/") && !searchName)
-      ? (() => {
-          const slug = activeConfig.mpProductLineSlug;
-          if (slug) {
-            return searchMpCatalog(cardNum.trim(), slug, cardNum.trim(), "", catalogLimit, "", false, settingsCfg.posSellerKey || "")
-              .then(r => r);
-          }
-          const stripped = cardNum.trim().replace(/^0+(\d)/, "$1");  // "077/298" → "77/298"
-          const queries  = [searchSellerInventory("", cardNum.trim(), activeConfig.categoryId, catalogLimit)];
-          if (stripped !== cardNum.trim()) {
-            queries.push(searchSellerInventory("", stripped, activeConfig.categoryId, catalogLimit));
-          }
-          return Promise.all(queries).then(lists => mergeCatalog(lists));
-        })()
-      // ── Case A-dash: dash-format number only (e.g. "OP18-081"), with mp slug ──
-      // The admin catalog FTS matches on product names, not collector numbers, so
-      // "OP18-081" only matches cards that embed that string in their name — which
-      // means only cards already in the seller's inventory get returned.  The
-      // marketplace search API indexes collector numbers directly and finds the card
-      // regardless of whether the seller stocks it.
-      : (cardNum.includes("-") && !searchName && activeConfig.mpProductLineSlug)
-      ? searchMpCatalog(cardNum.trim(), activeConfig.mpProductLineSlug, cardNum.trim(), "", catalogLimit, "", false, settingsCfg.posSellerKey || "")
+      ? (mpSlug
+          ? searchMpCatalog(cardNum.trim(), mpSlug, cardNum.trim(), "", catalogLimit, "", false, sellerKey)
+          : (() => {
+              const stripped = cardNum.trim().replace(/^0+(\d)/, "$1");
+              const queries  = [searchSellerInventory("", cardNum.trim(), activeConfig.categoryId, catalogLimit)];
+              if (stripped !== cardNum.trim())
+                queries.push(searchSellerInventory("", stripped, activeConfig.categoryId, catalogLimit));
+              return Promise.all(queries).then(lists => mergeCatalog(lists));
+            })())
+      // ── Case A-dash: dash-format number only (e.g. "OP18-081") ──────────────
+      : (cardNum.includes("-") && !searchName && mpSlug)
+      ? searchMpCatalog(cardNum.trim(), mpSlug, cardNum.trim(), "", catalogLimit, "", false, sellerKey)
       // ── Case B: set + name, no number (MTG) ──────────────────────────────────
-      // For each collector number Scryfall found in the set, query TCGplayer with
-      // "251 plains" (stripped number + name).  TCGplayer product names embed the
-      // collector number without zero-padding ("Plains (251)", not "Plains (0251)"),
-      // so "251 plains" returns 11 matches; "0251 plains" returns 0.
-      // The broad name-only query ("plains") is intentionally omitted — with 982
-      // "plains" in TCGplayer, alphabetical page 1 of 100 never reaches #251.
+      // For each collector number Scryfall found in the set, fire one mp-search
+      // query per number.  mp-search text-searches the product name ("251 plains")
+      // and applies a client-side num filter — same precision as the admin catalog,
+      // no authentication required.
       : sfSetNums.length
       ? (async () => {
-          // Limit to 6 concurrent requests to avoid overwhelming TCGplayer's API.
+          // Limit to 6 concurrent requests to avoid overwhelming the API.
           const tasks = sfSetNums.map(num => () =>
-            searchSellerInventory(searchName, num, activeConfig.categoryId, catalogLimit, true));
+            mpSlug
+              ? searchMpCatalog(searchName, mpSlug, num, searchName, catalogLimit, "", false, sellerKey)
+              : searchSellerInventory(searchName, num, activeConfig.categoryId, catalogLimit, true));
           const results = [];
           for (let i = 0; i < tasks.length; i += 6) {
             const batch = await Promise.all(tasks.slice(i, i + 6).map(t => t()));
@@ -1281,65 +1288,53 @@ async function handleManualSubmit(e) {
           }
           return mergeCatalog(results);
         })()
-      // ── Case F: set-code-only browse (no name, no number, MTG with resolved set) ──
-      // The default empty-string query only returns the first ~25 alphabetical results
-      // for the entire MTG catalog — useless for a set browse.  Instead, call the
-      // marketplace search API (mp-search-api.tcgplayer.com) with a `setName` slug
-      // filter so only cards from the target set are returned, and bump size to 500 so
-      // the full set (up to ~300+ unique cards) is covered in a single request.
-      // `includeOutOfStock = !inStockOnly` removes the quantity≥1 listing filter so
-      // "in stock = off" mode shows every card in the set, not just stocked ones.
-      : (!searchName && !cardNum && setCode && sfSetName && activeConfig.categoryId === 1 /* MTG */)
+      // ── Case F: set-code-only browse (no name, no number) ───────────────────
+      // setCode is passed as a native keyword filter; no Scryfall lookup needed.
+      // Paginate at 50/page (API hard cap confirmed by curl).
+      : (!searchName && !cardNum && setCode && mpSlug)
       ? (async () => {
-          // Obtain the TCGplayer URL slug from the session cache (populated as a side
-          // effect of any previous mp-search response) or via a lightweight size=0
-          // aggregation call that lists every Magic set.  This is more reliable than
-          // deriving the slug from the Scryfall display name because TCGplayer's own
-          // setUrlName field has no punctuation — just spaces — so the slug is unambiguous.
-          await fetchMpSetSlugs();
-          const setSlug   = getMpSetSlug(sfSetName)
-            // Fallback derivation (rarely reached once cache is warm).
-            || sfSetName.toLowerCase().replace(/[^a-z0-9 ]+/g, "").trim().replace(/\s+/g, "-");
-          const sellerKey = settingsCfg.posSellerKey || "";
-          // TCGplayer's mp-search API hard-caps page size at 50 (confirmed by curl).
-          // Paginate automatically (up to 20 pages / 1000 results) to cover full sets.
-          // 40K has 650 total results (variants included) → 13 pages of 50.
           const PAGE_SIZE = 50;
           const MAX_PAGES = 20;
           const all       = [];
           for (let page = 0; page < MAX_PAGES; page++) {
             const chunk = await searchMpCatalog(
-              "", "magic", "", "", PAGE_SIZE,
-              setSlug, !inStockOnly, sellerKey,
+              "", mpSlug, "", "", PAGE_SIZE,
+              "", !inStockOnly, sellerKey,
               page * PAGE_SIZE,
+              setCode.toUpperCase(),
             );
             all.push(...chunk);
-            if (chunk.length < PAGE_SIZE) break;   // last page
+            if (chunk.length < PAGE_SIZE) break;
           }
           return all;
         })()
       // ── Case C: name + plain integer number ───────────────────────────────────
-      // Dual query: (1) name-only → finds Syndicate Enforcer via TCGplayer FTS;
-      //             (2) padded-number+name → finds "Plains (0251)" specifically.
       : altNumForNameQuery
-      ? Promise.all([
-          searchSellerInventory(searchName, cardNum,            activeConfig.categoryId, catalogLimit),
-          searchSellerInventory(searchName, altNumForNameQuery, activeConfig.categoryId, catalogLimit, true),
-        ]).then(([a, b]) => mergeCatalog([a, b]))
+      ? (mpSlug
+          ? Promise.all([
+              searchMpCatalog(searchName, mpSlug, cardNum,            searchName, catalogLimit, "", false, sellerKey),
+              searchMpCatalog(searchName, mpSlug, altNumForNameQuery, searchName, catalogLimit, "", false, sellerKey),
+            ]).then(([a, b]) => mergeCatalog([a, b]))
+          : Promise.all([
+              searchSellerInventory(searchName, cardNum,            activeConfig.categoryId, catalogLimit),
+              searchSellerInventory(searchName, altNumForNameQuery, activeConfig.categoryId, catalogLimit, true),
+            ]).then(([a, b]) => mergeCatalog([a, b])))
       // ── Case D: single query (name only, or no useful alternate number form) ──
-      // ── Case E: token set browse — token+setCode, no name/number ─────────────
-      // sfTokenNames lists every distinct token name in the companion Scryfall set
-      // (e.g. ttrk → ["Officer","Borg","Klingon Warrior",…]).  One TCGplayer query
-      // per name fires with the token name as searchValue only (cardName="") so the
-      // client-side substring filter doesn't reject double-sided token product names
-      // like "Ape // Officer (0008) Double-Sided Token" where "Officer Token" is not
-      // a contiguous substring.  The post-merge isToken filter still guarantees
-      // only token products survive.
+      // ── Case E: token set browse ──────────────────────────────────────────────
+      // sfTokenNames lists every distinct token name in the companion Scryfall set.
+      // One query per name, with the token name as the full search value so the
+      // client-side filter doesn't reject DFC token product names.
       : sfTokenNames.length
-      ? Promise.all(sfTokenNames.map(name =>
-          searchSellerInventory("", "", activeConfig.categoryId, catalogLimit, false, `${name} Token`)
-        )).then(mergeCatalog)
-      : searchSellerInventory(searchName, cardNum, activeConfig.categoryId, catalogLimit);
+      ? (mpSlug
+          ? Promise.all(sfTokenNames.map(name =>
+              searchMpCatalog(`${name} Token`, mpSlug, "", `${name} Token`, catalogLimit, "", false, sellerKey)
+            )).then(mergeCatalog)
+          : Promise.all(sfTokenNames.map(name =>
+              searchSellerInventory("", "", activeConfig.categoryId, catalogLimit, false, `${name} Token`)
+            )).then(mergeCatalog))
+      : (mpSlug
+          ? searchMpCatalog(searchName, mpSlug, cardNum, searchName, catalogLimit, "", false, sellerKey)
+          : searchSellerInventory(searchName, cardNum, activeConfig.categoryId, catalogLimit));
 
     const invPromise = inventory.size > 0
       ? Promise.resolve(searchInventoryMap(inventory, cardNum, resolvedName, resolvedSetName, isToken, activeConfig.productLineName, inStockOnly ? condition : "", inStockOnly ? foilType : "", setCode.toUpperCase(), !inStockOnly))
@@ -1444,30 +1439,31 @@ async function handleManualSubmit(e) {
             }
             return bareNum(c.num.split(" // ")[0]);
           })();
-          // Three-pass targeted search strategy:
+          // mp-search: single query — text search on the stripped name, client-side
+          // num filter, and optional setCode term filter to narrow results.
+          // The mp-search result includes a productId from which we construct a CDN
+          // image URL — no additional admin-catalog round-trip needed.
+          if (mpSlug) {
+            return searchMpCatalog(
+              searchName || c.name.trim(), mpSlug,
+              num, searchName,
+              10, "", false, sellerKey, 0,
+              c.setCode || "",
+            ).catch(() => []);
+          }
+
+          // Admin-catalog fallback (games without an mpProductLineSlug).
+          // Three-pass strategy to find the right product and its Image200 URL.
           //
           // Pass 1 — stripped name + zero-padded num prepended to SearchValue.
-          //   "0561 Island (Surge Foil)"
-          //   includeNumInQuery=true preserves the zero-padding that TCGplayer's
-          //   full-text engine needs to match "(0561)" in a product name.
-          //
           // Pass 2 — stripped name, no num in SearchValue; num applied client-side.
-          //   "Island (Surge Foil)"  then filter to num 561
-          //   Handles products where prepending the number confuses the search engine.
-          //
           // Pass 3 — exact product name from the inventory CSV, no num constraint.
-          //   "Island (0561) (Surge Foil)"
-          //   TCGplayer ranks exact product-name matches at the top, so this reliably
-          //   finds keyword-variant items (Surge Foil, Showcase, Borderless) that sit
-          //   beyond the first-page of results for a broad name query.
-          //   Only attempted when c.name differs from the stripped searchName.
           return searchSellerInventory(searchName, num, activeConfig.categoryId, undefined, true, "", {}, false)
             .catch(() => [])
             .then(async hits => {
               if (hits.length > 0) return hits;
               if (!searchName) return hits;
 
-              // Pass 2: name-only query, client-side num filter.
               const nameOnly = await searchSellerInventory(searchName, "", activeConfig.categoryId, undefined, false, "", {}, false)
                 .catch(() => []);
               const normN = s => s.replace(/^0+/, "") || "0";
@@ -1482,7 +1478,6 @@ async function handleManualSubmit(e) {
               })();
               if (filtered.length > 0) return filtered;
 
-              // Pass 3: exact product name — only when it differs from searchName.
               if (!c.name || c.name.trim() === searchName) return filtered;
               return searchSellerInventory(c.name.trim(), "", activeConfig.categoryId, undefined, false, "", {}, false)
                 .catch(() => []);
@@ -1558,42 +1553,43 @@ async function handleManualSubmit(e) {
     });
 
     // ── Catalog image enrichment ──────────────────────────────────────────────
-    // catalogRaw items that came from searchMpCatalog have no image URL (the MP
-    // search API returns product metadata only).  The invNeedingImages pipeline
-    // above only iterates over invRaw, so catalog-only results — cards the seller
-    // does not stock — are never enriched.  Run the same targeted searchcatalog
-    // pass for imageless catalogOnly entries so they get real Image200 URLs.
-    //
-    // This matters most for One Piece number-only searches (Case A-dash) where
-    // invRaw is empty and every result comes from searchMpCatalog.
+    // searchMpCatalog results carry a CDN image URL constructed from productId,
+    // so catalogNeedingImages is usually empty.  The fallback below handles any
+    // edge cases (e.g. a product with no productId) for games without mpSlug.
     const catalogNeedingImages = catalogOnly.filter(c => !_hasImg(c));
     if (catalogNeedingImages.length > 0) {
       const uniqueCatPairs = [...new Map(catalogNeedingImages.map(c => [dedupKey(c), c])).values()];
       const catExtraResults = (await Promise.all(
         uniqueCatPairs.map(c => {
-          // Strip number-only paren groups exactly as in the invNeedingImages pass.
           const searchName = c.name
             .replace(/\s*\(\d[^)]*\)\s*/g, " ")
             .replace(/\s+/g, " ").trim();
-          // For dash-format numbers (OP18-081) bareNum is a no-op; for plain
-          // integers it strips leading zeros.
           const num = (() => {
             const paddedMatch = c.name.match(/\(0(\d+)\)/);
             if (paddedMatch) {
-              const padded   = "0" + paddedMatch[1];
-              const stripped = paddedMatch[1].replace(/^0+/, "") || "0";
+              const padded    = "0" + paddedMatch[1];
+              const stripped  = paddedMatch[1].replace(/^0+/, "") || "0";
               const cStripped = String(c.num || "").split("/")[0].replace(/^0+/, "") || "0";
               if (stripped === cStripped) return padded;
             }
             return bareNum((c.num || "").split(" // ")[0]);
           })();
-          // Pass 1 — num prepended to name (e.g. "OP18-081 Oars").
+
+          if (mpSlug) {
+            return searchMpCatalog(
+              searchName || c.name.trim(), mpSlug,
+              num, searchName,
+              10, "", false, sellerKey, 0,
+              c.setCode || "",
+            ).catch(() => []);
+          }
+
+          // Admin-catalog fallback for games without mpSlug.
           return searchSellerInventory(searchName, num, activeConfig.categoryId, undefined, true, "", {}, false)
             .catch(() => [])
             .then(async hits => {
               if (hits.length > 0) return hits;
               if (!searchName) return hits;
-              // Pass 2 — name-only query, client-side num filter.
               const nameOnly = await searchSellerInventory(searchName, "", activeConfig.categoryId, undefined, false, "", {}, false)
                 .catch(() => []);
               const normN = s => s.replace(/^0+/, "") || "0";
@@ -1607,7 +1603,6 @@ async function handleManualSubmit(e) {
                 });
               })();
               if (filtered.length > 0) return filtered;
-              // Pass 3 — exact product name from the catalog result.
               if (!c.name || c.name.trim() === searchName) return filtered;
               return searchSellerInventory(c.name.trim(), "", activeConfig.categoryId, undefined, false, "", {}, false)
                 .catch(() => []);

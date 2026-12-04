@@ -680,12 +680,17 @@ export async function listScanBatches({ pageIndex = 0, pageSize = 25 } = {}) {
  * @param {number} [limit=24]       - max results (maps to body `size`)
  * @returns {Promise<Array>}        - same result shape as searchSellerInventory
  */
-export async function searchMpCatalog(query, productLineSlug, cardNum = "", cardName = "", limit = 24, setNameSlug = "", includeOutOfStock = false, sellerKey = "", startFrom = 0) {
+export async function searchMpCatalog(query, productLineSlug, cardNum = "", cardName = "", limit = 24, setNameSlug = "", includeOutOfStock = false, sellerKey = "", startFrom = 0, setCodeFilter = "") {
   const url = `${MP_SEARCH_BASE}/v1/search/request?q=${encodeURIComponent(query)}&isList=false&mpfev=5800`;
 
   // Build the term filter — start with productLine, optionally narrow to a set.
+  // setCodeFilter (e.g. "40K") is preferred over setNameSlug when both are provided;
+  // it is the set's own identifier on TCGplayer and requires no slug derivation at all.
   const termFilter = { productLineName: [productLineSlug] };
-  if (setNameSlug) {
+  if (setCodeFilter) {
+    termFilter.setCode         = [setCodeFilter.toUpperCase()];
+    termFilter.productTypeName = ["Cards"];
+  } else if (setNameSlug) {
     termFilter.setName         = [setNameSlug];
     termFilter.productTypeName = ["Cards"];   // exclude sealed product
   }
@@ -830,10 +835,11 @@ export async function searchMpCatalog(query, productLineSlug, cardNum = "", card
       productName = productName.slice(0, productName.length - fullNum.length - 3).trim();
     }
 
-    // The MP search API does not include an image URL.  Leave img null so the
-    // invNeedingImages pipeline fires a targeted searchSellerInventory call that
-    // returns a proper Image200 URL from the admin catalog.
-    const imgUrl = p.imageUrl || p.image?.front || p.Image200 || p.Image75 || null;
+    // The MP search API does not return an image URL field, but every product
+    // has a numeric productId and TCGplayer's image CDN serves images at a
+    // predictable URL — no additional API call required.
+    const imgUrl = p.imageUrl || p.image?.front || p.Image200 || p.Image75
+      || (p.productId ? `https://product-images.tcgplayer.com/fit-in/200x279/${Math.round(p.productId)}.jpg` : null);
 
     return {
       name:        productName,

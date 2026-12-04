@@ -1299,7 +1299,10 @@ async function handleManualSubmit(e) {
           for (let page = 0; page < MAX_PAGES; page++) {
             const chunk = await searchMpCatalog(
               "", mpSlug, "", "", PAGE_SIZE,
-              "", !inStockOnly, sellerKey,
+              // With in-stock = off we want every card in the set, not only the
+              // seller's listed products.  Pass sellerKey only when inStockOnly
+              // is true so the API scopes to the seller's live listings.
+              "", !inStockOnly, inStockOnly ? sellerKey : "",
               page * PAGE_SIZE,
               setCode.toUpperCase(),
             );

@@ -1413,7 +1413,7 @@ async function handleManualSubmit(e) {
       // here would collapse them to one entry and run only the last one's search.
       const uniquePairs = [...new Map(invNeedingImages.map(c => [dedupKey(c), c])).values()];
       const extraResults = (await Promise.all(
-        uniquePairs.map(c => {
+        uniquePairs.map(async c => {
           // Convert inventory product name to a plain-text search query:
           // "Forest (Samuele Bandini)" → "Forest Samuele Bandini"
           // "Forest (0276) - Full Art" → "Forest  - Full Art" → "Forest Full Art"
@@ -1439,16 +1439,30 @@ async function handleManualSubmit(e) {
             }
             return bareNum(c.num.split(" // ")[0]);
           })();
-          // mp-search: single query — text search on the stripped name, client-side
-          // num filter, and optional setCode term filter to narrow results.
+          // mp-search: text search on the stripped name, client-side num filter,
+          // and optional setCode term filter to narrow results.
           // The mp-search result includes a productId from which we construct a CDN
           // image URL — no additional admin-catalog round-trip needed.
+          //
+          // The setCode on an inventory item may not match the TCGplayer product's
+          // actual setCode (e.g. the seller stored TRC cards under set "TRK").
+          // Strategy: try with c.setCode first; if nothing comes back, retry without
+          // the set filter so the name + collector number alone identifies the card.
           if (mpSlug) {
-            return searchMpCatalog(
+            const hits = await searchMpCatalog(
               searchName || c.name.trim(), mpSlug,
               num, searchName,
               10, "", false, sellerKey, 0,
               c.setCode || "",
+            ).catch(() => []);
+            if (hits.length > 0) return hits;
+            // Fallback: no set filter — works when inventory setCode doesn't match
+            // the TCGplayer product's actual setCode (e.g. TRC card stored as TRK).
+            return searchMpCatalog(
+              searchName || c.name.trim(), mpSlug,
+              num, searchName,
+              10, "", false, sellerKey, 0,
+              "",  // no setCode restriction
             ).catch(() => []);
           }
 
@@ -1560,7 +1574,7 @@ async function handleManualSubmit(e) {
     if (catalogNeedingImages.length > 0) {
       const uniqueCatPairs = [...new Map(catalogNeedingImages.map(c => [dedupKey(c), c])).values()];
       const catExtraResults = (await Promise.all(
-        uniqueCatPairs.map(c => {
+        uniqueCatPairs.map(async c => {
           const searchName = c.name
             .replace(/\s*\(\d[^)]*\)\s*/g, " ")
             .replace(/\s+/g, " ").trim();
@@ -1576,11 +1590,18 @@ async function handleManualSubmit(e) {
           })();
 
           if (mpSlug) {
-            return searchMpCatalog(
+            const hits = await searchMpCatalog(
               searchName || c.name.trim(), mpSlug,
               num, searchName,
               10, "", false, sellerKey, 0,
               c.setCode || "",
+            ).catch(() => []);
+            if (hits.length > 0) return hits;
+            return searchMpCatalog(
+              searchName || c.name.trim(), mpSlug,
+              num, searchName,
+              10, "", false, sellerKey, 0,
+              "",
             ).catch(() => []);
           }
 

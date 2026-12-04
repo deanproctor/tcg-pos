@@ -1,6 +1,71 @@
 import { qlFetch, storeFetch, MP_SEARCH_BASE } from "./httpHelpers.js";
 
 /* ═══════════════════════════════════════════════════════════════════
+   TCGplayer set-slug cache
+   ═══════════════════════════════════════════════════════════════════
+   Every mp-search response carries the actual URL slug for every set
+   in its aggregations (and also as `setUrlName` on each product).
+   We cache the mapping here so callers never have to guess the slug
+   from the Scryfall display name.
+*/
+
+/** displayName → urlSlug, e.g. "Universes Beyond: Warhammer 40,000" → "universes-beyond-warhammer-40000" */
+const _mpSetSlugCache = new Map();
+
+/** Seed the cache from an mp-search response's aggregations array. */
+function _cacheFromAggregations(data) {
+  for (const entry of data?.results?.[0]?.aggregations?.setName ?? []) {
+    if (entry.value && entry.urlValue && !_mpSetSlugCache.has(entry.value)) {
+      _mpSetSlugCache.set(entry.value, entry.urlValue);
+    }
+  }
+}
+
+/**
+ * Look up a TCGplayer URL slug by the set's display name.
+ * Returns undefined if the set has not yet been seen in any response.
+ */
+export function getMpSetSlug(displayName) {
+  return _mpSetSlugCache.get(displayName);
+}
+
+/**
+ * Ensure the slug cache is populated by making a lightweight size=0 aggregation
+ * call against the Magic product line.  This is a no-op if already populated.
+ * Call once before the first set-browse search.
+ */
+export async function fetchMpSetSlugs() {
+  if (_mpSetSlugCache.size > 0) return;
+  try {
+    const r = await fetch(
+      `${MP_SEARCH_BASE}/v1/search/request?q=&isList=false&mpfev=5800`,
+      {
+        method:      "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify({
+          algorithm: "sales_dismax",
+          from: 0, size: 0,
+          filters: { term: { productLineName: ["magic"] }, range: {}, match: {} },
+          listingSearch: {
+            context: { cart: {} },
+            filters: {
+              term:    { sellerStatus: "Live", channelId: 0 },
+              range:   { quantity: { gte: 1 } },
+              exclude: { channelExclusion: 0 },
+            },
+          },
+          context: { cart: {}, shippingCountry: "US" },
+          settings: { useFuzzySearch: true, didYouMean: {} },
+          sort: {},
+        }),
+      },
+    );
+    if (r.ok) _cacheFromAggregations(await r.json());
+  } catch { /* cache stays empty; callers fall back to derivation */ }
+}
+
+/* ═══════════════════════════════════════════════════════════════════
    SCAN & IDENTIFY  (ql-api.tcgplayer.com)
    ═══════════════════════════════════════════════════════════════════ */
 
@@ -615,11 +680,27 @@ export async function listScanBatches({ pageIndex = 0, pageSize = 25 } = {}) {
  * @param {number} [limit=24]       - max results (maps to body `size`)
  * @returns {Promise<Array>}        - same result shape as searchSellerInventory
  */
-export async function searchMpCatalog(query, productLineSlug, cardNum = "", cardName = "", limit = 24) {
+export async function searchMpCatalog(query, productLineSlug, cardNum = "", cardName = "", limit = 24, setNameSlug = "", includeOutOfStock = false, sellerKey = "", startFrom = 0) {
   const url = `${MP_SEARCH_BASE}/v1/search/request?q=${encodeURIComponent(query)}&isList=false&mpfev=5800`;
+
+  // Build the term filter — start with productLine, optionally narrow to a set.
+  const termFilter = { productLineName: [productLineSlug] };
+  if (setNameSlug) {
+    termFilter.setName         = [setNameSlug];
+    termFilter.productTypeName = ["Cards"];   // exclude sealed product
+  }
+
+  // Build the listing-search term filter.  When a sellerKey is provided the API
+  // returns only products that seller has an active listing for — effectively a
+  // real-time store-inventory search that doesn't require the uploaded CSV.
+  const listingTerm = { sellerStatus: "Live", channelId: 0 };
+  if (sellerKey) listingTerm.sellerKey = [sellerKey];
 
   let data;
   try {
+    // The API hard-caps page size at 50; requests above that return HTTP 400.
+    const pageSize = Math.min(limit, 50);
+
     const r = await fetch(url, {
       method:      "POST",
       credentials: "include",
@@ -629,18 +710,18 @@ export async function searchMpCatalog(query, productLineSlug, cardNum = "", card
       },
       body: JSON.stringify({
         algorithm: "sales_dismax",
-        from:       0,
-        size:       limit,
+        from:       startFrom,
+        size:       pageSize,
         filters: {
-          term:  { productLineName: [productLineSlug] },
+          term:  termFilter,
           range: {},
           match: {},
         },
         listingSearch: {
           context: { cart: { packages: {} } },
           filters: {
-            term:    { sellerStatus: "Live", channelId: 0 },
-            range:   { quantity: { gte: 1 } },
+            term:    listingTerm,
+            range:   includeOutOfStock ? {} : { quantity: { gte: 1 } },
             exclude: { channelExclusion: 0 },
           },
         },
@@ -667,8 +748,22 @@ export async function searchMpCatalog(query, productLineSlug, cardNum = "", card
   // The outer `results` is an array of search-result groups; the actual product objects
   // live one level deeper at results[0].results.
   const outerResults = Array.isArray(data?.results) ? data.results : [];
-  const rawProds     = outerResults[0]?.results ?? outerResults[0]?.products ?? [];
-  const products     = Array.isArray(rawProds) ? rawProds : [];
+
+  // Opportunistically populate the set-slug cache from every response's aggregations.
+  _cacheFromAggregations(data);
+
+  const rawProds = outerResults[0]?.results ?? outerResults[0]?.products ?? [];
+  const products = Array.isArray(rawProds) ? rawProds : [];
+
+  // Also seed the cache from individual product objects — setUrlName is the display
+  // name without punctuation (spaces only), so the slug derivation is trivial.
+  for (const p of products) {
+    const dName = p.setName || p.SetName;
+    const uName = p.setUrlName || p.SetUrlName;
+    if (dName && uName && !_mpSetSlugCache.has(dName)) {
+      _mpSetSlugCache.set(dName, uName.toLowerCase().replace(/\s+/g, "-"));
+    }
+  }
 
   // Client-side number filter — same logic as searchSellerInventory.
   let filtered = products;

@@ -242,7 +242,7 @@ export function parseLiveExportCSV(csvText) {
  * @param {string} setCode  - optional set abbreviation, e.g. "IKO"
  * @returns {Array} unique product objects (one per product/number)
  */
-export function searchInventoryMap(invMap, cardNum = "", cardName = "", setCode = "", isToken = false, productLineName = "", conditionFilter = "", foilTypeFilter = "", setCodeFilter = "") {
+export function searchInventoryMap(invMap, cardNum = "", cardName = "", setCode = "", isToken = false, productLineName = "", conditionFilter = "", foilTypeFilter = "", setCodeFilter = "", includeZeroQty = false) {
   const numQ     = cardNum.trim().toLowerCase();
   const nameQ    = cardName.trim().toLowerCase();
   const setQ     = setCode.trim().toLowerCase();     // full set-name substring filter
@@ -294,7 +294,7 @@ export function searchInventoryMap(invMap, cardNum = "", cardName = "", setCode 
   // collapsed to the highest-qty entry.
   const seen = new Map();   // skuId → best matching inv entry
   for (const val of candidates) {
-    if (val.qty <= 0) continue;
+    if (!includeZeroQty && val.qty <= 0) continue;
 
     // Product-line filter — entries from older exports without that column are
     // not filtered out (empty productLine is treated as "matches everything").

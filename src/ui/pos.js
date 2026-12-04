@@ -7,6 +7,7 @@ import {
   downloadLiveExportCSV, parseLiveExportCSV,
   buildDeductionCSV, runDeductionPipeline,
   searchSellerInventory, searchInventoryMap, searchMpCatalog,
+  getMpSetSlug, fetchMpSetSlugs,
   scryfallCardLookup, scryfallImageUrl, scryfallSearch, scryfallSetLookup, fetchScryfallSets,
   tcgMarketPriceLookup, tcgSkuMarketPrices,
 } from "../api/tcgApi.js";
@@ -239,6 +240,7 @@ const el = {
   manualStatus:   document.getElementById("manual-status"),
   manualTray:     document.getElementById("manual-results-tray"),
   trayTitle:      document.getElementById("tray-title"),
+  traySort:       document.getElementById("tray-sort"),
   closeTrayBtn:   document.getElementById("close-tray-btn"),
   manualResultsGrid: document.getElementById("manual-results-grid"),
   cartList:       document.getElementById("cart-list"),
@@ -296,6 +298,7 @@ const el = {
   settingsSheetsStatus:document.getElementById("settings-sheets-status"),
   settingsReloadInv:   document.getElementById("settings-reload-inv"),
   settingsInvStatus:   document.getElementById("settings-inv-status"),
+  settingsSellerKey:   document.getElementById("settings-seller-key"),
   settingsMultsCont:   document.getElementById("settings-mults-container"),
   settingsHistPageSize:document.getElementById("settings-hist-page-size"),
 };
@@ -963,6 +966,60 @@ function addCardToCartWithFlash(card, foilType, condition) {
   setTimeout(() => { row.flash = false; renderCart(); }, 1100);
 }
 
+// ── Render (or re-render) the results tray with the current sort order ──────
+function renderTrayResults() {
+  const results   = el.manualResultsGrid._results   || [];
+  const foilType  = el.manualResultsGrid._foilType  || "";
+  const condition = el.manualResultsGrid._condition || "";
+  const sortKey   = el.traySort ? el.traySort.value : "stock";
+
+  const foilTags    = ["Foil","Surge Foil","Etched Foil","Nontraditional Foil","Holofoil","Reverse Holofoil","Jolly Roger Foil"];
+  const specialTags = ["Showcase","Borderless","Extended Art","Alternate Art","Serialized","Double Rainbow","Gold-Stamped"];
+
+  const sorted = [...results].sort((a, b) => {
+    if (sortKey === "name") return (a.name||"").localeCompare(b.name||"");
+    if (sortKey === "set") {
+      const sd = (a.set||"").localeCompare(b.set||"");
+      return sd !== 0 ? sd : (a.num||"").localeCompare(b.num||"", undefined, { numeric: true });
+    }
+    const pa = resolvePrice({ baseSku:a.baseSku, name:a.name, num:a.num, marketPrice:a.marketPrice,
+                               foilType:a.foilType||foilType, condition:a.condition||condition });
+    const pb = resolvePrice({ baseSku:b.baseSku, name:b.name, num:b.num, marketPrice:b.marketPrice,
+                               foilType:b.foilType||foilType, condition:b.condition||condition });
+    if (sortKey === "price-asc")  return pa.unitPrice - pb.unitPrice;
+    if (sortKey === "price-desc") return pb.unitPrice - pa.unitPrice;
+    // default "stock": higher stock count first
+    return (pb.stock ?? 0) - (pa.stock ?? 0);
+  });
+
+  el.trayTitle.textContent = `${results.length} match${results.length === 1 ? "" : "es"} — click to add`;
+  el.manualResultsGrid.innerHTML = sorted.map(c => {
+    const origIdx    = results.indexOf(c);
+    const p          = resolvePrice({ baseSku:c.baseSku, name:c.name, num:c.num, marketPrice:c.marketPrice,
+                                      foilType:c.foilType||foilType, condition:c.condition||condition });
+    const inStock    = p.stock != null && p.stock > 0;
+    const badge      = `<span style="color:var(--${inStock?"green":"amber"});font-weight:700;">${fmt(p.unitPrice)}</span>`;
+    const stockBadge = inStock
+      ? `<span style="color:var(--green);font-size:10px">✓ ${p.stock} in stock</span>`
+      : `<span style="color:var(--muted);font-size:10px">not in inventory</span>`;
+    const skuLabel   = (p.sku != null && p.sku !== 0) ? `SKU ${p.sku}` : "";
+    const tags       = c.variantTags || [];
+    const tagHtml    = tags.length
+      ? `<div class="variant-tags">${tags.map(t => {
+          const cls = foilTags.includes(t) ? "variant-tag--foil" : specialTags.includes(t) ? "variant-tag--special" : "";
+          return `<span class="variant-tag ${cls}">${esc(t)}</span>`;
+        }).join("")}</div>`
+      : "";
+    return `<div class="result-card${inStock?" result-card--in-stock":""}" data-idx="${origIdx}">
+      <img class="card-img-fallback" src="${esc(c.img)}" />
+      <div class="result-meta">
+        <strong>${esc(c.name)}</strong>
+        <span style="color:var(--muted)">${esc(c.set)} #${esc(c.num)}${c.setName?` · ${esc(c.setName)}`:""}</span>
+        ${tagHtml}${badge} ${stockBadge}${skuLabel?` <span style="color:var(--muted);font-size:10px">${esc(skuLabel)}</span>`:""}
+      </div></div>`;
+  }).join("");
+}
+
 async function handleManualSubmit(e) {
   if (e) e.preventDefault();
   const setCode   = el.manualSet.value.trim();
@@ -1187,7 +1244,7 @@ async function handleManualSubmit(e) {
       ? (() => {
           const slug = activeConfig.mpProductLineSlug;
           if (slug) {
-            return searchMpCatalog(cardNum.trim(), slug, cardNum.trim(), "", catalogLimit)
+            return searchMpCatalog(cardNum.trim(), slug, cardNum.trim(), "", catalogLimit, "", false, settingsCfg.posSellerKey || "")
               .then(r => r);
           }
           const stripped = cardNum.trim().replace(/^0+(\d)/, "$1");  // "077/298" → "77/298"
@@ -1204,7 +1261,7 @@ async function handleManualSubmit(e) {
       // marketplace search API indexes collector numbers directly and finds the card
       // regardless of whether the seller stocks it.
       : (cardNum.includes("-") && !searchName && activeConfig.mpProductLineSlug)
-      ? searchMpCatalog(cardNum.trim(), activeConfig.mpProductLineSlug, cardNum.trim(), "", catalogLimit)
+      ? searchMpCatalog(cardNum.trim(), activeConfig.mpProductLineSlug, cardNum.trim(), "", catalogLimit, "", false, settingsCfg.posSellerKey || "")
       // ── Case B: set + name, no number (MTG) ──────────────────────────────────
       // For each collector number Scryfall found in the set, query TCGplayer with
       // "251 plains" (stripped number + name).  TCGplayer product names embed the
@@ -1223,6 +1280,43 @@ async function handleManualSubmit(e) {
             results.push(...batch);
           }
           return mergeCatalog(results);
+        })()
+      // ── Case F: set-code-only browse (no name, no number, MTG with resolved set) ──
+      // The default empty-string query only returns the first ~25 alphabetical results
+      // for the entire MTG catalog — useless for a set browse.  Instead, call the
+      // marketplace search API (mp-search-api.tcgplayer.com) with a `setName` slug
+      // filter so only cards from the target set are returned, and bump size to 500 so
+      // the full set (up to ~300+ unique cards) is covered in a single request.
+      // `includeOutOfStock = !inStockOnly` removes the quantity≥1 listing filter so
+      // "in stock = off" mode shows every card in the set, not just stocked ones.
+      : (!searchName && !cardNum && setCode && sfSetName && activeConfig.categoryId === 1 /* MTG */)
+      ? (async () => {
+          // Obtain the TCGplayer URL slug from the session cache (populated as a side
+          // effect of any previous mp-search response) or via a lightweight size=0
+          // aggregation call that lists every Magic set.  This is more reliable than
+          // deriving the slug from the Scryfall display name because TCGplayer's own
+          // setUrlName field has no punctuation — just spaces — so the slug is unambiguous.
+          await fetchMpSetSlugs();
+          const setSlug   = getMpSetSlug(sfSetName)
+            // Fallback derivation (rarely reached once cache is warm).
+            || sfSetName.toLowerCase().replace(/[^a-z0-9 ]+/g, "").trim().replace(/\s+/g, "-");
+          const sellerKey = settingsCfg.posSellerKey || "";
+          // TCGplayer's mp-search API hard-caps page size at 50 (confirmed by curl).
+          // Paginate automatically (up to 20 pages / 1000 results) to cover full sets.
+          // 40K has 650 total results (variants included) → 13 pages of 50.
+          const PAGE_SIZE = 50;
+          const MAX_PAGES = 20;
+          const all       = [];
+          for (let page = 0; page < MAX_PAGES; page++) {
+            const chunk = await searchMpCatalog(
+              "", "magic", "", "", PAGE_SIZE,
+              setSlug, !inStockOnly, sellerKey,
+              page * PAGE_SIZE,
+            );
+            all.push(...chunk);
+            if (chunk.length < PAGE_SIZE) break;   // last page
+          }
+          return all;
         })()
       // ── Case C: name + plain integer number ───────────────────────────────────
       // Dual query: (1) name-only → finds Syndicate Enforcer via TCGplayer FTS;
@@ -1248,7 +1342,7 @@ async function handleManualSubmit(e) {
       : searchSellerInventory(searchName, cardNum, activeConfig.categoryId, catalogLimit);
 
     const invPromise = inventory.size > 0
-      ? Promise.resolve(searchInventoryMap(inventory, cardNum, resolvedName, resolvedSetName, isToken, activeConfig.productLineName, inStockOnly ? condition : "", inStockOnly ? foilType : "", setCode.toUpperCase()))
+      ? Promise.resolve(searchInventoryMap(inventory, cardNum, resolvedName, resolvedSetName, isToken, activeConfig.productLineName, inStockOnly ? condition : "", inStockOnly ? foilType : "", setCode.toUpperCase(), !inStockOnly))
       : Promise.resolve([]);
 
     const [catalogRaw, invRaw] = await Promise.all([catalogPromise, invPromise]);
@@ -1649,34 +1743,10 @@ async function handleManualSubmit(e) {
     el.manualSet.value = el.manualNum.value = el.manualName.value = "";
     return;
   }
-  el.trayTitle.textContent = `${results.length} matches — click to add`;
-  el.manualResultsGrid._results = results;
-  el.manualResultsGrid.innerHTML = results.map((c,i) => {
-    const p = resolvePrice({ baseSku:c.baseSku, name:c.name, num:c.num, marketPrice:c.marketPrice, foilType: c.foilType || foilType, condition: c.condition || condition });
-    const inStock  = p.stock != null && p.stock > 0;
-    const badge    = `<span style="color:var(--${inStock ? "green" : "amber"});font-weight:700;">${fmt(p.unitPrice)}</span>`;
-    const stockBadge = inStock
-      ? `<span style="color:var(--green);font-size:10px">✓ ${p.stock} in stock</span>`
-      : `<span style="color:var(--muted);font-size:10px">not in inventory</span>`;
-    const skuLabel = (p.sku != null && p.sku !== 0) ? `SKU ${p.sku}` : "";
-    // Variant tag chips
-    const foilTags    = ["Foil","Surge Foil","Etched Foil","Nontraditional Foil","Holofoil","Reverse Holofoil","Jolly Roger Foil"];
-    const specialTags = ["Showcase","Borderless","Extended Art","Alternate Art","Serialized","Double Rainbow","Gold-Stamped"];
-    const tags = (c.variantTags || []);
-    const tagHtml = tags.length
-      ? `<div class="variant-tags">${tags.map(t => {
-          const cls = foilTags.includes(t) ? "variant-tag--foil" : specialTags.includes(t) ? "variant-tag--special" : "";
-          return `<span class="variant-tag ${cls}">${esc(t)}</span>`;
-        }).join("")}</div>`
-      : "";
-    return `<div class="result-card${inStock ? " result-card--in-stock" : ""}" data-idx="${i}">
-      <img class="card-img-fallback" src="${esc(c.img)}" />
-      <div class="result-meta">
-        <strong>${esc(c.name)}</strong>
-        <span style="color:var(--muted)">${esc(c.set)} #${esc(c.num)}${c.setName ? ` · ${esc(c.setName)}` : ""}</span>
-        ${tagHtml}${badge} ${stockBadge}${skuLabel ? ` <span style="color:var(--muted);font-size:10px">${esc(skuLabel)}</span>` : ""}
-      </div></div>`;
-  }).join("");
+  el.manualResultsGrid._results   = results;
+  el.manualResultsGrid._foilType  = foilType;
+  el.manualResultsGrid._condition = condition;
+  renderTrayResults();
   el.manualTray.classList.add("open");
   el.manualStatus.textContent = `${results.length} matches found.`;
 
@@ -1756,8 +1826,8 @@ async function handleManualSubmit(e) {
       }
 
       // Patch any result that still has a placeholder image.
+      // Look up the DOM <img> by data-idx so sort order doesn't cause mismatches.
       const list = el.manualResultsGrid._results ?? [];
-      const imgs = el.manualResultsGrid.querySelectorAll(".card-img-fallback");
       for (let i = 0; i < list.length; i++) {
         const r = list[i];
         if (r.img && !r.img.includes("placehold.co")) continue;
@@ -1772,8 +1842,10 @@ async function handleManualSubmit(e) {
                  ?? setMap.get(`${(r.set ?? "").toLowerCase()}/${rNum}`)
                  ?? nameOnly.get(baseName);  // last resort: any image of this card
         if (!url) continue;
-        r.img = url;                     // keep _results in sync for the preview handler
-        if (imgs[i]) imgs[i].src = url;  // update live DOM <img> without re-rendering
+        r.img = url;  // keep _results in sync for the preview handler
+        // Find the <img> by data-idx regardless of current sort order
+        const domCard = el.manualResultsGrid.querySelector(`[data-idx="${i}"]`);
+        if (domCard) domCard.querySelector(".card-img-fallback").src = url;
       }
     })().catch(() => {});
   }
@@ -1787,6 +1859,10 @@ el.btnTokenToggle.addEventListener("click", () => {
 el.btnInStockToggle.addEventListener("click", () => {
   el.btnInStockToggle.classList.toggle("active");
   el.btnInStockToggle.setAttribute("aria-pressed", String(el.btnInStockToggle.classList.contains("active")));
+});
+
+el.traySort?.addEventListener("change", () => {
+  if ((el.manualResultsGrid._results?.length ?? 0) > 1) renderTrayResults();
 });
 
 el.manualForm.addEventListener("submit", handleManualSubmit);
@@ -2532,6 +2608,7 @@ function initSetTypeahead() {
   wrap.appendChild(list);
 
   let activeIdx = -1;
+  let picking   = false;
 
   function show(matches) {
     activeIdx = -1;
@@ -2548,8 +2625,11 @@ function initSetTypeahead() {
     input.value = code;
     list.hidden = true;
     activeIdx   = -1;
-    // Trigger any change listeners so the form knows the field updated
+    // Trigger any change listeners so the form knows the field updated.
+    // Guard with `picking` so the input listener doesn't reopen the list.
+    picking = true;
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    picking = false;
   }
 
   function highlight(idx) {
@@ -2559,6 +2639,7 @@ function initSetTypeahead() {
   }
 
   input.addEventListener("input", () => {
+    if (picking) return;
     const q = input.value.trim().toLowerCase();
     if (!q) { list.hidden = true; return; }
     const matches = usable.filter(s => s.code.toLowerCase().startsWith(q));
@@ -2597,6 +2678,7 @@ function initCardNameTypeahead() {
   wrap.appendChild(list);
 
   let activeIdx = -1;
+  let picking   = false;
 
   const normN = s => s.replace(/^0+(\d)/, "$1");
 
@@ -2662,7 +2744,10 @@ function initCardNameTypeahead() {
     input.value = name;
     list.hidden = true;
     activeIdx   = -1;
+    // Guard with `picking` so the input listener doesn't reopen the list.
+    picking = true;
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    picking = false;
   }
 
   function highlight(idx) {
@@ -2672,6 +2757,7 @@ function initCardNameTypeahead() {
   }
 
   input.addEventListener("input", () => {
+    if (picking) return;
     const q = input.value.trim().toLowerCase();
     show(q ? getMatches(q) : []);
   });
@@ -2726,6 +2812,16 @@ function enrichInventoryWithSetCodes() {
     const ubStripped = lc.replace(/^universes beyond:\s*/i, "");
     code = setCodeByName.get(ubStripped);
     if (code) return code;
+    // 2b. UB-stripped name has no direct Scryfall match — the full set name may
+    //     append " Commander" that TCGplayer's export omits.  Run the same fuzzy
+    //     commander-set scan used in step 3b.
+    //     e.g. "Universes Beyond: Warhammer 40,000" → ubStripped = "warhammer 40,000"
+    //          → matches scryfallCmdSets entry with base "warhammer 40,000" → "40K".
+    if (ubStripped !== lc) {
+      for (const cs of scryfallCmdSets) {
+        if (ubStripped.includes(cs.base)) return cs.code;
+      }
+    }
 
     // 3. "Commander: X" sets.
     const cmdM = tcgName.match(/^Commander:\s*(.+)$/i);
@@ -2739,6 +2835,15 @@ function enrichInventoryWithSetCodes() {
       for (const cs of scryfallCmdSets) {
         if (baseNorm.includes(cs.base)) return cs.code;
       }
+    }
+
+    // 4. Last-resort fuzzy: any IP-named commander set whose base name appears
+    //    as a substring of tcgName.  Covers bare names like "Warhammer 40,000"
+    //    that carry no recognisable prefix.  Excludes year-keyed sets whose base
+    //    name starts with "commander" (e.g. "Commander 2016") to avoid false
+    //    positives against unrelated product names.
+    for (const cs of scryfallCmdSets) {
+      if (!cs.base.startsWith("commander") && lc.includes(cs.base)) return cs.code;
     }
 
     return "";
@@ -2800,6 +2905,7 @@ const SETTINGS_DEFAULTS = {
   posDefaultFoil:  { "1":"","3":"","4":"","89":"" },
   posDefaultPL:    1,
   posHistPageSize: 10,
+  posSellerKey:    "",   // TCGplayer seller key (e.g. "f25b4f42") — restricts mp-search to this seller
   posFoilMults: {
     "1":  { "Foil":1.38, "Nontraditional Foil":1.38 },
     "3":  { "Reverse Holofoil":1.50, "Holofoil":1.75 },
@@ -2863,6 +2969,7 @@ function initSettingsUI() {
   el.settingsDefaultCond.value  = cfg.posDefaultCond;
   el.settingsDefaultPL.value    = String(cfg.posDefaultPL);
   el.settingsHistPageSize.value = String(cfg.posHistPageSize || 10);
+  el.settingsSellerKey.value    = cfg.posSellerKey || "";
   updateSettingsFoilOptions(Number(el.settingsDefaultPL.value));
 
   // ── Foil multiplier inputs (generated) ───────────────────────────
@@ -3038,6 +3145,13 @@ function initSettingsUI() {
     }
   });
 
+  // ── Seller key ───────────────────────────────────────────────────
+  el.settingsSellerKey.addEventListener("change", () => {
+    const v = el.settingsSellerKey.value.trim();
+    settingsCfg.posSellerKey = v;
+    saveSettings({ posSellerKey: v });
+  });
+
   // ── Foil multipliers ─────────────────────────────────────────────
   function saveAllMults() {
     const mults = {};
@@ -3148,6 +3262,58 @@ function initSettingsUI() {
 
   // 6. Init settings pane UI (event listeners + DOM population)
   initSettingsUI();
+})();
+
+// ── Resize handle: search drawer ↕ cart ──────────────────────────────────────
+(function initDrawerResize() {
+  const handle      = document.getElementById("drawer-resize-handle");
+  const manualBarEl = document.querySelector(".manual-bar");
+  if (!handle || !manualBarEl) return;
+
+  let dragging = false, startY = 0, startH = 0;
+  const MIN_H = 72;
+
+  function beginDrag(clientY) {
+    dragging = true;
+    startY   = clientY;
+    startH   = manualBarEl.getBoundingClientRect().height;
+    document.body.style.userSelect = "none";
+    handle.classList.add("dragging");
+  }
+  function moveDrag(clientY) {
+    if (!dragging) return;
+    const delta = clientY - startY;
+    const maxH  = window.innerHeight * 0.72;
+    const newH  = Math.max(MIN_H, Math.min(startH + delta, maxH));
+    manualBarEl.style.height = newH + "px";
+  }
+  function endDrag() {
+    if (!dragging) return;
+    dragging = false;
+    document.body.style.cursor     = "";
+    document.body.style.userSelect = "";
+    handle.classList.remove("dragging");
+  }
+
+  handle.addEventListener("mousedown", e => {
+    beginDrag(e.clientY);
+    document.body.style.cursor = "ns-resize";
+    e.preventDefault();
+  });
+  document.addEventListener("mousemove", e => moveDrag(e.clientY));
+  document.addEventListener("mouseup",   endDrag);
+
+  handle.addEventListener("touchstart", e => {
+    beginDrag(e.touches[0].clientY);
+    e.preventDefault();
+  }, { passive: false });
+  document.addEventListener("touchmove", e => {
+    if (dragging) { moveDrag(e.touches[0].clientY); e.preventDefault(); }
+  }, { passive: false });
+  document.addEventListener("touchend", endDrag);
+
+  // Double-click to reset to natural (auto) height
+  handle.addEventListener("dblclick", () => { manualBarEl.style.height = ""; });
 })();
 
 // ── Test hook (activated only when test runner sets window.__POS_TEST_MODE) ──

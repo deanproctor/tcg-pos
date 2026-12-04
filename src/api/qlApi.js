@@ -451,6 +451,8 @@ const _LANG_PARENS = new Set([
   "french", "german", "italian", "spanish", "portuguese",
   "japanese", "korean", "russian", "thai",
   "chinese simplified", "chinese traditional",
+  // Fictional-language variants that appear in Star Trek / Universes Beyond sets.
+  "klingon",
 ]);
 
 export function tcgplayerVariantTags(productName) {
@@ -495,6 +497,7 @@ export function tcgplayerVariantTags(productName) {
     else if (pl.includes("thick stock") || pl.includes("display commander")) { /* skip */ }
     else if (/^set of \d+$/i.test(p))                                         { /* bundle quantity — skip */ }
     else if (pl.includes("gold-stamped"))   tags.push("Gold-Stamped");
+    else if (pl === "signed")               tags.push("Signed");
     else if (pl.includes("prerelease"))     tags.push("Prerelease");
     else if (pl.includes("promo"))          tags.push("Promo");
     // Bundle-exclusive promos: "(LTR Bundle)", "(MOM Bundle)", "(Bundle)", etc.

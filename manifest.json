@@ -39,6 +39,10 @@
       "src/ui/pos.js",
       "src/ui/posState.js",
       "src/ui/connectionGate.js",
+      "src/ui/orderConflicts.js",
+      "src/ui/priceCheck.js",
+      "src/ui/stockAdjust.js",
+      "src/ui/repriceModal.js",
       "src/ui/pricing.js",
       "src/ui/cart.js",
       "src/ui/search.js",
@@ -54,7 +58,10 @@
       "src/api/httpHelpers.js",
       "src/api/scryfallApi.js",
       "src/api/qlApi.js",
-      "src/api/pricingApi.js"
+      "src/api/pricingApi.js",
+      "src/api/ordersApi.js",
+      "src/api/repriceEngine.js",
+      "src/api/salesHistoryApi.js"
     ],
     "matches": ["chrome-extension://*/*"]
   }]

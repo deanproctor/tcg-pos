@@ -112,7 +112,7 @@ export function resolvePrice(item) {
   if (!inv && item.name) {
     const nameLow = item.name.toLowerCase();
     const rowCfg  = getRowProductLineConfig(item);
-    const plQ     = rowCfg.productLineName.trim().toLowerCase();
+    const plQ     = (item.productLine || rowCfg.productLineName || "").trim().toLowerCase();
 
     if (app.inventory.nameIndex) {
       const entries = app.inventory.nameIndex.get(nameLow) ?? [];
@@ -241,6 +241,31 @@ export function computeCartTotals() {
   return { itemCount, subtotal, credit, net, taxPct, tax, grand };
 }
 
+function recomputeInventoryTotals() {
+  if (!app.inventory?.size) return;
+  let skuCount = 0;
+  let inStockSkuCount = 0;
+  let totalCards = 0;
+  for (const [key, entry] of app.inventory) {
+    if (!/^\d+$/.test(key)) continue;
+    skuCount++;
+    const q = Math.max(0, Number(entry?.qty) || 0);
+    if (q > 0) {
+      inStockSkuCount++;
+      totalCards += q;
+    }
+  }
+  app.inventory.skuCount        = skuCount;
+  app.inventory.inStockSkuCount = inStockSkuCount;
+  app.inventory.totalCards      = totalCards;
+  if (el.inventoryStatus && el.inventoryStatus.textContent.startsWith("Inventory:")) {
+    el.inventoryStatus.textContent =
+      `Inventory: ${inStockSkuCount.toLocaleString()} SKUs · ${totalCards.toLocaleString()} cards in stock`;
+    el.inventoryStatus.title =
+      `${inStockSkuCount.toLocaleString()} in-stock SKUs (${skuCount.toLocaleString()} total SKUs in export including 0-qty)`;
+  }
+}
+
 export function applyOptimisticInventoryDeduction(deductedRows) {
   if (!deductedRows?.size || !app.inventory?.size) return;
   for (const [skuKey, row] of deductedRows) {
@@ -249,5 +274,49 @@ export function applyOptimisticInventoryDeduction(deductedRows) {
       entry.qty = Math.max(0, entry.qty - (Number(row.qty) || 0));
     }
   }
+  recomputeInventoryTotals();
+  app.priceCache.clear();
+}
+
+/**
+ * Optimistically applies signed quantity deltas and optional price updates
+ * to app.inventory after an inline stock correction / re-conditioning.
+ */
+export function applyOptimisticStockAdjustment(adjustments) {
+  if (!Array.isArray(adjustments) || !adjustments.length || !app.inventory) return;
+  for (const adj of adjustments) {
+    const skuKey = String(Math.round(Number(adj.sku) || 0));
+    if (!skuKey || skuKey === "0") continue;
+    const delta = Math.trunc(Number(adj.deltaQty) || 0);
+    const price = Number(adj.price);
+    const existing = app.inventory.get(skuKey);
+    if (existing) {
+      existing.qty = Math.max(0, (Number(existing.qty) || 0) + delta);
+      if (price > 0) existing.price = price;
+    } else if (delta > 0 && adj.meta) {
+      const entry = {
+        qty:            delta,
+        price:          price > 0 ? price : 0.01,
+        skuId:          Number(skuKey),
+        cardName:       adj.meta.cardName || "",
+        rawProductName: adj.meta.rawProductName || adj.meta.cardName || "",
+        number:         adj.meta.number || "",
+        condition:      adj.meta.condition || "Near Mint",
+        foilType:       adj.meta.foilType || "Normal",
+        setName:        adj.meta.setName || "",
+        productLine:    adj.meta.productLine || "",
+        tcgplayerId:    adj.meta.tcgplayerId || null,
+        img:            adj.meta.img || "",
+        _setCode:       adj.meta.setCode || "",
+      };
+      app.inventory.set(skuKey, entry);
+      if (app.inventory.nameIndex && entry.cardName) {
+        const nk = entry.cardName.toLowerCase();
+        const arr = app.inventory.nameIndex.get(nk);
+        if (arr) arr.push(entry); else app.inventory.nameIndex.set(nk, [entry]);
+      }
+    }
+  }
+  recomputeInventoryTotals();
   app.priceCache.clear();
 }

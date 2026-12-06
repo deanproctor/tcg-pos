@@ -210,30 +210,22 @@ class TestUX(POSFunctionalTestBase):
         self._clear_cart(s)
 
     def test_ux__toggle_buttons_have_aria_pressed(self, s, run):
-        """Token and InStock toggle buttons must have aria-pressed reflecting their active state."""
+        """InStock toggle button must have aria-pressed reflecting its active state."""
         result = s.js("""(function(){
-            const tok = document.getElementById('btn-token-toggle');
             const ins = document.getElementById('btn-instock-toggle');
-            if (!tok || !ins) return null;
+            if (!ins) return null;
             return {
-                tokenPressed:   tok.getAttribute('aria-pressed'),
-                tokenActive:    tok.classList.contains('active'),
                 instockPressed: ins.getAttribute('aria-pressed'),
                 instockActive:  ins.classList.contains('active'),
-                tokenLabel:     !!document.querySelector('label[for="btn-token-toggle"]'),
                 instockLabel:   !!document.querySelector('label[for="btn-instock-toggle"]'),
             };
         })()""")
         if result is None:
-            run._skip("ux", "Toggle button aria-pressed (elements missing)", "buttons not found")
+            run._skip("ux", "Toggle button aria-pressed (element missing)", "button not found")
             return
-        run._assert("ux", "token aria-pressed matches active class",
-                    str(result["tokenPressed"]).lower() == str(result["tokenActive"]).lower(),
-                    str(result))
         run._assert("ux", "instock aria-pressed matches active class",
                     str(result["instockPressed"]).lower() == str(result["instockActive"]).lower(),
                     str(result))
-        run._assert("ux", "token button has visible <label>",   result["tokenLabel"]   is True)
         run._assert("ux", "instock button has visible <label>", result["instockLabel"] is True)
 
     def test_ux__credit_tax_in_footer(self, s, run):

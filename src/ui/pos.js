@@ -6,7 +6,7 @@
 import {
   placeholderSvgDataUri, isPlaceholderImg, getProductIdCache,
 } from "../api/httpHelpers.js";
-import { parseLiveExportCSV, buildDeductionCSV } from "../api/pricingApi.js";
+import { parseLiveExportCSV, buildDeductionCSV, buildStockAdjustmentCSV } from "../api/pricingApi.js";
 import {
   getProductLineVariants, buildBatchOptions,
   MTG_DEFAULT_OPTIONS, fetchMpProductLineFacets,
@@ -14,7 +14,8 @@ import {
 import { setSheetConfig }   from "./sheetsIntegration.js";
 import { initHistoryModal } from "./historyModal.js";
 import {
-  app, state, el, hooks, PRODUCT_LINE_CONFIGS, conditionsByPl,
+  app, state, el, hooks, PRODUCT_LINE_CONFIGS, ALL_PRODUCTS_CONFIG,
+  getProductLineConfigById, conditionsByPl,
   getConditionsForProductLine, getFoilTypesForProductLine,
   mergeProductLineMetadata, persistCart,
   focusManualSearch, trapFocus, esc,
@@ -33,14 +34,41 @@ import {
 import { closeVerifyModal, initVerifyModal } from "./verifyModal.js";
 import { finishAndClear, initCheckoutEvents } from "./checkout.js";
 import {
-  loadInventory, loadScryfallSets,
+  loadInventory, loadScryfallSets, loadCatalogSets,
   stampInventoryFromProductCache, syncMissingInventoryImages,
 } from "./inventorySync.js";
 import {
-  loadAllSettings, applyFoilMults, initSettingsUI, refreshSettingsMetadataUI,
+  loadAllSettings, saveSettings, applyFoilMults, initSettingsUI, refreshSettingsMetadataUI,
 } from "./settings.js";
+import {
+  initOrderConflictsUI, refreshUnshippedOrders,
+  startOrdersPolling, closeOrdersModal, getOrderConflict,
+} from "./orderConflicts.js";
+import {
+  initPriceCheckUI, openPriceCheckModal, closePriceCheckModal,
+} from "./priceCheck.js";
+import {
+  initStockAdjustUI, closeStockAdjustModal,
+} from "./stockAdjust.js";
+import {
+  initRepriceUI, closeRepriceModal,
+} from "./repriceModal.js";
 
-let _plSwitchSeq = 0;
+let _plSwitchSeq     = 0;
+let _scanSwitchSeq   = 0;
+let _helpTrapCleanup = null;
+
+function openHelpModal() {
+  if (!el.helpModal) return;
+  el.helpModal.classList.add("open");
+  _helpTrapCleanup = trapFocus(el.helpModal);
+}
+
+function closeHelpModal() {
+  if (!el.helpModal) return;
+  el.helpModal.classList.remove("open");
+  if (_helpTrapCleanup) { _helpTrapCleanup(); _helpTrapCleanup = null; }
+}
 
 /* ── Dynamic select builders ────────────────────────────────────── */
 function updateConditionSelects() {
@@ -80,7 +108,7 @@ function updateFoilSelects() {
 hooks.onMetadataChanged = ({ plId, condChanged, foilChanged }) => {
   if (condChanged) updateConditionSelects();
   if (foilChanged) {
-    if (plId === app.productLineId) updateFoilSelects();
+    if (plId === app.productLineId || app.productLineId === 0) updateFoilSelects();
     refreshSettingsMetadataUI();
   }
 };
@@ -96,9 +124,9 @@ function applyVariants(variants, plId = app.productLineId) {
     printings:  (printOpt?.values ?? []).map(v => v.description).filter(Boolean),
   });
 
-  if (Number(plId) === app.productLineId) {
-    app.foilTypes  = { ...getFoilTypesForProductLine(plId) };
-    app.conditions = { ...getConditionsForProductLine(plId) };
+  if (Number(plId) === app.productLineId || app.productLineId === 0) {
+    app.foilTypes  = { ...getFoilTypesForProductLine(app.productLineId) };
+    app.conditions = { ...getConditionsForProductLine(app.productLineId) };
   }
 }
 
@@ -144,13 +172,6 @@ function syncProductLineUI(cfg, newId) {
   if (el.manualFoilWrap) el.manualFoilWrap.style.display = showFoil ? "" : "none";
   if (!showFoil) el.manualFoil.value = "";
 
-  const tokenField = document.getElementById("token-toggle-field");
-  if (tokenField) tokenField.style.display = (newId === 1) ? "" : "none";
-  if (newId !== 1 && el.btnTokenToggle.classList.contains("active")) {
-    el.btnTokenToggle.classList.remove("active");
-    el.btnTokenToggle.setAttribute("aria-pressed", "false");
-  }
-
   el.manualSet.placeholder = cfg.setPlaceholder;
   el.manualNum.placeholder = cfg.numPlaceholder;
   el.verifySet.placeholder = cfg.setPlaceholder;
@@ -159,29 +180,59 @@ function syncProductLineUI(cfg, newId) {
   updateScannerAvailability();
 }
 
+async function switchScanProductLine(newScanId, { persist = true } = {}) {
+  const cfg = PRODUCT_LINE_CONFIGS[newScanId];
+  if (!cfg || cfg.qlProductLineId == null) return;
+
+  const mySeq = ++_scanSwitchSeq;
+  app.scanProductLineId = Number(newScanId);
+  if (persist) {
+    app.settingsCfg.posScanPL = app.scanProductLineId;
+    saveSettings({ posScanPL: app.scanProductLineId });
+  }
+  updateScannerAvailability();
+  el.scannerStatus.textContent = `Scanner set to ${cfg.label}. Ready.`;
+
+  const { variants } = await hydrateProductLineMetadata(app.scanProductLineId);
+  if (_scanSwitchSeq !== mySeq) return;
+  app.batchOptions = variants
+    ? buildBatchOptions(variants)
+    : (app.scanProductLineId === 1 ? MTG_DEFAULT_OPTIONS : []);
+}
+hooks.switchScanProductLine = switchScanProductLine;
+
 async function switchProductLine(newId) {
-  const cfg = PRODUCT_LINE_CONFIGS[newId];
+  const id  = Number(newId);
+  const cfg = id === 0 ? ALL_PRODUCTS_CONFIG : PRODUCT_LINE_CONFIGS[id];
   if (!cfg) return;
 
   const mySwitchSeq = ++_plSwitchSeq;
-  app.productLineId = newId;
+  app.productLineId = id;
   app.activeConfig  = cfg;
-  app.conditions    = { ...getConditionsForProductLine(newId) };
-  app.foilTypes     = { ...getFoilTypesForProductLine(newId) };
+  app.conditions    = { ...getConditionsForProductLine(id) };
+  app.foilTypes     = { ...getFoilTypesForProductLine(id) };
 
-  syncProductLineUI(cfg, newId);
+  syncProductLineUI(cfg, id);
   updateConditionSelects();
   updateFoilSelects();
   app.priceCache.clear();
   renderCart();
-  el.scannerStatus.textContent = `Switched to ${cfg.label}. Ready.`;
 
-  const { variants } = await hydrateProductLineMetadata(newId);
+  // Keep scanner synced when user picks a scannable game tab, without disabling it on All/RFT
+  if (cfg.qlProductLineId != null && id !== app.scanProductLineId) {
+    switchScanProductLine(id).catch(() => {});
+  }
+
+  if (id === 0) return;
+
+  const { variants } = await hydrateProductLineMetadata(id);
   if (_plSwitchSeq !== mySwitchSeq) return;
 
-  app.batchOptions = variants ? buildBatchOptions(variants) : [];
-  app.conditions   = { ...getConditionsForProductLine(newId) };
-  app.foilTypes    = { ...getFoilTypesForProductLine(newId) };
+  if (cfg.qlProductLineId != null && id === app.scanProductLineId) {
+    app.batchOptions = variants ? buildBatchOptions(variants) : [];
+  }
+  app.conditions = { ...getConditionsForProductLine(id) };
+  app.foilTypes  = { ...getFoilTypesForProductLine(id) };
   updateConditionSelects();
   updateFoilSelects();
   app.priceCache.clear();
@@ -256,8 +307,11 @@ document.addEventListener("error", e => {
 
 /* ── Global keyboard shortcuts ──────────────────────────────────── */
 function anyModalOrPaneOpen() {
-  return ["connection-gate-modal", "verify-modal", "checkout-modal", "confirm-modal", "history-modal", "settings-pane"]
-    .some(id => document.getElementById(id)?.classList.contains("open"));
+  return [
+    "connection-gate-modal", "verify-modal", "checkout-modal", "confirm-modal",
+    "history-modal", "settings-pane", "price-check-modal", "stock-adjust-modal",
+    "orders-modal", "help-modal", "reprice-modal",
+  ].some(id => document.getElementById(id)?.classList.contains("open"));
 }
 
 window.addEventListener("keydown", e => {
@@ -265,9 +319,28 @@ window.addEventListener("keydown", e => {
   const inInput = ["INPUT", "TEXTAREA", "SELECT"].includes(tag);
 
   if (e.altKey && !e.ctrlKey && !e.metaKey) {
-    const plByDigit = { Digit1: 1, Digit2: 3, Digit3: 4, Digit4: 89 };
-    if (plByDigit[e.code]) { e.preventDefault(); switchProductLine(plByDigit[e.code]); return; }
+    const plByDigit = { Digit0: 0, Digit1: 1, Digit2: 3, Digit3: 4, Digit4: 89 };
+    if (plByDigit[e.code] !== undefined) { e.preventDefault(); switchProductLine(plByDigit[e.code]); return; }
     if (e.code === "KeyS") { e.preventDefault(); setScannerCollapsed(!state.scannerCollapsed); return; }
+    if (e.code === "KeyP") {
+      e.preventDefault();
+      if (el.priceCheckModal?.classList.contains("open")) closePriceCheckModal();
+      else openPriceCheckModal();
+      return;
+    }
+  }
+
+  if (e.key === "?" && !inInput && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (el.helpModal?.classList.contains("open")) {
+      e.preventDefault();
+      closeHelpModal();
+      return;
+    }
+    if (!anyModalOrPaneOpen()) {
+      e.preventDefault();
+      openHelpModal();
+      return;
+    }
   }
 
   if (e.key === "/" && !inInput && !anyModalOrPaneOpen()) {
@@ -278,8 +351,13 @@ window.addEventListener("keydown", e => {
   }
 
   if (e.key === "Escape") {
-    if (el.confirmModal.classList.contains("open"))  { el.confirmCancelBtn.click(); return; }
-    if (el.verifyModal.classList.contains("open"))   { closeVerifyModal(); return; }
+    if (el.helpModal?.classList.contains("open"))        { closeHelpModal(); return; }
+    if (el.repriceModal?.classList.contains("open"))     { closeRepriceModal(); return; }
+    if (el.stockAdjustModal?.classList.contains("open")) { closeStockAdjustModal(); return; }
+    if (el.ordersModal?.classList.contains("open"))      { closeOrdersModal(); return; }
+    if (el.priceCheckModal?.classList.contains("open"))  { closePriceCheckModal(); return; }
+    if (el.confirmModal.classList.contains("open"))      { el.confirmCancelBtn.click(); return; }
+    if (el.verifyModal.classList.contains("open"))       { closeVerifyModal(); return; }
     if (el.checkoutModal.classList.contains("open") && !el.closeCheckoutX.disabled) {
       el.closeCheckoutX.click();
       return;
@@ -292,7 +370,7 @@ window.addEventListener("keydown", e => {
   }
 
   if (e.code !== "Space") return;
-  if (state.scannerCollapsed || app.activeConfig.qlProductLineId == null) return;
+  if (state.scannerCollapsed || PRODUCT_LINE_CONFIGS[app.scanProductLineId]?.qlProductLineId == null) return;
   if (anyModalOrPaneOpen() || inInput || tag === "BUTTON" || e.target?.closest(".result-card")) return;
   e.preventDefault();
   captureFrame();
@@ -336,7 +414,17 @@ window.addEventListener("keydown", e => {
 
 /* ── Wire sub-modules & bootstrap ───────────────────────────────── */
 initConnectionGate();
+initOrderConflictsUI();
+initPriceCheckUI();
+initStockAdjustUI();
+initRepriceUI();
 initCartEvents();
+
+el.helpBtn?.addEventListener("click", openHelpModal);
+el.closeHelpBtn?.addEventListener("click", closeHelpModal);
+el.helpModal?.addEventListener("click", e => {
+  if (e.target === el.helpModal) closeHelpModal();
+});
 initSearchEvents();
 initScannerEvents();
 initVerifyModal();
@@ -363,13 +451,17 @@ initHistoryModal(
   applyFoilMults(app.settingsCfg.posFoilMults);
   setScannerCollapsed(Boolean(app.settingsCfg.posScannerCollapsed), { persist: false });
 
-  const savedPL = Number(app.settingsCfg.posDefaultPL) || 1;
-  if (PRODUCT_LINE_CONFIGS[savedPL]) {
-    app.productLineId = savedPL;
-    app.activeConfig  = PRODUCT_LINE_CONFIGS[savedPL];
-    app.conditions    = { ...getConditionsForProductLine(savedPL) };
-    app.foilTypes     = { ...getFoilTypesForProductLine(savedPL) };
-  }
+  const savedPL = app.settingsCfg.posDefaultPL != null ? Number(app.settingsCfg.posDefaultPL) : 0;
+  app.productLineId = (savedPL === 0 || PRODUCT_LINE_CONFIGS[savedPL]) ? savedPL : 0;
+  app.activeConfig  = getProductLineConfigById(app.productLineId);
+  app.conditions    = { ...getConditionsForProductLine(app.productLineId) };
+  app.foilTypes     = { ...getFoilTypesForProductLine(app.productLineId) };
+
+  const savedScanPL = Number(app.settingsCfg.posScanPL) || 1;
+  app.scanProductLineId = PRODUCT_LINE_CONFIGS[savedScanPL]?.qlProductLineId != null
+    ? savedScanPL
+    : (PRODUCT_LINE_CONFIGS[app.productLineId]?.qlProductLineId != null ? app.productLineId : 1);
+
   syncProductLineUI(app.activeConfig, app.productLineId);
   setSheetConfig(app.settingsCfg.posSheetId, app.settingsCfg.posSheetTab);
 
@@ -397,6 +489,7 @@ initHistoryModal(
   initSettingsUI();
 
   loadScryfallSets();
+  loadCatalogSets();
 
   const [tcgpOk] = await Promise.all([
     checkSession(),
@@ -406,8 +499,15 @@ initHistoryModal(
 
   if (tcgpOk) {
     loadInventory();
-    hydrateProductLineMetadata(app.productLineId).then(({ variants }) => {
-      app.batchOptions = variants ? buildBatchOptions(variants) : (app.productLineId === 1 ? MTG_DEFAULT_OPTIONS : []);
+    if (!window.__POS_TEST_MODE) {
+      refreshUnshippedOrders().catch(() => {});
+      startOrdersPolling();
+    }
+    const hydrateTargetId = app.productLineId > 0 ? app.productLineId : app.scanProductLineId;
+    hydrateProductLineMetadata(hydrateTargetId).then(({ variants }) => {
+      app.batchOptions = variants
+        ? buildBatchOptions(variants)
+        : (app.scanProductLineId === 1 ? MTG_DEFAULT_OPTIONS : []);
       if (app.activeConfig.showFoilSelect !== false && [...el.manualFoil.options].some(o => o.value === savedFoil)) {
         el.manualFoil.value = savedFoil;
       }
@@ -415,7 +515,7 @@ initHistoryModal(
         el.manualCond.value = app.settingsCfg.posDefaultCond;
       }
     }).catch(() => {
-      app.batchOptions = app.productLineId === 1 ? MTG_DEFAULT_OPTIONS : [];
+      app.batchOptions = app.scanProductLineId === 1 ? MTG_DEFAULT_OPTIONS : [];
     });
   } else {
     app.batchOptions = MTG_DEFAULT_OPTIONS;
@@ -456,5 +556,8 @@ if (window.__POS_TEST_MODE) {
     get updateTotals()                   { return updateTotals; },
     get FOIL_TYPES()                     { return app.foilTypes; },
     get CONDITIONS()                     { return app.conditions; },
+    get buildStockAdjustmentCSV()        { return buildStockAdjustmentCSV; },
+    get getOrderConflict()               { return getOrderConflict; },
+    get unshippedOrders()                { return app.unshippedOrders; },
   };
 }

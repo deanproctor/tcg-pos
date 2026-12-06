@@ -8,7 +8,7 @@ import {
   flushProductIdCache, getProductIdCache,
 } from "../api/httpHelpers.js";
 import { downloadLiveExportCSV, parseLiveExportCSV } from "../api/pricingApi.js";
-import { searchMpCatalog, getMpSetSlug, fetchMpSellerSetSlugs } from "../api/qlApi.js";
+import { searchMpCatalog, getMpSetSlug, fetchMpSellerSetSlugs, fetchMpCategorySets } from "../api/qlApi.js";
 import { fetchScryfallSets } from "../api/scryfallApi.js";
 import {
   app, state, el, hooks, PRODUCT_LINE_CONFIGS,
@@ -118,9 +118,16 @@ export function enrichInventoryWithSetCodes() {
 
   for (const entries of app.inventory.nameIndex.values()) {
     for (const e of entries) {
-      if (e.productLine && e.productLine.toLowerCase() !== "magic") continue;
-      if (!e._setCode && e.setName) {
-        e._setCode = resolveCode(e.setName);
+      if (!e._setCode) {
+        if (!e.productLine || e.productLine.toLowerCase() === "magic") {
+          if (e.setName) e._setCode = resolveCode(e.setName);
+        } else {
+          const fromCat = e.setName ? app.catalogSetCodeByName.get(e.setName.toLowerCase()) : "";
+          const fromNum = (e.number && e.number.includes("-"))
+            ? e.number.slice(0, e.number.lastIndexOf("-")).toUpperCase()
+            : "";
+          e._setCode = fromCat || fromNum || "";
+        }
       }
     }
   }
@@ -139,6 +146,35 @@ export async function loadScryfallSets() {
   } catch (e) {
     console.warn("[POS] Scryfall sets load failed:", e.message);
   }
+}
+
+/**
+ * Pre-populates live TCGplayer set codes & names for non-MTG product lines
+ * (Pokémon, One Piece, Riftbound) so the Set Code typeahead works immediately
+ * even for sets not yet in local inventory.
+ */
+export async function loadCatalogSets() {
+  const nonMtg = Object.entries(PRODUCT_LINE_CONFIGS)
+    .map(([id, cfg]) => ({ plId: Number(id), cfg }))
+    .filter(({ plId, cfg }) => plId !== 1 && cfg.categoryId > 0);
+
+  await Promise.all(nonMtg.map(async ({ plId, cfg }) => {
+    try {
+      const sets = await fetchMpCategorySets(cfg.categoryId);
+      if (!sets.length) return;
+      app.catalogSetsByPl.set(plId, sets);
+      for (const s of sets) {
+        if (s.code && s.name) {
+          app.catalogSetNameByCode.set(`${plId}|${s.code}`, s.name);
+          if (!app.catalogSetNameByCode.has(s.code)) app.catalogSetNameByCode.set(s.code, s.name);
+          app.catalogSetCodeByName.set(s.name.toLowerCase(), s.code);
+        }
+      }
+    } catch { /* ignore per-line set fetch failure */ }
+  }));
+
+  enrichInventoryWithSetCodes();
+  initSetTypeahead();
 }
 
 /* ── Persistent productId cache stamping & delta sync ───────────── */
@@ -534,7 +570,15 @@ export async function loadInventory() {
           sampleMisses: cacheStats.sampleMisses,
         });
       }
-      el.inventoryStatus.textContent = `Inventory: ${(app.inventory.skuCount ?? app.inventory.size).toLocaleString()} SKUs loaded`;
+      const skuCount        = app.inventory.skuCount ?? app.inventory.size;
+      const inStockSkuCount = app.inventory.inStockSkuCount ?? skuCount;
+      const totalCards      = app.inventory.totalCards ?? 0;
+      const excludedZero    = app.inventory.zeroQtyExcluded ?? 0;
+      el.inventoryStatus.textContent =
+        `Inventory: ${inStockSkuCount.toLocaleString()} SKUs · ${totalCards.toLocaleString()} cards in stock`;
+      el.inventoryStatus.title = excludedZero > 0
+        ? `${inStockSkuCount.toLocaleString()} in-stock SKUs (${excludedZero.toLocaleString()} zero-qty SKUs excluded)`
+        : `${inStockSkuCount.toLocaleString()} in-stock SKUs`;
       initCardNameTypeahead();
       initSetTypeahead();
       renderCart();
@@ -548,7 +592,7 @@ export async function loadInventory() {
       if (cacheStats.missedInStock > 0 && app.settingsCfg.posSellerKey && !window.__POS_TEST_MODE) {
         syncMissingInventoryImages({ background: true }).catch(() => {});
       }
-      return { ok: true, skuCount: app.inventory.skuCount ?? app.inventory.size };
+      return { ok: true, skuCount, inStockSkuCount, totalCards };
     } catch (e) {
       console.warn("[POS] Inventory load failed:", e.message);
       if (e.message === "SessionExpired") {

@@ -22,17 +22,17 @@ class TestProductLine(POSFunctionalTestBase):
         d = s.js("getComputedStyle(document.getElementById('manual-set-wrap')).display")
         run._assert("productline", "Set code VISIBLE for PKM (id=3)", d != "none", f"display={d}")
 
-    def test_productline__setcode_hidden_for_one(self, s, run):
+    def test_productline__setcode_visible_for_one(self, s, run):
         s.js("window.__posTest.switchProductLine(4)")
         time.sleep(0.8)
         d = s.js("getComputedStyle(document.getElementById('manual-set-wrap')).display")
-        run._assert("productline", "Set code HIDDEN for ONE (id=4)", d == "none", f"display={d}")
+        run._assert("productline", "Set code VISIBLE for ONE (id=4)", d != "none", f"display={d}")
 
-    def test_productline__setcode_hidden_for_rft(self, s, run):
+    def test_productline__setcode_visible_for_rft(self, s, run):
         s.js("window.__posTest.switchProductLine(89)")
         time.sleep(0.8)
         d = s.js("getComputedStyle(document.getElementById('manual-set-wrap')).display")
-        run._assert("productline", "Set code HIDDEN for RFT (id=89)", d == "none", f"display={d}")
+        run._assert("productline", "Set code VISIBLE for RFT (id=89)", d != "none", f"display={d}")
 
     def test_productline__pill_text_updates(self, s, run):
         """Active product line tab must reflect the active line."""
@@ -103,13 +103,13 @@ class TestProductLine(POSFunctionalTestBase):
         s.js("window.__posTest.switchProductLine(1)")
         time.sleep(0.5)
 
-    def test_productline__set_placeholder_updates_for_mtg_pkm(self, s, run):
-        """Set placeholder must update for lines where the set field is visible."""
-        for pid, expected_ph in [(1,"2XM"), (3,"SVI")]:
+    def test_productline__set_placeholder_updates_for_all_lines(self, s, run):
+        """Set placeholder must update for each product line."""
+        for pid, expected_ph in [(1,"2XM"), (3,"SVI"), (4,"OP01"), (89,"OGN")]:
             s.js(f"window.__posTest.switchProductLine({pid})")
             time.sleep(0.5)
             ph = s.js("document.getElementById('manual-set')?.placeholder || ''")
-            label = {1:"MTG",3:"PKM"}[pid]
+            label = {1:"MTG",3:"PKM",4:"ONE",89:"RFT"}[pid]
             run._assert("productline",
                         f"{label}: set placeholder correct",
                         str(ph) == expected_ph, f"got '{ph}', expected '{expected_ph}'")
@@ -124,7 +124,7 @@ class TestProductLine(POSFunctionalTestBase):
         self._clear_cart(s)
         s.js("window.__posTest.switchProductLine(1)")
         time.sleep(0.5)
-        expected_cycle = ["PKM", "ONE", "RFT", "MTG"]
+        expected_cycle = ["All", "PKM", "ONE", "RFT", "MTG"]
         for expected_label in expected_cycle:
             s.js(f"""
                 (function(){{

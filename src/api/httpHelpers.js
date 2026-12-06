@@ -234,10 +234,17 @@ export function numMatches(candidateNum, queryNum) {
   };
 
   if (qRaw.includes("/")) {
-    const qSlash = normSlash(qRaw);
-    const qBase  = normNum(qRaw.split("/")[0]);
+    const qSlash   = normSlash(qRaw);
+    const qLeft    = qRaw.split("/")[0];
+    const qBase    = normNum(qLeft);
+    const qDashIdx = qLeft.lastIndexOf("-");
+    const qBare    = qDashIdx >= 0 ? normNum(qLeft.slice(qDashIdx + 1)) : qBase;
     if (cRaw.includes("/")) return normSlash(cRaw) === qSlash;
-    return normNum(cRaw) === qBase;
+    const cDashIdx = cRaw.lastIndexOf("-");
+    const cSuffix  = cDashIdx >= 0 ? normNum(cRaw.slice(cDashIdx + 1)) : null;
+    return normNum(cRaw) === qBase
+        || (cSuffix !== null && cSuffix === qBare)
+        || (qDashIdx >= 0 && normNum(cRaw) === qBare);
   }
 
   const qDashIdx = qRaw.lastIndexOf("-");

@@ -5,9 +5,10 @@
 import { runDeductionPipeline } from "../api/pricingApi.js";
 import { deleteScanBatch } from "../api/qlApi.js";
 import { appendSaleToSheets } from "./sheetsIntegration.js";
-import { app, state, el, hooks, markSessionExpired, trapFocus, fmt } from "./posState.js";
+import { app, state, el, hooks, markSessionExpired, trapFocus, fmt, esc } from "./posState.js";
 import { resolvePrice, computeCartTotals, applyOptimisticInventoryDeduction } from "./pricing.js";
 import { renderCart, updateTotals } from "./cart.js";
+import { getCartOrderConflicts } from "./orderConflicts.js";
 
 let _checkoutTrapCleanup  = null;
 let _saleRecordedForModal = false;
@@ -136,7 +137,23 @@ export async function runCheckoutPipeline() {
       ? `Complete sale?\n\n${summaryParts.join("\n")}\n\nThis will deduct ${deductItems.length} SKU${deductItems.length === 1 ? "" : "s"} from your live TCGplayer inventory.`
       : `Complete sale?\n\n${summaryParts.join("\n")}\n\n(No in-stock items are listed in your TCGplayer inventory — no deduction will occur.)`;
 
-    const confirmed = await showConfirmModal(confirmMsg.replace(/\n\n/g, "<br><br>").replace(/\n/g, "<br>"));
+    const orderConflicts = getCartOrderConflicts();
+    const conflictWarningHtml = orderConflicts.length
+      ? `<div class="confirm-conflict-banner">
+           <strong>⚠ Unshipped Online Order Conflict</strong>
+           <div style="margin-top:4px;font-size:12px">
+             ${orderConflicts.map(({ row, pricing, conflict }) => {
+               const orders = conflict.orderNumbers.slice(0, 3).map(n => `#${esc(n)}`).join(", ");
+               const stockNote = pricing.stock != null ? ` (stock: ${pricing.stock})` : "";
+               return `<div>• <strong>${esc(row.name)}</strong> (${esc(row.condition)}): ${conflict.reservedQty} reserved${orders ? ` in ${orders}` : ""}${stockNote}</div>`;
+             }).join("")}
+           </div>
+         </div>`
+      : "";
+
+    const confirmed = await showConfirmModal(
+      conflictWarningHtml + confirmMsg.replace(/\n\n/g, "<br><br>").replace(/\n/g, "<br>")
+    );
     if (!confirmed) return;
 
     _saleRecordedForModal = false;

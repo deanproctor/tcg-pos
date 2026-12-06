@@ -99,7 +99,7 @@ export const PRODUCT_LINE_CONFIGS = {
       "Alternate Art":    { mult: 1.50, skuOff: 0 },
       "Jolly Roger Foil": { mult: 1.75, skuOff: 0 },
     },
-    showSetCode:       false,
+    showSetCode:       true,
     showFoilSelect:    false,
     productLineName:   "One Piece Card Game",
     categoryId:        68,
@@ -119,27 +119,65 @@ export const PRODUCT_LINE_CONFIGS = {
       "Showcase": { mult: 2.00, skuOff: 0 },
       "Rare":     { mult: 1.25, skuOff: 0 },
     },
-    showSetCode:       false,
+    showSetCode:       true,
     showFoilSelect:    false,
     productLineName:   "Riftbound League of Legends Trading Card Game",
     mpProductLineSlug: "riftbound-league-of-legends-trading-card-game",
     categoryId:        89,
-    setPlaceholder:    "",
+    setPlaceholder:    "OGN",
     numPlaceholder:    "045/298",
   },
 };
 
+export const SUPPORTED_MP_SLUGS = Object.values(PRODUCT_LINE_CONFIGS)
+  .map(c => c.mpProductLineSlug)
+  .filter(Boolean);
+
+export const SUPPORTED_PL_NAMES = Object.values(PRODUCT_LINE_CONFIGS)
+  .map(c => c.productLineName)
+  .filter(Boolean);
+
+/** Unified "All Products" search config (productLineId = 0, scoped to supported games). */
+export const ALL_PRODUCTS_CONFIG = {
+  label:             "ALL",
+  qlProductLineId:   null,
+  fallback:          placeholderSvgDataUri("TCG"),
+  overridePrintings: false,
+  printingConfig:    { "Normal": { mult: 1.00, skuOff: 0 } },
+  showSetCode:       true,
+  showFoilSelect:    true,
+  productLineName:   "",
+  mpProductLineSlug: SUPPORTED_MP_SLUGS,
+  categoryId:        0,
+  setPlaceholder:    "Set",
+  numPlaceholder:    "125/192",
+};
+
+export function getProductLineConfigById(plId) {
+  const id = Number(plId);
+  if (id === 0) return ALL_PRODUCTS_CONFIG;
+  return PRODUCT_LINE_CONFIGS[id] || ALL_PRODUCTS_CONFIG;
+}
+
 export const SETTINGS_DEFAULTS = {
-  posTheme:            "light",
-  posScannerCollapsed: false,
-  posSheetId:          "135zI2id5QMKjwcY_UiB9h2D7AKC960VaaLRtihCmi9w",
-  posSheetTab:         "Sheet1",
-  posTaxRate:          7,
-  posDefaultCond:      "",
-  posDefaultFoil:      { "1": "", "3": "", "4": "", "89": "" },
-  posDefaultPL:        1,
-  posHistPageSize:     10,
-  posSellerKey:        "",
+  posTheme:                "light",
+  posScannerCollapsed:     false,
+  posSheetId:              "135zI2id5QMKjwcY_UiB9h2D7AKC960VaaLRtihCmi9w",
+  posSheetTab:             "Sheet1",
+  posTaxRate:              7,
+  posDefaultCond:          "",
+  posDefaultFoil:          { "0": "", "1": "", "3": "", "4": "", "89": "" },
+  posDefaultPL:            0,
+  posScanPL:               1,
+  posHistPageSize:         10,
+  posSellerKey:            "",
+  posRepriceCost:          0.55,
+  posRepriceProfit:        0.40,
+  posRepriceShipping:      0.82,
+  posRepriceBuyerShipping: 1.22,
+  posRepriceCategory:      "",
+  posRepriceMinPrice:      0.15,
+  posRepriceMaxReduction:  "",
   posFoilMults: {
     "1":  { "Foil": 1.38, "Nontraditional Foil": 1.38, "Etched Foil": 1.38 },
     "3":  { "Reverse Holofoil": 1.50, "Holofoil": 1.75 },
@@ -165,24 +203,29 @@ export const foilTypesByPl = new Map(
 
 /** Mutable runtime state shared across UI modules. */
 export const app = {
-  nextRowId:       1,
-  sessionOk:       false,
-  sheetsOk:        false,
-  productLineId:   1,
-  activeConfig:    PRODUCT_LINE_CONFIGS[1],
-  conditions:      makeSeedConditions(),
-  foilTypes:       { ...PRODUCT_LINE_CONFIGS[1].printingConfig },
-  batchOptions:    [],
-  pendingBatchIds: [],
-  searchSeq:       0,
-  isCheckingOut:   false,
-  lastCsv:         "",
-  inventory:       new Map(),
-  priceCache:      new Map(),
-  scryfallSets:    [],
-  setCodeByName:   new Map(),
-  setNameByCode:   new Map(),
-  settingsCfg:     { ...SETTINGS_DEFAULTS },
+  nextRowId:         1,
+  sessionOk:         false,
+  sheetsOk:          false,
+  productLineId:     0,
+  activeConfig:      ALL_PRODUCTS_CONFIG,
+  scanProductLineId: 1,
+  conditions:        makeSeedConditions(),
+  foilTypes:         { ...ALL_PRODUCTS_CONFIG.printingConfig },
+  batchOptions:      [],
+  pendingBatchIds:   [],
+  searchSeq:         0,
+  isCheckingOut:     false,
+  lastCsv:           "",
+  inventory:         new Map(),
+  priceCache:        new Map(),
+  scryfallSets:         [],
+  setCodeByName:        new Map(),
+  setNameByCode:        new Map(),
+  catalogSetsByPl:      new Map(),
+  catalogSetNameByCode: new Map(),
+  catalogSetCodeByName: new Map(),
+  settingsCfg:          { ...SETTINGS_DEFAULTS },
+  unshippedOrders:   null,
 };
 
 export const state = {
@@ -202,11 +245,18 @@ export const hooks = {
   openVerifyModal:        () => {},
   onMetadataChanged:      () => {},
   switchProductLine:      () => {},
+  switchScanProductLine:  () => {},
   loadInventory:          () => {},
   markSessionExpired:     () => {},
   markSheetsDisconnected: () => {},
   markSheetsConnected:    () => {},
   checkSheetsConnection:  () => {},
+  rerenderSearchTray:     () => {},
+  openPriceCheckModal:    () => {},
+  refreshOpenPriceCheck:  () => {},
+  openStockAdjustModal:   () => {},
+  openSettingsTab:        () => {},
+  openRepriceModal:       () => {},
 };
 
 /* ── DOM references ─────────────────────────────────────────────── */
@@ -218,6 +268,7 @@ export const el = {
   toggleScannerBtn:     $("toggle-scanner-btn"),
   collapseScannerBtn:   $("collapse-scanner-btn"),
   scannerUnsupported:   $("scanner-unsupported-banner"),
+  scannerPlTabs:        $("scanner-pl-tabs"),
   plQuickTabs:          $("pl-quick-tabs"),
   connectionGateModal:  $("connection-gate-modal"),
   gateTcgpCard:         $("gate-tcgp-card"),
@@ -293,7 +344,6 @@ export const el = {
   confirmCancelBtn:     $("confirm-cancel-btn"),
   confirmProceedBtn:    $("confirm-proceed-btn"),
   manualSetWrap:        $("manual-set-wrap"),
-  btnTokenToggle:       $("btn-token-toggle"),
   btnInStockToggle:     $("btn-instock-toggle"),
   verifySetWrap:        $("verify-set-wrap"),
   clearCartBtn:         $("clear-cart-btn"),
@@ -301,6 +351,7 @@ export const el = {
   settingsPane:         $("settings-pane"),
   settingsOverlay:      $("settings-overlay"),
   closeSettingsBtn:     $("close-settings-btn"),
+  settingsNav:          $("settings-nav"),
   themeDarkBtn:         $("theme-dark-btn"),
   themeLightBtn:        $("theme-light-btn"),
   settingsDefaultPL:    $("settings-default-pl"),
@@ -318,50 +369,183 @@ export const el = {
   settingsSellerKey:    $("settings-seller-key"),
   settingsMultsCont:    $("settings-mults-container"),
   settingsHistPageSize: $("settings-hist-page-size"),
+  // Reprice settings inputs
+  settingsRepriceCost:      $("settings-reprice-cost"),
+  settingsRepriceProfit:    $("settings-reprice-profit"),
+  settingsRepriceShipping:  $("settings-reprice-shipping"),
+  settingsRepriceBuyerShip: $("settings-reprice-buyer-shipping"),
+  settingsRepriceCategory:  $("settings-reprice-category"),
+  settingsRepriceMinPrice:  $("settings-reprice-min-price"),
+  settingsRepriceMaxRed:    $("settings-reprice-max-reduction"),
+  settingsRepriceReset:     $("settings-reprice-reset"),
+  settingsRepriceOpenBtn:   $("settings-reprice-open-btn"),
+  // Reprice modal
+  repriceBtn:               $("reprice-btn"),
+  repriceModal:             $("reprice-modal"),
+  closeRepriceBtn:          $("close-reprice-btn"),
+  repriceConfigSummary:     $("reprice-config-summary"),
+  repriceEditSettingsBtn:   $("reprice-edit-settings-btn"),
+  repriceRunBtn:            $("reprice-run-btn"),
+  repriceStatus:            $("reprice-status"),
+  repriceError:             $("reprice-error"),
+  repriceKpis:              $("reprice-kpis"),
+  repriceFilterInput:       $("reprice-filter-input"),
+  repriceTableWrap:         $("reprice-table-wrap"),
+  repriceDownloadBtn:       $("reprice-download-btn"),
+  repriceVelocityBtn:       $("reprice-velocity-btn"),
+  repriceApplyBtn:          $("reprice-apply-btn"),
+  // Online Orders conflict modal & header pill
+  ordersPill:           $("orders-pill"),
+  ordersPillText:       $("orders-pill-text"),
+  ordersModal:          $("orders-modal"),
+  closeOrdersBtn:       $("close-orders-btn"),
+  ordersRefreshBtn:     $("orders-refresh-btn"),
+  ordersModalStatus:    $("orders-modal-status"),
+  ordersModalList:      $("orders-modal-list"),
+  // Quick Price-Check modal
+  priceCheckBtn:        $("price-check-btn"),
+  priceCheckModal:      $("price-check-modal"),
+  closePriceCheckBtn:   $("close-price-check-btn"),
+  pcPlBadge:            $("pc-pl-badge"),
+  pcForm:               $("pc-form"),
+  pcSetWrap:            $("pc-set-wrap"),
+  pcSet:                $("pc-set"),
+  pcNum:                $("pc-num"),
+  pcName:               $("pc-name"),
+  pcClearBtn:           $("pc-clear-btn"),
+  pcStatus:             $("pc-status"),
+  pcResultsList:        $("pc-results-list"),
+  pcDetail:             $("pc-detail"),
+  // Inline Stock Adjustment modal
+  stockAdjustModal:     $("stock-adjust-modal"),
+  saCloseBtn:           $("sa-close-btn"),
+  saCardSummary:        $("sa-card-summary"),
+  saTabAdjust:          $("sa-tab-adjust"),
+  saTabRecond:          $("sa-tab-recond"),
+  saAdjustPanel:        $("sa-adjust-panel"),
+  saRecondPanel:        $("sa-recond-panel"),
+  saActualQty:          $("sa-actual-qty"),
+  saQuickZero:          $("sa-quick-zero"),
+  saQuickDec:           $("sa-quick-dec"),
+  saQuickInc:           $("sa-quick-inc"),
+  saPrice:              $("sa-price"),
+  saMoveQty:            $("sa-move-qty"),
+  saTargetCond:         $("sa-target-cond"),
+  saTargetPrice:        $("sa-target-price"),
+  saTargetHint:         $("sa-target-hint"),
+  saPreview:            $("sa-preview"),
+  saStatus:             $("sa-status"),
+  saError:              $("sa-error"),
+  saCsvWrap:            $("sa-csv-wrap"),
+  saCsvPreview:         $("sa-csv-preview"),
+  saCopyCsvBtn:         $("sa-copy-csv-btn"),
+  saSubmitBtn:          $("sa-submit-btn"),
+  // Keyboard Shortcuts Help modal
+  helpBtn:              $("help-btn"),
+  helpModal:            $("help-modal"),
+  closeHelpBtn:         $("close-help-btn"),
 };
 
 /* ── Product-line resolution & dynamic metadata merging ─────────── */
 
+export function resolveProductLineIdFromName(nameOrSlug) {
+  const low = String(nameOrSlug || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase();
+  if (!low) return 0;
+  for (const [idStr, cfg] of Object.entries(PRODUCT_LINE_CONFIGS)) {
+    const plName = cfg.productLineName.toLowerCase();
+    const plSlug = cfg.mpProductLineSlug.toLowerCase();
+    if (low === plName || low === plSlug) return Number(idStr);
+  }
+  if (low.startsWith("magic"))     return 1;
+  if (low.startsWith("pokemon"))   return 3;
+  if (low.startsWith("one piece")) return 4;
+  if (low.startsWith("riftbound")) return 89;
+  return 0;
+}
+
+export function getProductLineBadgeLabel(item) {
+  const plId = getRowProductLineId(item);
+  if (plId && PRODUCT_LINE_CONFIGS[plId]) return PRODUCT_LINE_CONFIGS[plId].label;
+  const raw = String(item?.productLine || "").trim();
+  if (!raw) return "TCG";
+  const words = raw.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) return words.map(w => w[0]).join("").toUpperCase().slice(0, 4);
+  return raw.slice(0, 4).toUpperCase();
+}
+
+export function productLineColorClass(itemOrPlId) {
+  const id = (itemOrPlId && typeof itemOrPlId === "object")
+    ? getRowProductLineId(itemOrPlId)
+    : Number(itemOrPlId);
+  if (id === 1)  return "pl--mtg";
+  if (id === 3)  return "pl--pkm";
+  if (id === 4)  return "pl--one";
+  if (id === 89) return "pl--rft";
+  if (id === 0)  return "pl--all";
+  return "pl--other";
+}
+
+export function renderProductLineBadge(item) {
+  return `<span class="pl-badge ${productLineColorClass(item)}">${esc(getProductLineBadgeLabel(item))}</span>`;
+}
+
 export function getRowProductLineConfig(item) {
-  if (item?.productLineId != null && PRODUCT_LINE_CONFIGS[item.productLineId]) {
-    return PRODUCT_LINE_CONFIGS[item.productLineId];
+  const id = getRowProductLineId(item);
+  if (id > 0 && PRODUCT_LINE_CONFIGS[id]) return PRODUCT_LINE_CONFIGS[id];
+  if (app.productLineId > 0 && PRODUCT_LINE_CONFIGS[app.productLineId]) {
+    return PRODUCT_LINE_CONFIGS[app.productLineId];
   }
-  if (item?.productLine) {
-    const low = String(item.productLine).trim().toLowerCase();
-    for (const cfg of Object.values(PRODUCT_LINE_CONFIGS)) {
-      if (cfg.productLineName.toLowerCase() === low) return cfg;
-    }
-  }
-  return app.activeConfig;
+  return ALL_PRODUCTS_CONFIG;
 }
 
 export function getRowProductLineId(item) {
-  if (item?.productLineId != null && PRODUCT_LINE_CONFIGS[item.productLineId]) {
-    return Number(item.productLineId);
-  }
-  if (item?.productLine) {
-    const low = String(item.productLine).trim().toLowerCase();
+  const id = Number(item?.productLineId);
+  if (id > 0 && PRODUCT_LINE_CONFIGS[id]) return id;
+  const bySlug = resolveProductLineIdFromName(item?.productLineUrlName);
+  if (bySlug > 0) return bySlug;
+  const byName = resolveProductLineIdFromName(item?.productLine);
+  if (byName > 0) return byName;
+  const catId = Number(item?.categoryId);
+  if (catId > 0) {
     for (const [idStr, cfg] of Object.entries(PRODUCT_LINE_CONFIGS)) {
-      if (cfg.productLineName.toLowerCase() === low) return Number(idStr);
+      if (cfg.categoryId === catId) return Number(idStr);
     }
   }
-  return app.productLineId;
+  return app.productLineId > 0 ? app.productLineId : 0;
 }
 
 export function getConditionsForProductLine(plId) {
-  if (plId != null) {
-    const id = Number(plId);
-    if (conditionsByPl.has(id)) return conditionsByPl.get(id);
+  const id = plId != null ? Number(plId) : app.productLineId;
+  if (id === 0) {
+    const merged = makeSeedConditions();
+    for (const map of conditionsByPl.values()) {
+      for (const [k, v] of Object.entries(map)) {
+        if (!(k in merged)) merged[k] = v;
+      }
+    }
+    return merged;
   }
+  if (conditionsByPl.has(id)) return conditionsByPl.get(id);
   return app.conditions;
 }
 
 export function getFoilTypesForProductLine(plId) {
-  if (plId != null) {
-    const id = Number(plId);
-    if (foilTypesByPl.has(id)) return foilTypesByPl.get(id);
-    if (PRODUCT_LINE_CONFIGS[id]?.printingConfig) return PRODUCT_LINE_CONFIGS[id].printingConfig;
+  const id = plId != null ? Number(plId) : app.productLineId;
+  if (id === 0) {
+    const merged = { "Normal": { mult: 1.00, skuOff: 0 } };
+    for (const map of foilTypesByPl.values()) {
+      for (const [k, v] of Object.entries(map)) {
+        if (!(k in merged)) merged[k] = v;
+      }
+    }
+    return merged;
   }
+  if (foilTypesByPl.has(id)) return foilTypesByPl.get(id);
+  if (PRODUCT_LINE_CONFIGS[id]?.printingConfig) return PRODUCT_LINE_CONFIGS[id].printingConfig;
   return app.foilTypes;
 }
 
@@ -385,7 +569,9 @@ export function mergeProductLineMetadata(plId, { conditions = [], printings = []
     }
     conditionsByPl.set(id, condMap);
     if (newlyAdded.length) registerBaseConditions(newlyAdded);
-    if (id === app.productLineId) app.conditions = { ...condMap };
+    if (id === app.productLineId || app.productLineId === 0) {
+      app.conditions = { ...getConditionsForProductLine(app.productLineId) };
+    }
   }
 
   if (printings.length) {
@@ -405,7 +591,9 @@ export function mergeProductLineMetadata(plId, { conditions = [], printings = []
       }
     }
     foilTypesByPl.set(id, foilMap);
-    if (id === app.productLineId) app.foilTypes = { ...foilMap };
+    if (id === app.productLineId || app.productLineId === 0) {
+      app.foilTypes = { ...getFoilTypesForProductLine(app.productLineId) };
+    }
   }
 
   if (condChanged || foilChanged) {

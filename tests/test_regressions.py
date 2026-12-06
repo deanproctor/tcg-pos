@@ -117,10 +117,10 @@ class TestRegressions(POSFunctionalTestBase):
                     cfg["mtg"] is True, str(cfg["mtg"]))
         run._assert("regressions", "Fix 7 — PKM showSetCode === true",
                     cfg["pkm"] is True, str(cfg["pkm"]))
-        run._assert("regressions", "Fix 7 — ONE showSetCode === false",
-                    cfg["one"] is False, str(cfg["one"]))
-        run._assert("regressions", "Fix 7 — RFT showSetCode === false",
-                    cfg["rft"] is False, str(cfg["rft"]))
+        run._assert("regressions", "Fix 7 — ONE showSetCode === true",
+                    cfg["one"] is True, str(cfg["one"]))
+        run._assert("regressions", "Fix 7 — RFT showSetCode === true",
+                    cfg["rft"] is True, str(cfg["rft"]))
 
     def test_regressions__fix9_bom_parsing(self, s, run):
         """Fix 9: parseLiveExportCSV must strip a leading UTF-8 BOM."""
@@ -393,8 +393,8 @@ class TestRegressions(POSFunctionalTestBase):
                 try {
                     // 1. inStockOnly=false must omit sellerKey & allow out-of-stock
                     await p.fetchCatalogResults({
-                        setCode: '', cardNum: '', cardName: 'Black Lotus',
-                        searchName: 'Black Lotus', sfSetName: '', isToken: false,
+                        setCode: '', cardNum: '',
+                        searchName: 'Black Lotus', sfSetName: '',
                         inStockOnly: false, mpSlug: 'magic', sellerKey: 'f25b4f42',
                         mySeq: p._searchSeq,
                     });
@@ -407,8 +407,8 @@ class TestRegressions(POSFunctionalTestBase):
                         p.inventory.set('__dummy__', { qty: 1, price: 1, skuId: 1 });
                     }
                     await p.fetchCatalogResults({
-                        setCode: 'TRK', cardNum: '224', cardName: '',
-                        searchName: '', sfSetName: '', isToken: false,
+                        setCode: 'TRK', cardNum: '224',
+                        searchName: '', sfSetName: '',
                         inStockOnly: true, mpSlug: 'magic', sellerKey: 'f25b4f42',
                         mySeq: p._searchSeq,
                     });

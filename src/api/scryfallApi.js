@@ -4,7 +4,7 @@
  * All outbound requests pass through `scryfallLimiter` (sequential, ≥110 ms
  * spacing) in strict accordance with Scryfall's 50–100 ms / ≤10 req/s policy.
  */
-import { fetchWithRetry, scryfallLimiter } from "./httpHelpers.js";
+import { fetchWithRetry, scryfallLimiter, stripLeadingZeros } from "./httpHelpers.js";
 
 let _setsCache = null;
 let _setsPromise = null;
@@ -16,8 +16,11 @@ const _setNameByCodeCache = new Map();
  */
 export async function scryfallCardLookup(setCode, collectorNumber, { signal = null } = {}) {
   if (!setCode || !collectorNumber) return null;
-  const set = setCode.toLowerCase().trim();
-  const num = collectorNumber.toString().trim();
+  const set    = setCode.toLowerCase().trim();
+  const rawNum = collectorNumber.toString().trim();
+  // Strip modern printed "/total" denominator (e.g., "0125/0281" → "125") for Scryfall URLs
+  const base   = rawNum.includes("/") ? rawNum.split("/")[0].trim() : rawNum;
+  const num    = stripLeadingZeros(base) || base;
   try {
     const r = await fetchWithRetry(
       `https://api.scryfall.com/cards/${encodeURIComponent(set)}/${encodeURIComponent(num)}`,

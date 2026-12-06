@@ -135,6 +135,9 @@ export function parseLiveExportCSV(csvText) {
   if (lines.length < 2) {
     const empty = new Map();
     empty.skuCount = 0;
+    empty.inStockSkuCount = 0;
+    empty.totalCards = 0;
+    empty.zeroQtyExcluded = 0;
     empty.conditionsByProductLine = new Map();
     empty.printingsByProductLine  = new Map();
     empty.setsByProductLine       = new Map();
@@ -163,6 +166,9 @@ export function parseLiveExportCSV(csvText) {
     console.warn("[POS] Live Export CSV header not recognised:", headers.slice(0, 5));
     const empty = new Map();
     empty.skuCount = 0;
+    empty.inStockSkuCount = 0;
+    empty.totalCards = 0;
+    empty.zeroQtyExcluded = 0;
     empty.conditionsByProductLine = new Map();
     empty.printingsByProductLine  = new Map();
     empty.setsByProductLine       = new Map();
@@ -189,6 +195,9 @@ export function parseLiveExportCSV(csvText) {
     s.add(val);
   };
 
+  const hasQtyCol = iQty >= 0 || iQtyFallback >= 0;
+  let zeroQtyExcluded = 0;
+
   for (let n = 1; n < lines.length; n++) {
     const cols = splitCsvRow(lines[n]);
     const id = (cols[iId] ?? "").trim();
@@ -199,6 +208,11 @@ export function parseLiveExportCSV(csvText) {
       : iQtyFallback >= 0
         ? (parseInt(cols[iQtyFallback], 10) || 0)
         : 0;
+    // Exclude 0-quantity historical SKUs so stale custom pricing never pollutes search/typeahead
+    if (hasQtyCol && qty <= 0) {
+      zeroQtyExcluded++;
+      continue;
+    }
     const price = iPrice >= 0 ? (parseFloat(cols[iPrice]) || 0) : 0;
     seenSkus.add(id);
 
@@ -257,9 +271,22 @@ export function parseLiveExportCSV(csvText) {
     map.set(id, entry);
   }
 
-  map.nameIndex = nameIndex;
-  map.numIndex  = numIndex;
-  map.skuCount  = seenSkus.size;
+  let inStockSkuCount = 0;
+  let totalCards = 0;
+  for (const id of seenSkus) {
+    const q = Math.max(0, map.get(id)?.qty || 0);
+    if (q > 0) {
+      inStockSkuCount++;
+      totalCards += q;
+    }
+  }
+
+  map.nameIndex       = nameIndex;
+  map.numIndex        = numIndex;
+  map.skuCount        = seenSkus.size;
+  map.inStockSkuCount = inStockSkuCount;
+  map.totalCards      = totalCards;
+  map.zeroQtyExcluded = zeroQtyExcluded;
   map.conditionsByProductLine = conditionsByProductLine;
   map.printingsByProductLine  = printingsByProductLine;
   map.setsByProductLine       = setsByProductLine;
@@ -273,7 +300,7 @@ export function parseLiveExportCSV(csvText) {
  * A result must satisfy ALL supplied criteria (AND, not OR).
  */
 export function searchInventoryMap(
-  invMap, cardNum = "", cardName = "", setCode = "", isToken = false,
+  invMap, cardNum = "", cardName = "", setCode = "",
   productLineName = "", conditionFilter = "", foilTypeFilter = "",
   setCodeFilter = "", includeZeroQty = false
 ) {
@@ -281,7 +308,19 @@ export function searchInventoryMap(
   const nameQ    = cardName.trim().toLowerCase();
   const setQ     = setCode.trim().toLowerCase();       // full set-name substring filter
   const setCodeQ = setCodeFilter.trim().toUpperCase(); // exact set-code filter ("LTC")
-  const plQ      = productLineName.trim().toLowerCase();
+  const plSet    = Array.isArray(productLineName)
+    ? new Set(productLineName.map(s => String(s || "").trim().toLowerCase()).filter(Boolean))
+    : null;
+  const plQ      = (!plSet && typeof productLineName === "string")
+    ? productLineName.trim().toLowerCase()
+    : "";
+  const matchesPl = pl => {
+    if (!pl) return true;
+    const low = pl.toLowerCase();
+    if (plSet && plSet.size) return plSet.has(low);
+    if (plQ) return low === plQ;
+    return true;
+  };
   const condQ    = conditionFilter.trim().toLowerCase();
   const foilQ    = foilTypeFilter.trim().toLowerCase();
   if (!numQ && !nameQ && !condQ && !foilQ && !setQ && !setCodeQ) return [];
@@ -331,10 +370,9 @@ export function searchInventoryMap(
   const seen = new Map();
   for (const val of candidates) {
     if (!includeZeroQty && val.qty <= 0) continue;
-    if (plQ && val.productLine && val.productLine.toLowerCase() !== plQ) continue;
+    if (!matchesPl(val.productLine)) continue;
     if (numQ && !numMatches(val.number, numQ)) continue;
     if (nameQ && !val.cardName.toLowerCase().includes(nameQ)) continue;
-    if (isToken && !val.cardName.toLowerCase().includes("token")) continue;
 
     if (setCodeQ || setQ) {
       const codeOk = setCodeQ && (
@@ -358,14 +396,12 @@ export function searchInventoryMap(
     }
   }
 
-  if (plQ && candidates.length > 0 && seen.size === 0) {
-    const anyPassPL = candidates.some(
-      c => !c.productLine || c.productLine.toLowerCase() === plQ
-    );
+  if ((plQ || plSet?.size) && candidates.length > 0 && seen.size === 0) {
+    const anyPassPL = candidates.some(c => matchesPl(c.productLine));
     if (!anyPassPL) {
       const sample = candidates[0]?.productLine ?? "(none)";
       console.warn(
-        `[searchInventoryMap] Product-line filter "${plQ}" matched nothing.` +
+        `[searchInventoryMap] Product-line filter "${plQ || [...plSet].join(", ")}" matched nothing.` +
         ` CSV sample value: "${sample}". Check PRODUCT_LINE_CONFIGS.productLineName.`
       );
     }
@@ -607,4 +643,160 @@ export async function runDeductionPipeline(cartItems, onStep = () => {}) {
   }
 
   return { csv, rows, stagedPricingUploadId: StagedPricingUploadId, moveResult, moveToLiveFailed, clamped };
+}
+
+/**
+ * Builds an arbitrary signed-delta Pricing CSV for inline stock corrections
+ * (ghost inventory removal, found copies, or atomic condition re-grading).
+ *
+ * Each entry in `adjustments` is `{ sku, deltaQty, price }` where `deltaQty`
+ * is a non-zero integer (negative to deduct, positive to add).
+ */
+export function buildStockAdjustmentCSV(adjustments) {
+  const aggMap = new Map();
+  for (const adj of adjustments || []) {
+    const skuNum = Math.round(Number(adj.sku));
+    const delta  = Math.trunc(Number(adj.deltaQty));
+    if (!skuNum || skuNum <= 0 || !delta) continue;
+    const key   = String(skuNum);
+    const price = Math.max(0.01, Number(adj.price) || 0.01);
+    if (aggMap.has(key)) {
+      const prev = aggMap.get(key);
+      prev.qty += delta;
+      if (adj.price != null && Number(adj.price) > 0) prev.price = price;
+    } else {
+      aggMap.set(key, { sku: key, qty: delta, price });
+    }
+  }
+
+  const finalRows = new Map();
+  const lines = ["TCGplayer Id,Add to Quantity,TCG Marketplace Price"];
+  for (const [key, row] of aggMap) {
+    if (row.qty === 0) continue;
+    finalRows.set(key, row);
+    const sign = row.qty > 0 ? `+${row.qty}` : String(row.qty);
+    lines.push(`${row.sku},${sign},${row.price.toFixed(2)}`);
+  }
+  return { csv: lines.join("\n"), rows: finalRows };
+}
+
+/**
+ * Executes an inline stock correction through TCGplayer's Pricing Hub pipeline:
+ *   initializeImport → uploadImportRows → finalizeImport → moveToLive
+ *
+ * Returns: { csv, rows, stagedPricingUploadId, moveResult, moveToLiveFailed }
+ */
+export async function runStockAdjustmentPipeline(adjustments, onStep = () => {}) {
+  onStep(1, "running");
+  const { csv, rows } = buildStockAdjustmentCSV(adjustments);
+  onStep(1, "done", { csv, rows });
+
+  if (rows.size === 0) {
+    onStep(2, "done");
+    onStep(3, "done");
+    return { csv, rows, stagedPricingUploadId: null, moveResult: null, moveToLiveFailed: false };
+  }
+
+  onStep(2, "running");
+  const initRes = await initializeImport("pos_stock_adjust.csv");
+  const stagedPricingUploadId = initRes?.StagedPricingUploadId;
+  if (!stagedPricingUploadId) {
+    onStep(2, "error", initRes);
+    throw new Error("Failed to initialize staged pricing upload session.");
+  }
+
+  const payloadRows = [...rows.values()];
+  const uploadResult = await uploadImportRows(stagedPricingUploadId, payloadRows);
+  if (uploadResult?.Success === false || uploadResult?.success === false) {
+    onStep(2, "error", uploadResult);
+    throw new Error("Upload rows failed: " + JSON.stringify(uploadResult));
+  }
+
+  const finalizeResult = await finalizeImport(stagedPricingUploadId, payloadRows.length);
+  if (finalizeResult?.Success === false || finalizeResult?.success === false) {
+    onStep(2, "error", finalizeResult);
+    throw new Error("Finalize staged upload failed: " + JSON.stringify(finalizeResult));
+  }
+  onStep(2, "done");
+
+  onStep(3, "running");
+  let moveResult;
+  let moveToLiveFailed = false;
+  try {
+    moveResult = await moveToLive(stagedPricingUploadId);
+    if (moveResult?.Success === false || moveResult?.success === false) {
+      moveToLiveFailed = true;
+    }
+    onStep(3, "done");
+  } catch (e) {
+    if (e.message === "SessionExpired") throw e;
+    moveResult = { success: false, error: e.message };
+    moveToLiveFailed = true;
+    onStep(3, "done");
+  }
+
+  return { csv, rows, stagedPricingUploadId, moveResult, moveToLiveFailed };
+}
+
+/**
+ * Uploads price-only updates (AddToQuantity = 0, MyPrice = newPrice) for a batch
+ * of repriced SKUs through TCGplayer's Pricing Hub pipeline.
+ * Chunks uploads in batches of 400 rows so large inventories upload reliably.
+ *
+ * `priceChanges`: array of `{ sku, newPrice }`
+ * `onProgress({ phase, uploaded, total })`
+ */
+export async function runRepriceUploadPipeline(priceChanges, onProgress = () => {}) {
+  const dedup = new Map();
+  for (const item of priceChanges || []) {
+    const sku = Math.round(Number(item.sku));
+    const price = Math.max(0.01, Math.round((Number(item.newPrice) || 0) * 100) / 100);
+    if (sku > 0 && price > 0) dedup.set(String(sku), { sku: String(sku), qty: 0, price });
+  }
+
+  const allRows = [...dedup.values()];
+  if (!allRows.length) {
+    return { updatedCount: 0, stagedPricingUploadId: null, moveToLiveFailed: false };
+  }
+
+  onProgress({ phase: "init", uploaded: 0, total: allRows.length });
+  const initRes = await initializeImport("pos_reprice.csv");
+  const stagedPricingUploadId = initRes?.StagedPricingUploadId;
+  if (!stagedPricingUploadId) {
+    throw new Error("Failed to initialize staged pricing upload session.");
+  }
+
+  const CHUNK_SIZE = 400;
+  let uploaded = 0;
+  for (let start = 0; start < allRows.length; start += CHUNK_SIZE) {
+    const chunk = allRows.slice(start, start + CHUNK_SIZE);
+    onProgress({ phase: "uploading", uploaded, total: allRows.length });
+    // eslint-disable-next-line no-await-in-loop
+    const upRes = await uploadImportRows(stagedPricingUploadId, chunk);
+    if (upRes?.Success === false || upRes?.success === false) {
+      throw new Error("Upload price batch failed: " + JSON.stringify(upRes));
+    }
+    uploaded += chunk.length;
+  }
+
+  onProgress({ phase: "finalizing", uploaded: allRows.length, total: allRows.length });
+  const finRes = await finalizeImport(stagedPricingUploadId, allRows.length);
+  if (finRes?.Success === false || finRes?.success === false) {
+    throw new Error("Finalize staged reprice upload failed: " + JSON.stringify(finRes));
+  }
+
+  onProgress({ phase: "moving", uploaded: allRows.length, total: allRows.length });
+  let moveToLiveFailed = false;
+  try {
+    const moveRes = await moveToLive(stagedPricingUploadId);
+    if (moveRes?.Success === false || moveRes?.success === false) {
+      moveToLiveFailed = true;
+    }
+  } catch (e) {
+    if (e.message === "SessionExpired") throw e;
+    moveToLiveFailed = true;
+  }
+
+  onProgress({ phase: "done", uploaded: allRows.length, total: allRows.length });
+  return { updatedCount: allRows.length, stagedPricingUploadId, moveToLiveFailed };
 }

@@ -29,6 +29,63 @@ export function getMpSetSlug(displayName) {
   return _mpSetSlugCache.get(displayName);
 }
 
+const _mpCategorySetsCache = new Map();
+
+/**
+ * Fetches active set names, abbreviations (set codes), and URL slugs for a
+ * TCGplayer categoryId via mpapi.tcgplayer.com/v2/Catalog/SetNames.
+ * Session-memoised per categoryId.
+ */
+export function fetchMpCategorySets(categoryId, { signal = null } = {}) {
+  const cid = Number(categoryId);
+  if (!cid) return Promise.resolve([]);
+  if (_mpCategorySetsCache.has(cid)) return _mpCategorySetsCache.get(cid);
+
+  const promise = (async () => {
+    try {
+      const url = `https://mpapi.tcgplayer.com/v2/Catalog/SetNames?categoryId=${cid}&active=true&mpfev=5800`;
+      const r = await fetchWithRetry(
+        url,
+        { credentials: "include", headers: { "Accept": "application/json" } },
+        { timeoutMs: 12_000, maxRetries: 1, signal, limiter: mpSearchLimiter }
+      );
+      if (!r.ok) return null;
+      const data = await r.json();
+      const raw  = Array.isArray(data?.results) ? data.results : [];
+      const out  = [];
+      for (const s of raw) {
+        const name = String(s.cleanSetName || s.name || "").trim();
+        const code = String(s.abbreviation || s.code || "").trim().toUpperCase();
+        const slug = String(s.urlName || "").trim().toLowerCase().replace(/\s+/g, "-");
+        if (name && slug && !_mpSetSlugCache.has(name)) {
+          _mpSetSlugCache.set(name, slug);
+        }
+        if (name || code) {
+          out.push({
+            code,
+            name:        name || code,
+            slug,
+            releaseDate: s.releaseDate || "",
+          });
+        }
+      }
+      return out;
+    } catch {
+      return null;
+    }
+  })();
+
+  const tracked = promise.then(res => {
+    if (!res) {
+      _mpCategorySetsCache.delete(cid);
+      return [];
+    }
+    return res;
+  });
+  _mpCategorySetsCache.set(cid, tracked);
+  return tracked;
+}
+
 /**
  * Lightweight size=0 mp-search-api call for a product line (optionally scoped
  * to a sellerKey). Returns dynamic aggregations:
@@ -357,13 +414,18 @@ export function tcgplayerVariantTags(productName) {
  * Searches TCGplayer's marketplace search API for cards scoped to a product line.
  */
 export async function searchMpCatalog(
-  query, productLineSlug, cardNum = "", cardName = "", limit = 24,
+  query, productLineSlug = "", cardNum = "", cardName = "", limit = 24,
   setNameSlug = "", includeOutOfStock = false, sellerKey = "",
   startFrom = 0, setCodeFilter = "", { signal = null, cardsOnly = true } = {}
 ) {
   const url = `${MP_SEARCH_BASE}/v1/search/request?q=${encodeURIComponent(query)}&isList=false&mpfev=5800`;
 
-  const termFilter = { productLineName: [productLineSlug] };
+  const termFilter = {};
+  if (Array.isArray(productLineSlug) && productLineSlug.length) {
+    termFilter.productLineName = productLineSlug;
+  } else if (typeof productLineSlug === "string" && productLineSlug.trim()) {
+    termFilter.productLineName = [productLineSlug.trim()];
+  }
   if (setCodeFilter) {
     termFilter.setCode = [setCodeFilter.toUpperCase()];
     if (cardsOnly) termFilter.productTypeName = ["Cards"];
@@ -482,20 +544,28 @@ export async function searchMpCatalog(
     const imgUrl = p.imageUrl || p.image?.front || p.Image200 || p.Image75
       || (pid ? productImageUrl(pid) : placeholderSvgDataUri(setAbbr || "TCG"));
 
+    const prodLineName = p.productLineName || p.ProductLineName || "";
+    const prodLineSlug = p.productLineUrlName || p.ProductLineUrlName
+      || (typeof productLineSlug === "string" ? productLineSlug : "");
+    const categoryId   = Number(p.productLineId || p.categoryId || p.CategoryId || 0) || 0;
+
     return {
-      name:           productName,
-      rawProductName: rawName,
-      set:            setAbbr,
-      setCode:        realSetCode,
-      setName:        p.setName    || p.SetName    || "",
-      num:            fullNum,
-      tcgplayerId:    pid,
-      baseSku:        0,
-      marketPrice:    p.marketPrice || p.lowestSalePrice || p.lowestListingPrice ||
-                      p.lowestPrice || p.price || 0,
-      img:            imgUrl,
-      fromInventory:  false,
-      variantTags:    tcgplayerVariantTags(rawName),
+      name:               productName,
+      rawProductName:     rawName,
+      set:                setAbbr,
+      setCode:            realSetCode,
+      setName:            p.setName    || p.SetName    || "",
+      productLine:        prodLineName,
+      productLineUrlName: prodLineSlug,
+      categoryId,
+      num:                fullNum,
+      tcgplayerId:        pid,
+      baseSku:            0,
+      marketPrice:        p.marketPrice || p.lowestSalePrice || p.lowestListingPrice ||
+                          p.lowestPrice || p.price || 0,
+      img:                imgUrl,
+      fromInventory:      false,
+      variantTags:        tcgplayerVariantTags(rawName),
     };
   });
 
@@ -504,7 +574,7 @@ export async function searchMpCatalog(
       results
         .filter(r => r.tcgplayerId && r.setName && (r.rawProductName || r.name))
         .map(r => ({
-          productLine: productLineSlug,
+          productLine: r.productLine || r.productLineUrlName || (typeof productLineSlug === "string" ? productLineSlug : ""),
           setName:     r.setName,
           cardName:    r.rawProductName || r.name,
           num:         r.num,

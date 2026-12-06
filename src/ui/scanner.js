@@ -8,7 +8,7 @@ import {
   getBatchStatus, getMatchedBatchItems, getUnidentifiedBatchItems,
 } from "../api/qlApi.js";
 import {
-  app, state, el, MAX_QUEUE,
+  app, state, el, hooks, MAX_QUEUE, PRODUCT_LINE_CONFIGS,
   markSessionExpired, persistCart, sleep,
 } from "./posState.js";
 import { resolvePrice, hydrateRowMarketPricing } from "./pricing.js";
@@ -27,8 +27,18 @@ export function setScannerCollapsed(collapsed, { persist = true } = {}) {
   }
 }
 
+function getScanConfig() {
+  return PRODUCT_LINE_CONFIGS[app.scanProductLineId] || PRODUCT_LINE_CONFIGS[1];
+}
+
 export function updateScannerAvailability() {
-  const supported = app.activeConfig.qlProductLineId != null;
+  const scanCfg   = getScanConfig();
+  const supported = scanCfg?.qlProductLineId != null;
+  el.scannerPlTabs?.querySelectorAll(".pl-quick-tab").forEach(btn => {
+    const active = Number(btn.dataset.scanPlid) === app.scanProductLineId;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
   el.scannerUnsupported?.classList.toggle("visible", !supported);
   if (!supported && state.cameraActive) stopCamera();
   if (el.toggleCamBtn) el.toggleCamBtn.disabled = !supported;
@@ -38,8 +48,9 @@ export function updateScannerAvailability() {
 
 /* ── Webcam & capture ───────────────────────────────────────────── */
 export async function toggleCamera() {
-  if (app.activeConfig.qlProductLineId == null) {
-    el.scannerStatus.textContent = `${app.activeConfig.label} does not support card scanning.`;
+  const scanCfg = getScanConfig();
+  if (scanCfg.qlProductLineId == null) {
+    el.scannerStatus.textContent = `${scanCfg.label} does not support card scanning.`;
     return;
   }
   if (state.cameraActive) { stopCamera(); return; }
@@ -79,7 +90,7 @@ export function stopCamera() {
 }
 
 export function captureFrame() {
-  if (state.isScanningBatch || app.activeConfig.qlProductLineId == null) return;
+  if (state.isScanningBatch || getScanConfig().qlProductLineId == null) return;
   if (state.queue.length >= MAX_QUEUE) {
     el.scannerStatus.textContent = "Queue full (20/20). Send batch first.";
     return;
@@ -139,7 +150,7 @@ export function captureFrame() {
 }
 
 export function renderQueue() {
-  const unsupported = app.activeConfig.qlProductLineId == null;
+  const unsupported = getScanConfig().qlProductLineId == null;
   el.queueCount.textContent = `${state.queue.length} / ${MAX_QUEUE}`;
   el.sendBatchBtn.disabled  = unsupported || state.queue.length === 0 || state.isScanningBatch;
   el.clearQueueBtn.disabled = state.queue.length === 0 || state.isScanningBatch;
@@ -162,13 +173,13 @@ export async function sendBatchToRocaVision() {
     markSessionExpired();
     return;
   }
-  if (app.activeConfig.qlProductLineId == null) {
-    el.scannerStatus.textContent = `${app.activeConfig.label} does not support card scanning.`;
+  const scanConfig   = getScanConfig();
+  if (scanConfig.qlProductLineId == null) {
+    el.scannerStatus.textContent = `${scanConfig.label} does not support card scanning.`;
     return;
   }
 
-  const scanPlId     = app.productLineId;
-  const scanConfig   = app.activeConfig;
+  const scanPlId     = app.scanProductLineId;
   const scanBatchOpt = app.batchOptions;
   const frames       = state.queue.slice();
   const hasRealFiles = frames.some(f => f.file);
@@ -327,6 +338,12 @@ export async function sendBatchToRocaVision() {
 export function initScannerEvents() {
   el.toggleScannerBtn?.addEventListener("click", () => setScannerCollapsed(!state.scannerCollapsed));
   el.collapseScannerBtn?.addEventListener("click", () => setScannerCollapsed(true));
+  el.scannerPlTabs?.addEventListener("click", e => {
+    const tab = e.target.closest("[data-scan-plid]");
+    if (!tab) return;
+    const newId = Number(tab.dataset.scanPlid);
+    if (newId !== app.scanProductLineId) hooks.switchScanProductLine(newId);
+  });
   el.toggleCamBtn.addEventListener("click", toggleCamera);
   el.captureBtn.addEventListener("click", captureFrame);
   el.sendBatchBtn.addEventListener("click", sendBatchToRocaVision);

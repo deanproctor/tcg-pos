@@ -168,12 +168,64 @@
                     font-weight:700; color:var(--muted); border-radius:5px; }
     .pl-quick-tab:hover:not(.active) { color:var(--text); }
     .pl-quick-tab.active { background:var(--accent); color:#fff; }
+
+    /* ── Per-game color theme (tabs, chips, and cart accents) ── */
+    /* All: Neutral Slate */
+    .pl-quick-tab[data-plid="0"].active { background:#475569; color:#fff; }
+    .pl-badge.pl--all { background:rgba(100,116,139,.18); color:#cbd5e1; border-color:rgba(148,163,184,.4); }
+    [data-theme="light"] .pl-badge.pl--all { background:rgba(71,85,105,.12); color:#334155; border-color:rgba(71,85,105,.32); }
+
+    /* MTG: Planeswalker Orange */
+    .pl-quick-tab[data-plid="1"]:hover:not(.active),
+    .pl-quick-tab[data-scan-plid="1"]:hover:not(.active) { color:#fb923c; }
+    [data-theme="light"] .pl-quick-tab[data-plid="1"]:hover:not(.active),
+    [data-theme="light"] .pl-quick-tab[data-scan-plid="1"]:hover:not(.active) { color:#c2410c; }
+    .pl-quick-tab[data-plid="1"].active,
+    .pl-quick-tab[data-scan-plid="1"].active { background:#ea580c; color:#fff; }
+    .pl-badge.pl--mtg { background:rgba(234,88,12,.18); color:#fb923c; border-color:rgba(249,115,22,.45); }
+    [data-theme="light"] .pl-badge.pl--mtg { background:rgba(234,88,12,.13); color:#c2410c; border-color:rgba(234,88,12,.38); }
+    .cart-row.pl--mtg { border-left:3px solid #ea580c; }
+
+    /* PKM: Electric Gold */
+    .pl-quick-tab[data-plid="3"]:hover:not(.active),
+    .pl-quick-tab[data-scan-plid="3"]:hover:not(.active) { color:#fde047; }
+    [data-theme="light"] .pl-quick-tab[data-plid="3"]:hover:not(.active),
+    [data-theme="light"] .pl-quick-tab[data-scan-plid="3"]:hover:not(.active) { color:#a16207; }
+    .pl-quick-tab[data-plid="3"].active,
+    .pl-quick-tab[data-scan-plid="3"].active { background:#eab308; color:#0f172a; }
+    .pl-badge.pl--pkm { background:rgba(234,179,8,.18); color:#fde047; border-color:rgba(250,204,21,.45); }
+    [data-theme="light"] .pl-badge.pl--pkm { background:rgba(234,179,8,.20); color:#854d0e; border-color:rgba(202,138,4,.45); }
+    .cart-row.pl--pkm { border-left:3px solid #eab308; }
+
+    /* ONE: Grand Line Ocean Blue */
+    .pl-quick-tab[data-plid="4"]:hover:not(.active),
+    .pl-quick-tab[data-scan-plid="4"]:hover:not(.active) { color:#38bdf8; }
+    [data-theme="light"] .pl-quick-tab[data-plid="4"]:hover:not(.active),
+    [data-theme="light"] .pl-quick-tab[data-scan-plid="4"]:hover:not(.active) { color:#0369a1; }
+    .pl-quick-tab[data-plid="4"].active,
+    .pl-quick-tab[data-scan-plid="4"].active { background:#0284c7; color:#fff; }
+    .pl-badge.pl--one { background:rgba(14,165,233,.18); color:#38bdf8; border-color:rgba(56,189,248,.45); }
+    [data-theme="light"] .pl-badge.pl--one { background:rgba(2,132,199,.13); color:#0369a1; border-color:rgba(2,132,199,.38); }
+    .cart-row.pl--one { border-left:3px solid #0284c7; }
+
+    /* RFT: Arcane Purple */
+    .pl-quick-tab[data-plid="89"]:hover:not(.active) { color:#c4b5fd; }
+    [data-theme="light"] .pl-quick-tab[data-plid="89"]:hover:not(.active) { color:#6d28d9; }
+    .pl-quick-tab[data-plid="89"].active { background:#7c3aed; color:#fff; }
+    .pl-badge.pl--rft { background:rgba(139,92,246,.20); color:#c4b5fd; border-color:rgba(167,139,250,.45); }
+    [data-theme="light"] .pl-badge.pl--rft { background:rgba(124,58,237,.13); color:#6d28d9; border-color:rgba(124,58,237,.38); }
+    .cart-row.pl--rft { border-left:3px solid #7c3aed; }
+
+    /* Other / additional TCGplayer product lines: Teal */
+    .pl-badge.pl--other { background:rgba(20,184,166,.18); color:#5eead4; border-color:rgba(45,212,191,.45); }
+    [data-theme="light"] .pl-badge.pl--other { background:rgba(13,148,136,.13); color:#0f766e; border-color:rgba(13,148,136,.38); }
+    .cart-row.pl--other { border-left:3px solid #0d9488; }
     .toolbar-controls { display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
     .toolbar-field { display:flex; align-items:center; gap:6px; }
     .toolbar-field label { font-size:12px; color:var(--muted); white-space:nowrap; }
     .manual-bar { background:var(--panel); border-bottom:1px solid var(--border);
                   padding:10px 20px; display:flex; flex-direction:column; gap:8px; }
-    /* Flexbox search form: cleanly reflows when Set Code, Printing, or Token are hidden */
+    /* Flexbox search form: cleanly reflows when Set Code or Printing are hidden */
     .manual-form-grid { display:flex; flex-wrap:nowrap; gap:8px; align-items:flex-end; }
     .manual-form-grid #manual-set-wrap  { flex:0 0 84px; }
     .manual-form-grid #manual-num-wrap  { flex:0 0 84px; }
@@ -420,16 +472,45 @@
                         transition:opacity .2s; }
     .settings-overlay.open { opacity:1; pointer-events:auto; }
     .settings-pane { position:fixed; top:0; right:0; height:100%;
-                     width:280px; background:var(--settings-bg);
+                     width:min(660px, 94vw); background:var(--settings-bg);
                      border-left:1px solid var(--settings-border);
                      z-index:1101; display:flex; flex-direction:column;
                      transform:translateX(100%); transition:transform .22s cubic-bezier(.4,0,.2,1);
                      box-shadow:-4px 0 24px rgba(0,0,0,.35); }
     .settings-pane.open { transform:translateX(0); }
-    .settings-header { padding:16px 18px; border-bottom:1px solid var(--settings-border);
-                       display:flex; align-items:center; justify-content:space-between; }
-    .settings-header h2 { font-size:14px; font-weight:700; }
-    .settings-body { flex:1; padding:20px 18px; display:flex; flex-direction:column; gap:22px; overflow-y:auto; }
+    .settings-header { padding:16px 20px; border-bottom:1px solid var(--settings-border);
+                       display:flex; align-items:center; justify-content:space-between; flex-shrink:0; }
+    .settings-header h2 { font-size:15px; font-weight:700; }
+    .settings-shell { flex:1; display:grid; grid-template-columns:172px 1fr; min-height:0; overflow:hidden; }
+    .settings-nav { border-right:1px solid var(--settings-border); background:var(--panel-alt);
+                    padding:12px 8px; display:flex; flex-direction:column; gap:4px; overflow-y:auto; }
+    .settings-nav-btn { display:flex; align-items:center; gap:9px; width:100%; text-align:left;
+                        padding:9px 11px; border-radius:7px; border:1px solid transparent;
+                        background:transparent; color:var(--muted); font-size:13px; font-weight:600;
+                        transition:background .15s, color .15s, border-color .15s; }
+    .settings-nav-btn:hover:not(.active) { background:var(--panel); color:var(--text); }
+    .settings-nav-btn.active { background:rgba(59,130,246,.14); color:var(--accent);
+                               border-color:rgba(59,130,246,.35); }
+    .settings-body { flex:1; padding:20px 22px; overflow-y:auto; min-height:0; }
+    .settings-section-panel { display:none; flex-direction:column; gap:18px; }
+    .settings-section-panel.active { display:flex; }
+    .settings-panel-desc { font-size:12px; color:var(--muted); line-height:1.45; margin-top:-6px; }
+    .settings-card { padding:14px 16px; border-radius:8px; border:1px solid var(--border);
+                     background:var(--panel-alt); display:flex; flex-direction:column; gap:8px; }
+
+    /* ── Reprice Preview & Apply Modal ── */
+    #reprice-modal .modal-body { overflow:hidden; }
+    .reprice-top-bar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; flex-shrink:0; }
+    .reprice-cfg-chips { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+    .reprice-cfg-chip { font-size:11px; font-weight:600; padding:3px 8px; border-radius:999px;
+                        background:var(--panel-alt); border:1px solid var(--border); color:var(--muted); }
+    .reprice-kpis { display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; flex-shrink:0; }
+    .reprice-kpi { padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:var(--panel-alt); }
+    .reprice-kpi-label { font-size:10px; text-transform:uppercase; letter-spacing:.5px; color:var(--muted); font-weight:700; }
+    .reprice-kpi-val { font-size:18px; font-weight:700; margin-top:2px; font-variant-numeric:tabular-nums; }
+    .reprice-kpi-sub { font-size:11px; color:var(--muted); margin-top:2px; }
+    .reprice-table-wrap { flex:1; min-height:0; max-height:48vh; overflow-y:auto;
+                          border:1px solid var(--border); border-radius:8px; background:var(--panel); padding:8px; }
     .settings-section-label { font-size:11px; font-weight:700; text-transform:uppercase;
                                letter-spacing:.7px; color:var(--muted); margin-bottom:8px; }
     .theme-toggle { display:inline-flex; background:var(--panel-alt);
@@ -577,6 +658,200 @@
       cursor: pointer;
     }
     #tray-sort:focus { outline: none; border-color: var(--accent); }
+
+    /* ── Header warn/danger pills (Online Orders conflicts) ── */
+    .pill.pill-warn {
+      border-color: rgba(245,158,11,.55);
+      background: rgba(245,158,11,.14);
+      color: var(--amber);
+    }
+    .pill.pill-danger {
+      border-color: rgba(239,68,68,.65);
+      background: rgba(239,68,68,.18);
+      color: #fca5a5;
+    }
+    [data-theme="light"] .pill.pill-danger { color: #b91c1c; background: rgba(220,38,38,.12); }
+
+    /* ── Unshipped online order conflict badges & highlights ── */
+    .badge-order-conflict {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700;
+      background: rgba(245,158,11,.16); color: var(--amber);
+      border: 1px solid rgba(245,158,11,.45);
+    }
+    .badge-order-conflict--severe {
+      background: rgba(239,68,68,.18); color: #fca5a5;
+      border-color: rgba(239,68,68,.55);
+    }
+    [data-theme="light"] .badge-order-conflict--severe {
+      background: rgba(220,38,38,.12); color: #b91c1c; border-color: rgba(220,38,38,.45);
+    }
+    .cart-row--order-conflict {
+      border-left: 3px solid var(--amber) !important;
+    }
+    .result-card--conflict {
+      border-color: rgba(245,158,11,.7) !important;
+    }
+    .result-conflict-line { margin-top: 2px; }
+    .confirm-conflict-banner {
+      padding: 10px 12px; border-radius: 8px; margin-bottom: 12px;
+      background: rgba(239,68,68,.14); border: 1px solid rgba(239,68,68,.5);
+      color: #fecaca; font-size: 13px; line-height: 1.45;
+    }
+    [data-theme="light"] .confirm-conflict-banner {
+      background: rgba(220,38,38,.09); color: #991b1b; border-color: rgba(220,38,38,.4);
+    }
+
+    /* ── Inline micro-actions on search cards & cart rows ── */
+    .result-head-row {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 6px;
+    }
+    .result-micro-actions {
+      display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
+    }
+    .result-micro-btn {
+      padding: 2px 6px; font-size: 10px; font-weight: 700; border-radius: 5px;
+      border: 1px solid var(--border); background: var(--panel); color: var(--muted);
+      line-height: 1.3;
+    }
+    .result-micro-btn:hover:not(:disabled) {
+      color: var(--text); border-color: var(--accent); background: var(--panel-alt);
+    }
+    .badge-fix-btn {
+      display: inline-flex; align-items: center; gap: 3px;
+      padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700;
+      border: 1px solid var(--border); background: var(--panel-alt); color: var(--muted);
+    }
+    .badge-fix-btn:hover:not(:disabled) {
+      color: var(--text); border-color: var(--accent);
+    }
+
+    /* ── Quick Price-Check Modal ── */
+    #price-check-modal .modal-body { overflow: hidden; }
+    .pc-form {
+      display: grid; grid-template-columns: 76px 88px 1fr auto auto; gap: 8px; align-items: end;
+      flex-shrink: 0;
+    }
+    .pc-layout {
+      display: grid;
+      grid-template-columns: 260px 1fr;
+      grid-template-rows: minmax(0, 1fr);
+      gap: 14px;
+      height: 60vh;
+      min-height: 320px;
+      max-height: 64vh;
+      overflow: hidden;
+    }
+    .pc-results-list {
+      border: 1px solid var(--border); border-radius: 8px; background: var(--panel-alt);
+      overflow-y: auto; min-height: 0; height: 100%;
+      display: flex; flex-direction: column; gap: 4px; padding: 6px;
+    }
+    .pc-result-item {
+      display: flex; align-items: center; gap: 8px; text-align: left; flex-shrink: 0;
+      padding: 6px 8px; border-radius: 6px; border: 1px solid transparent;
+      background: transparent; color: var(--text); width: 100%;
+    }
+    .pc-result-item:hover { background: var(--panel); border-color: var(--border); }
+    .pc-result-item--active {
+      background: rgba(59,130,246,.14); border-color: var(--accent);
+    }
+    .pc-result-item img {
+      width: 34px; height: 48px; object-fit: cover; border-radius: 4px; flex-shrink: 0;
+    }
+    .pc-result-info { min-width: 0; flex: 1; }
+    .pc-result-name {
+      font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .pc-result-sub {
+      font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .pc-detail {
+      border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+      padding: 12px; overflow-y: auto; min-height: 0; height: 100%;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .pc-card-header { display: flex; gap: 12px; align-items: flex-start; }
+    .pc-card-art { width: 72px; height: 100px; object-fit: cover; border-radius: 6px; flex-shrink: 0; }
+    .pc-card-meta { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1; }
+    .pc-card-title { display: flex; align-items: center; gap: 6px; font-size: 15px; flex-wrap: wrap; }
+    .pc-card-sub { font-size: 12px; color: var(--muted); }
+    .pc-card-summary { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 2px; }
+    .pc-ext-link { font-size: 12px; color: var(--accent); text-decoration: none; font-weight: 600; }
+    .pc-ext-link:hover { text-decoration: underline; }
+    .pc-table-wrap { overflow-x: auto; }
+    .pc-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .pc-table th {
+      text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .5px;
+      color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--border);
+    }
+    .pc-table td { padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    .pc-row-instock td { background: rgba(34,197,94,.06); }
+
+    /* ── Inline Stock Correction Modal ── */
+    .sa-card-summary {
+      display: flex; gap: 12px; align-items: center; padding: 10px;
+      border-radius: 8px; border: 1px solid var(--border); background: var(--panel-alt);
+    }
+    .sa-thumb { width: 46px; height: 64px; object-fit: cover; border-radius: 5px; flex-shrink: 0; }
+    .sa-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+    .sa-name { font-size: 14px; }
+    .sa-sub  { font-size: 12px; color: var(--muted); }
+    .sa-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .sa-tabs {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+      padding: 4px; border-radius: 8px; background: var(--panel-alt); border: 1px solid var(--border);
+    }
+    .sa-tab {
+      padding: 7px 10px; font-size: 12px; font-weight: 700; border: 1px solid transparent;
+      background: transparent; color: var(--muted); border-radius: 6px;
+    }
+    .sa-tab.active {
+      background: var(--accent); color: #fff; border-color: var(--accent);
+    }
+    .sa-field-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      margin-top: 8px;
+    }
+    .sa-field-row label { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .sa-input-group { display: flex; align-items: center; gap: 6px; }
+    .sa-input-group input, .sa-input-group select {
+      padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--panel-alt); color: var(--text); font: inherit; font-size: 13px;
+    }
+    .sa-preview {
+      padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--panel-alt); font-size: 12px; line-height: 1.5;
+    }
+    .sa-preview-row { margin-top: 4px; font-family: system-ui, sans-serif; }
+    .sa-preview-row code { font-family: monospace; font-size: 11px; }
+
+    /* ── Online Orders Modal toolbar ── */
+    .orders-toolbar {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    }
+
+    /* ── Keyboard Shortcuts Help Modal ── */
+    .help-section { margin-bottom: 14px; }
+    .help-section:last-child { margin-bottom: 0; }
+    .help-section-title {
+      font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px;
+      color: var(--muted); margin-bottom: 6px; padding-bottom: 4px;
+      border-bottom: 1px solid var(--border);
+    }
+    .help-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 5px 2px; font-size: 13px;
+    }
+    .help-keys { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .help-kbd {
+      display: inline-block; padding: 2px 7px; border-radius: 5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px; font-weight: 700; line-height: 1.4;
+      background: var(--panel-alt); color: var(--text);
+      border: 1px solid var(--border);
+      box-shadow: 0 1px 0 var(--border);
+    }
   </style>
 </head>
 <body>
@@ -588,6 +863,18 @@
     <span>TCGplayer POS</span>
   </div>
   <div class="header-right">
+    <button id="price-check-btn" class="pill" title="Quick Price Check across all conditions without affecting cart (Alt+P)">
+      <span>💲</span>
+      <span>Price Check</span>
+    </button>
+    <button id="reprice-btn" class="pill" title="Preview and apply automated inventory repricing rules">
+      <span>🏷️</span>
+      <span>Reprice</span>
+    </button>
+    <button id="orders-pill" class="pill" title="View unshipped online TCGplayer orders">
+      <span>📦</span>
+      <span id="orders-pill-text">Online Orders</span>
+    </button>
     <button id="toggle-scanner-btn" class="pill pill-active" title="Toggle webcam scanner sidebar (Alt+S)" aria-expanded="true" aria-controls="scanner-sidebar">
       <span>📷</span>
       <span id="toggle-scanner-text">Scanner</span>
@@ -596,6 +883,7 @@
       <span class="dot-blue"></span>
       <span>History</span>
     </button>
+    <button id="help-btn" class="btn-settings" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
     <button id="settings-btn" class="btn-settings" title="Settings" aria-label="Open settings" aria-expanded="false" aria-controls="settings-pane">⚙</button>
   </div>
 </header>
@@ -610,6 +898,15 @@
       <div class="scanner-header-actions">
         <span id="cam-status">Standby</span>
         <button type="button" id="collapse-scanner-btn" class="btn-collapse-sidebar" title="Collapse scanner sidebar (Alt+S)" aria-label="Collapse scanner sidebar">‹</button>
+      </div>
+    </div>
+
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <span style="font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.5px">Scan Game</span>
+      <div class="pl-quick-tabs" id="scanner-pl-tabs" role="tablist" aria-label="Scanner game selector">
+        <button type="button" class="pl-quick-tab active" data-scan-plid="1" title="Scan Magic: The Gathering cards">MTG</button>
+        <button type="button" class="pl-quick-tab" data-scan-plid="3" title="Scan Pokémon cards">PKM</button>
+        <button type="button" class="pl-quick-tab" data-scan-plid="4" title="Scan One Piece cards">ONE</button>
       </div>
     </div>
 
@@ -662,8 +959,9 @@
     <div class="cart-toolbar">
       <div class="cart-toolbar-left">
         <div class="section-title"><span>Active Checkout Cart</span></div>
-        <div class="pl-quick-tabs" id="pl-quick-tabs" role="tablist" aria-label="Quick product line switcher">
-          <button type="button" class="pl-quick-tab active" data-plid="1" title="Magic: The Gathering (Alt+1)">MTG</button>
+        <div class="pl-quick-tabs" id="pl-quick-tabs" role="tablist" aria-label="Quick product line filter">
+          <button type="button" class="pl-quick-tab active" data-plid="0" title="All Products (Alt+0)">All</button>
+          <button type="button" class="pl-quick-tab" data-plid="1" title="Magic: The Gathering (Alt+1)">MTG</button>
           <button type="button" class="pl-quick-tab" data-plid="3" title="Pokémon (Alt+2)">PKM</button>
           <button type="button" class="pl-quick-tab" data-plid="4" title="One Piece Card Game (Alt+3)">ONE</button>
           <button type="button" class="pl-quick-tab" data-plid="89" title="Riftbound (Alt+4)">RFT</button>
@@ -677,7 +975,7 @@
       <form id="manual-add-form" class="manual-form-grid">
         <div class="field" id="manual-set-wrap">
           <label for="manual-set">Set Code</label>
-          <input id="manual-set" type="text" placeholder="2XM" maxlength="6" />
+          <input id="manual-set" type="text" placeholder="Set" maxlength="24" />
         </div>
         <div class="field" id="manual-num-wrap">
           <label for="manual-num">Card #</label>
@@ -698,10 +996,6 @@
           <select id="manual-cond">
             <option value="">Any</option>
           </select>
-        </div>
-        <div id="token-toggle-field" class="field field-toggle">
-          <label for="btn-token-toggle" style="font-size:11px;color:var(--muted)">Token</label>
-          <button type="button" id="btn-token-toggle" class="btn-token" aria-pressed="false" title="Toggle to filter for token cards only">Token</button>
         </div>
         <div class="field field-toggle">
           <label for="btn-instock-toggle" style="font-size:11px;color:var(--muted)">In Stock Only</label>
@@ -726,7 +1020,7 @@
             <option value="name">Name A→Z</option>
             <option value="set">Set / #</option>
           </select>
-          <button type="button" id="close-tray-btn" class="btn-sm">Hide</button>
+          <button type="button" id="close-tray-btn" class="btn-sm" title="Clear search fields and hide results">Clear</button>
         </div>
         <div id="manual-results-grid" class="results-grid"></div>
       </div>
@@ -788,7 +1082,7 @@
     </div>
     <div class="modal-body">
       <form id="verify-form" class="lookup-grid">
-        <div class="field" id="verify-set-wrap"><label>Set Code</label><input id="verify-set" type="text" placeholder="2XM" maxlength="6" /></div>
+        <div class="field" id="verify-set-wrap"><label>Set Code</label><input id="verify-set" type="text" placeholder="Set" maxlength="24" /></div>
         <div class="field"><label>Card #</label><input id="verify-num" type="text" placeholder="0046" /></div>
         <div class="field"><label>Card Name</label><input id="verify-name" type="text" placeholder="Optional" /></div>
         <div class="field"><label>Printing</label>
@@ -887,6 +1181,266 @@
   </div>
 </div>
 
+<!-- ── Quick Price-Check Modal (Alt+P) ───────────────────────────── -->
+<div id="price-check-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="price-check-title">
+  <div class="modal" style="max-width:960px">
+    <div class="modal-header">
+      <div style="display:flex;align-items:center;gap:8px">
+        <strong id="price-check-title">Quick Price Check</strong>
+        <span id="pc-pl-badge" class="pl-badge">MTG</span>
+        <span style="font-size:12px;color:var(--muted)">Inspect Market, Listed &amp; Stock without touching the cart</span>
+      </div>
+      <button id="close-price-check-btn" class="btn-sm">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <form id="pc-form" class="pc-form">
+        <div class="field" id="pc-set-wrap">
+          <label for="pc-set">Set Code</label>
+          <input id="pc-set" type="text" placeholder="Set" maxlength="24" />
+        </div>
+        <div class="field">
+          <label for="pc-num">Card #</label>
+          <input id="pc-num" type="text" placeholder="0046" />
+        </div>
+        <div class="field">
+          <label for="pc-name">Card Name</label>
+          <input id="pc-name" type="text" placeholder="Search any card for full condition pricing…" />
+        </div>
+        <button type="submit" class="btn-primary">Check Price</button>
+        <button type="button" id="pc-clear-btn" class="btn-sm" style="height:36px" title="Clear search fields and results">Clear</button>
+      </form>
+      <div id="pc-status" class="status-line">Enter a card name, collector #, or set code and press Enter.</div>
+      <div class="pc-layout">
+        <div id="pc-results-list" class="pc-results-list">
+          <div class="history-empty" style="padding:20px 10px;font-size:12px">Search results appear here.</div>
+        </div>
+        <div id="pc-detail" class="pc-detail">
+          <div class="history-empty">Select a card to inspect per-condition Market Price, Listed Price, and Stock.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Inline Stock Correction ("Ghost Inventory" Fix) Modal ─────── -->
+<div id="stock-adjust-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stock-adjust-title">
+  <div class="modal" style="max-width:540px">
+    <div class="modal-header">
+      <strong id="stock-adjust-title">Inline Stock Correction</strong>
+      <button id="sa-close-btn" class="btn-sm">Close</button>
+    </div>
+    <div class="modal-body">
+      <div id="sa-card-summary" class="sa-card-summary"></div>
+
+      <div class="sa-tabs" role="tablist">
+        <button type="button" id="sa-tab-adjust" class="sa-tab active">Adjust Quantity (Ghost Fix)</button>
+        <button type="button" id="sa-tab-recond" class="sa-tab">Re-Condition / Move Stock</button>
+      </div>
+
+      <!-- Adjust Quantity panel -->
+      <div id="sa-adjust-panel">
+        <div class="sa-field-row">
+          <label for="sa-actual-qty">Actual count on shelf</label>
+          <div class="sa-input-group">
+            <button type="button" id="sa-quick-zero" class="btn-sm btn-danger" title="Set to 0 (ghost / out of stock)">0 (Out)</button>
+            <button type="button" id="sa-quick-dec" class="btn-sm">−1</button>
+            <input id="sa-actual-qty" type="number" min="0" step="1" style="width:74px;text-align:center" />
+            <button type="button" id="sa-quick-inc" class="btn-sm">+1</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Re-Condition panel -->
+      <div id="sa-recond-panel" style="display:none">
+        <div class="sa-field-row">
+          <label for="sa-move-qty">Quantity to move</label>
+          <div class="sa-input-group">
+            <input id="sa-move-qty" type="number" min="1" step="1" value="1" style="width:74px;text-align:center" />
+          </div>
+        </div>
+        <div class="sa-field-row">
+          <label for="sa-target-cond">Actual condition</label>
+          <div class="sa-input-group">
+            <select id="sa-target-cond"></select>
+          </div>
+        </div>
+        <div class="sa-field-row">
+          <label for="sa-target-price">Target listed price ($)</label>
+          <div class="sa-input-group">
+            <input id="sa-target-price" type="number" min="0.01" step="0.01" style="width:96px;text-align:right" />
+          </div>
+        </div>
+        <div id="sa-target-hint" class="status-line" style="margin-top:4px"></div>
+      </div>
+
+      <div class="sa-field-row">
+        <label for="sa-price">Source listed price ($)</label>
+        <div class="sa-input-group">
+          <input id="sa-price" type="number" min="0.01" step="0.01" style="width:96px;text-align:right" />
+        </div>
+      </div>
+
+      <div id="sa-preview" class="sa-preview"></div>
+      <div id="sa-status" class="status-line"></div>
+      <div id="sa-error" class="error-box"></div>
+
+      <div id="sa-csv-wrap" style="display:none">
+        <div class="section-title" style="margin-bottom:4px">
+          <span>Submitted Adjustment CSV</span>
+          <button type="button" id="sa-copy-csv-btn" class="btn-sm">Copy CSV</button>
+        </div>
+        <pre id="sa-csv-preview" class="csv-preview"></pre>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" id="sa-submit-btn" class="btn-primary" disabled>Apply Stock Correction to TCGplayer</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Unshipped Online Orders Modal ─────────────────────────────── -->
+<div id="orders-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="orders-modal-title">
+  <div class="modal" style="max-width:780px">
+    <div class="modal-header">
+      <strong id="orders-modal-title">Unshipped Online Orders (Conflict Guard)</strong>
+      <button id="close-orders-btn" class="btn-sm">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="orders-toolbar">
+        <button type="button" id="orders-refresh-btn" class="btn-primary btn-sm">Refresh Live Orders</button>
+      </div>
+      <div id="orders-modal-status" class="status-line">Checking unshipped Seller Portal orders…</div>
+      <div id="orders-modal-list" style="max-height:48vh;overflow-y:auto">
+        <div class="history-empty">No unshipped online order items active.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Keyboard Shortcuts Help Modal (?) ─────────────────────────── -->
+<div id="help-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+  <div class="modal" style="max-width:540px">
+    <div class="modal-header">
+      <strong id="help-modal-title">Keyboard Shortcuts &amp; Tips</strong>
+      <button id="close-help-btn" class="btn-sm">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <div class="help-section">
+        <div class="help-section-title">General Navigation</div>
+        <div class="help-row">
+          <span>Focus Card Name search</span>
+          <span class="help-keys"><kbd class="help-kbd">/</kbd></span>
+        </div>
+        <div class="help-row">
+          <span>Open / close this Shortcuts panel</span>
+          <span class="help-keys"><kbd class="help-kbd">?</kbd></span>
+        </div>
+        <div class="help-row">
+          <span>Close open modal / settings, or hide search tray</span>
+          <span class="help-keys"><kbd class="help-kbd">Esc</kbd></span>
+        </div>
+      </div>
+
+      <div class="help-section">
+        <div class="help-section-title">Game Filter</div>
+        <div class="help-row">
+          <span>All Products</span>
+          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">0</kbd></span>
+        </div>
+        <div class="help-row">
+          <span>Magic: The Gathering (MTG)</span>
+          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">1</kbd></span>
+        </div>
+        <div class="help-row">
+          <span>Pokémon (PKM)</span>
+          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">2</kbd></span>
+        </div>
+        <div class="help-row">
+          <span>One Piece Card Game (ONE)</span>
+          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">3</kbd></span>
+        </div>
+        <div class="help-row">
+          <span>Riftbound (RFT)</span>
+          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">4</kbd></span>
+        </div>
+      </div>
+
+      <div class="help-section">
+        <div class="help-section-title">Tools &amp; Webcam Scanner</div>
+        <div class="help-row">
+          <span>Toggle Quick Price-Check Mode</span>
+          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">P</kbd></span>
+        </div>
+        <div class="help-row">
+          <span>Toggle Webcam Scanner sidebar</span>
+          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">S</kbd></span>
+        </div>
+        <div class="help-row">
+          <span>Capture webcam frame to scan queue</span>
+          <span class="help-keys"><kbd class="help-kbd">Space</kbd></span>
+        </div>
+      </div>
+
+      <div class="help-section">
+        <div class="help-section-title">Search Tray &amp; Cart Actions</div>
+        <div class="help-row">
+          <span>Add card &amp; keep search results tray open</span>
+          <span class="help-keys"><kbd class="help-kbd">Shift</kbd>+<kbd class="help-kbd">Click</kbd></span>
+        </div>
+        <div class="help-row">
+          <span>Move between search result cards or typeahead items</span>
+          <span class="help-keys"><kbd class="help-kbd">↑</kbd><kbd class="help-kbd">↓</kbd><kbd class="help-kbd">←</kbd><kbd class="help-kbd">→</kbd></span>
+        </div>
+        <div class="help-row">
+          <span>Add focused result / select typeahead item</span>
+          <span class="help-keys"><kbd class="help-kbd">Enter</kbd></span>
+        </div>
+        <div class="help-row">
+          <span>Override a cart row's unit price</span>
+          <span class="help-keys"><kbd class="help-kbd">Click Price</kbd></span>
+        </div>
+        <div class="help-row">
+          <span>Reset search drawer height</span>
+          <span class="help-keys"><kbd class="help-kbd">Double-click Divider</kbd></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Inventory Reprice Preview & Apply Modal ──────────────────── -->
+<div id="reprice-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reprice-modal-title">
+  <div class="modal" style="max-width:1000px">
+    <div class="modal-header">
+      <div style="display:flex;align-items:center;gap:10px">
+        <strong id="reprice-modal-title">Inventory Repricing</strong>
+        <button type="button" id="reprice-edit-settings-btn" class="btn-sm">Edit Rules ⚙</button>
+      </div>
+      <button id="close-reprice-btn" class="btn-sm">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <div class="reprice-top-bar">
+        <div id="reprice-config-summary" class="reprice-cfg-chips"></div>
+        <button type="button" id="reprice-run-btn" class="btn-primary btn-sm">Run Reprice Preview</button>
+      </div>
+      <div id="reprice-status" class="status-line">Click Run Reprice Preview to evaluate your live TCGplayer inventory.</div>
+      <div id="reprice-error" class="error-box"></div>
+      <div id="reprice-kpis" class="reprice-kpis" style="display:none"></div>
+      <div style="display:flex;gap:8px;flex-shrink:0">
+        <input id="reprice-filter-input" type="text" placeholder="Filter changes by card name, set, #, game, or SKU…" style="flex:1" />
+      </div>
+      <div id="reprice-table-wrap" class="reprice-table-wrap">
+        <div class="history-empty">Click <strong>Run Reprice Preview</strong> to fetch live inventory and calculate price changes.</div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" id="reprice-velocity-btn" disabled title="Fetch 90-day market-wide sales for each in-stock SKU and download an analysis CSV (does not change any prices)">📈 Sales Velocity Analysis</button>
+      <button type="button" id="reprice-download-btn" disabled>Download Repriced CSV</button>
+      <button type="button" id="reprice-apply-btn" class="btn-success" disabled>Apply Price Changes to Live</button>
+    </div>
+  </div>
+</div>
+
 <!-- ── Blocking Connection Gate Modal (shown only when disconnected) ── -->
 <div id="connection-gate-modal" class="modal-backdrop gate-backdrop" role="dialog" aria-modal="true" aria-labelledby="connection-gate-title">
   <div class="modal" style="max-width:540px">
@@ -946,97 +1500,167 @@
     <h2>Settings</h2>
     <button id="close-settings-btn" class="btn-sm" aria-label="Close settings">Close</button>
   </div>
-  <div class="settings-body">
+  <div class="settings-shell">
+    <nav id="settings-nav" class="settings-nav" role="tablist" aria-label="Settings categories">
+      <button type="button" class="settings-nav-btn active" data-settings-tab="general" role="tab" aria-selected="true"><span>⚙️</span> General</button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="inventory" role="tab" aria-selected="false"><span>📦</span> Inventory</button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="repricing" role="tab" aria-selected="false"><span>🏷️</span> Repricing</button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="pricing" role="tab" aria-selected="false"><span>💲</span> Foil Multipliers</button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="sheets" role="tab" aria-selected="false"><span>📊</span> Google Sheets</button>
+    </nav>
 
-    <!-- ── Appearance ──────────────────────────────────────────── -->
-    <div>
-      <div class="settings-section-label">Appearance</div>
-      <div class="theme-toggle" role="group" aria-label="Color theme">
-        <button id="theme-dark-btn" aria-pressed="false"><span>🌙</span> Dark</button>
-        <button id="theme-light-btn" class="active" aria-pressed="true"><span>☀️</span> Light</button>
-      </div>
+    <div class="settings-body">
+
+      <!-- ── Panel 1: General (Appearance + Defaults) ──────────────── -->
+      <section class="settings-section-panel active" data-settings-panel="general">
+        <div class="settings-card">
+          <div class="settings-section-label">Appearance</div>
+          <div class="theme-toggle" role="group" aria-label="Color theme">
+            <button id="theme-dark-btn" aria-pressed="false"><span>🌙</span> Dark</button>
+            <button id="theme-light-btn" class="active" aria-pressed="true"><span>☀️</span> Light</button>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-section-label">Register Defaults</div>
+          <div class="settings-row">
+            <label for="settings-default-pl">Default search filter</label>
+            <select id="settings-default-pl" class="settings-select">
+              <option value="0">All Products</option>
+              <option value="1">MTG</option>
+              <option value="3">Pokémon</option>
+              <option value="4">One Piece</option>
+              <option value="89">Riftbound</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <label for="settings-default-cond">Default condition</label>
+            <select id="settings-default-cond" class="settings-select">
+              <option value="">Any</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <label for="settings-default-foil">Default foil type</label>
+            <select id="settings-default-foil" class="settings-select">
+              <option value="">Any</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <label for="settings-tax-rate">Tax rate (%)</label>
+            <input id="settings-tax-rate" type="number" min="0" max="20" step="0.1"
+                   class="settings-num-input" placeholder="0.0" />
+          </div>
+          <div class="settings-row">
+            <label for="settings-hist-page-size">History page size</label>
+            <input id="settings-hist-page-size" type="number" min="5" max="100" step="5"
+                   class="settings-num-input" />
+          </div>
+        </div>
+      </section>
+
+      <!-- ── Panel 2: Inventory ────────────────────────────────────── -->
+      <section class="settings-section-panel" data-settings-panel="inventory">
+        <div class="settings-card">
+          <div class="settings-section-label">TCGplayer Store Inventory</div>
+          <div class="settings-row settings-row--stacked">
+            <label for="settings-seller-key">TCGplayer seller key</label>
+            <input id="settings-seller-key" type="text" class="settings-input"
+                   placeholder="e.g. f25b4f42" autocomplete="off" spellcheck="false" />
+            <span class="settings-hint">Found in your store URL: tcgplayer.com/search/magic?seller=<em>key</em></span>
+          </div>
+          <div class="settings-row settings-row--actions" style="margin-top:8px">
+            <button id="settings-reload-inv" class="btn-sm">Reload inventory</button>
+            <span id="settings-inv-status" class="settings-status"></span>
+          </div>
+          <div class="settings-row settings-row--actions" style="margin-top:4px">
+            <button id="settings-sync-images" class="btn-sm">Sync Missing Images</button>
+            <span id="settings-sync-status" class="settings-status"></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── Panel 3: Inventory Repricing ──────────────────────────── -->
+      <section class="settings-section-panel" data-settings-panel="repricing">
+        <div class="settings-card">
+          <div class="settings-section-label">Repricing Rules</div>
+          <p class="settings-panel-desc">
+            Accounts for TCGplayer fees (10.25% marketplace + 2.5% CC + $0.30 flat), $1.49 minimum buyer shipping under $5, and $6.00 tracked out-of-pocket shipping above $50.
+          </p>
+          <div class="settings-row">
+            <label for="settings-reprice-cost">Cost % (decimal)</label>
+            <input id="settings-reprice-cost" type="number" min="0" max="1" step="0.01"
+                   class="settings-num-input" placeholder="0.55" />
+          </div>
+          <div class="settings-row">
+            <label for="settings-reprice-profit">Target profit % (decimal)</label>
+            <input id="settings-reprice-profit" type="number" min="0" max="5" step="0.01"
+                   class="settings-num-input" placeholder="0.40" />
+          </div>
+          <div class="settings-row">
+            <label for="settings-reprice-shipping">Out-of-pocket shipping ($)</label>
+            <input id="settings-reprice-shipping" type="number" min="0" max="50" step="0.01"
+                   class="settings-num-input" placeholder="0.82" />
+          </div>
+          <div class="settings-row">
+            <label for="settings-reprice-buyer-shipping">Buyer shipping ($)</label>
+            <input id="settings-reprice-buyer-shipping" type="number" min="0" max="50" step="0.01"
+                   class="settings-num-input" placeholder="1.22" />
+          </div>
+          <div class="settings-row">
+            <label for="settings-reprice-min-price">Minimum listing price ($)</label>
+            <input id="settings-reprice-min-price" type="number" min="0.01" max="100" step="0.01"
+                   class="settings-num-input" placeholder="0.15" />
+          </div>
+          <div class="settings-row">
+            <label for="settings-reprice-max-reduction">Max $ reduction below market</label>
+            <input id="settings-reprice-max-reduction" type="number" min="0" max="10000" step="0.25"
+                   class="settings-num-input" placeholder="Unlimited" />
+          </div>
+          <div class="settings-row settings-row--stacked" style="margin-top:4px">
+            <label for="settings-reprice-category">Category filter (blank = all categories)</label>
+            <input id="settings-reprice-category" type="text" class="settings-input"
+                   placeholder="All categories (e.g. Magic, Pokemon, One Piece)" autocomplete="off" />
+          </div>
+          <div class="settings-row settings-row--actions" style="margin-top:10px;justify-content:space-between">
+            <button type="button" id="settings-reprice-open-btn" class="btn-primary btn-sm">Preview &amp; Reprice Inventory…</button>
+            <button type="button" id="settings-reprice-reset" class="btn-sm">Reset Defaults</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── Panel 4: Foil Multipliers ─────────────────────────────── -->
+      <section class="settings-section-panel" data-settings-panel="pricing">
+        <div class="settings-card">
+          <div class="settings-section-label">Fallback Foil Multipliers</div>
+          <p class="settings-panel-desc">
+            Used only when an unlisted card has no exact per-SKU TCGplayer market price.
+          </p>
+          <div id="settings-mults-container"></div>
+        </div>
+      </section>
+
+      <!-- ── Panel 5: Google Sheets ────────────────────────────────── -->
+      <section class="settings-section-panel" data-settings-panel="sheets">
+        <div class="settings-card">
+          <div class="settings-section-label">Google Sheets Sales Log</div>
+          <div class="settings-row settings-row--stacked">
+            <label for="settings-sheet-id">Spreadsheet ID</label>
+            <input id="settings-sheet-id" type="text" class="settings-input"
+                   placeholder="spreadsheet ID" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="settings-row settings-row--stacked" style="margin-top:6px">
+            <label for="settings-sheet-tab">Tab name</label>
+            <input id="settings-sheet-tab" type="text" class="settings-input"
+                   placeholder="Sheet1" autocomplete="off" />
+          </div>
+          <div class="settings-row settings-row--actions" style="margin-top:8px">
+            <button id="settings-test-sheets" class="btn-sm">Test Connection</button>
+            <span id="settings-sheets-status" class="settings-status"></span>
+          </div>
+        </div>
+      </section>
+
     </div>
-
-    <!-- ── Defaults ────────────────────────────────────────────── -->
-    <div>
-      <div class="settings-section-label">Defaults</div>
-      <div class="settings-row">
-        <label for="settings-default-pl">Product line</label>
-        <select id="settings-default-pl" class="settings-select">
-          <option value="1">MTG</option>
-          <option value="3">Pokémon</option>
-          <option value="4">One Piece</option>
-          <option value="89">Riftbound</option>
-        </select>
-      </div>
-      <div class="settings-row">
-        <label for="settings-default-cond">Condition</label>
-        <select id="settings-default-cond" class="settings-select">
-          <option value="">Any</option>
-        </select>
-      </div>
-      <div class="settings-row">
-        <label for="settings-default-foil">Foil type</label>
-        <select id="settings-default-foil" class="settings-select">
-          <option value="">Any</option>
-        </select>
-      </div>
-      <div class="settings-row">
-        <label for="settings-tax-rate">Tax rate (%)</label>
-        <input id="settings-tax-rate" type="number" min="0" max="20" step="0.1"
-               class="settings-num-input" placeholder="0.0" />
-      </div>
-    </div>
-
-    <!-- ── Google Sheets ───────────────────────────────────────── -->
-    <div>
-      <div class="settings-section-label">Google Sheets</div>
-      <div class="settings-row settings-row--stacked">
-        <label for="settings-sheet-id">Spreadsheet ID</label>
-        <input id="settings-sheet-id" type="text" class="settings-input"
-               placeholder="spreadsheet ID" autocomplete="off" spellcheck="false" />
-      </div>
-      <div class="settings-row settings-row--stacked" style="margin-top:6px">
-        <label for="settings-sheet-tab">Tab name</label>
-        <input id="settings-sheet-tab" type="text" class="settings-input"
-               placeholder="Sheet1" autocomplete="off" />
-      </div>
-      <div class="settings-row settings-row--actions" style="margin-top:6px">
-        <button id="settings-test-sheets" class="btn-sm">Test</button>
-        <span id="settings-sheets-status" class="settings-status"></span>
-      </div>
-    </div>
-
-    <!-- ── Inventory ───────────────────────────────────────────── -->
-    <div>
-      <div class="settings-section-label">Inventory</div>
-      <div class="settings-row settings-row--stacked">
-        <label for="settings-seller-key">TCGplayer seller key</label>
-        <input id="settings-seller-key" type="text" class="settings-input"
-               placeholder="e.g. f25b4f42" autocomplete="off" spellcheck="false" />
-        <span class="settings-hint">Found in your store URL: tcgplayer.com/search/magic?seller=<em>key</em></span>
-      </div>
-      <div class="settings-row settings-row--actions" style="margin-top:6px">
-        <button id="settings-reload-inv" class="btn-sm">Reload inventory</button>
-        <span id="settings-inv-status" class="settings-status"></span>
-      </div>
-      <div class="settings-row settings-row--actions" style="margin-top:6px">
-        <button id="settings-sync-images" class="btn-sm">Sync Missing Images</button>
-        <span id="settings-sync-status" class="settings-status"></span>
-      </div>
-    </div>
-
-    <!-- ── Pricing ─────────────────────────────────────────────── -->
-    <div>
-      <div class="settings-section-label">Pricing</div>
-      <div id="settings-mults-container"></div>
-      <div class="settings-row" style="border-top:1px solid var(--border);padding-top:8px;margin-top:4px">
-        <label for="settings-hist-page-size">History page size</label>
-        <input id="settings-hist-page-size" type="number" min="5" max="100" step="5"
-               class="settings-num-input" />
-      </div>
-    </div>
-
   </div>
 </aside>
 

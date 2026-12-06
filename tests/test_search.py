@@ -194,62 +194,6 @@ class TestSearch(POSFunctionalTestBase):
                     isinstance(in_stock_count, int) and in_stock_count > 0,
                     f"in_stock_count={in_stock_count}")
 
-    def test_search__token_toggle_filters_to_tokens(self, s, run):
-        """
-        Activating the Token toggle then searching must return only token-named
-        results (name contains 'token'), or at minimum must NOT return a known
-        non-token card by that name.
-        """
-        if not self._api_available(s):
-            run._skip("search", "Token toggle becomes active on click",
-                      "TCGplayer catalog API unavailable")
-            run._skip("search", "Token toggle: results contain only token-named cards",
-                      "TCGplayer catalog API unavailable")
-            return
-
-        # Ensure toggle is OFF first
-        active = s.js("document.getElementById('btn-token-toggle').classList.contains('active')")
-        if active:
-            s.js("document.getElementById('btn-token-toggle').click()")
-            time.sleep(0.1)
-
-        # Search "Goblin" without token filter: should include non-token Goblins
-        self._do_search(s, "Goblin Token")
-        tray = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
-        results_no_toggle = s.js("""
-            (document.getElementById('manual-results-grid')._results || []).length
-        """)
-
-        # Activate toggle
-        s.js("document.getElementById('btn-token-toggle').click()")
-        time.sleep(0.1)
-        is_active = s.js("document.getElementById('btn-token-toggle').classList.contains('active')")
-        run._assert("search", "Token toggle becomes active on click", is_active is True,
-                    f"active={is_active}")
-
-        # Search same name with toggle ON
-        self._do_search(s, "Goblin Token")
-        results_all = s.js("""
-            (function(){
-              const rs = document.getElementById('manual-results-grid')._results || [];
-              return {
-                total:    rs.length,
-                nonToken: rs.filter(r => !r.name.toLowerCase().includes('token')).length,
-              };
-            })()
-        """)
-        if results_all and results_all.get("total", 0) > 0:
-            run._assert("search", "Token toggle: results contain only token-named cards",
-                        results_all.get("nonToken", 0) == 0,
-                        f"non-token results: {results_all.get('nonToken')} / {results_all.get('total')}")
-        else:
-            run._skip("search", "Token toggle: results contain only token-named cards",
-                      "search returned nothing with token toggle ON")
-
-        # Deactivate toggle
-        s.js("document.getElementById('btn-token-toggle').click()")
-        time.sleep(0.1)
-
     def test_search__instock_toggle_excludes_unlisted(self, s, run):
         """
         When inventory is loaded, activating In-Stock toggle must suppress

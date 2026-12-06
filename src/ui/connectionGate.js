@@ -227,6 +227,7 @@ export function initConnectionGate() {
   });
 
   el.gateOpenSettingsBtn?.addEventListener("click", () => {
-    el.settingsBtn?.click();
+    if (hooks.openSettingsTab) hooks.openSettingsTab("sheets");
+    else el.settingsBtn?.click();
   });
 }

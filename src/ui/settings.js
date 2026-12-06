@@ -145,7 +145,8 @@ export function initSettingsUI() {
   el.themeDarkBtn.addEventListener("click",  () => applyTheme("dark"));
   el.themeLightBtn.addEventListener("click", () => applyTheme("light"));
 
-  const openSettings = () => {
+  const openSettings = (tabName = null) => {
+    if (tabName) selectSettingsTab(tabName);
     el.settingsPane.classList.add("open");
     el.settingsOverlay.classList.add("open");
     el.settingsPane.removeAttribute("aria-hidden");
@@ -159,7 +160,26 @@ export function initSettingsUI() {
     el.settingsBtn.setAttribute("aria-expanded", "false");
     el.settingsBtn.focus();
   };
-  el.settingsBtn.addEventListener("click", openSettings);
+
+  function selectSettingsTab(tabName) {
+    el.settingsNav?.querySelectorAll("[data-settings-tab]").forEach(btn => {
+      const active = btn.dataset.settingsTab === tabName;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+    el.settingsPane?.querySelectorAll("[data-settings-panel]").forEach(panel => {
+      panel.classList.toggle("active", panel.dataset.settingsPanel === tabName);
+    });
+  }
+
+  hooks.openSettingsTab = tabName => openSettings(tabName);
+
+  el.settingsNav?.addEventListener("click", e => {
+    const btn = e.target.closest("[data-settings-tab]");
+    if (btn) selectSettingsTab(btn.dataset.settingsTab);
+  });
+
+  el.settingsBtn.addEventListener("click", () => openSettings());
   el.closeSettingsBtn.addEventListener("click", closeSettings);
   el.settingsOverlay.addEventListener("click", closeSettings);
   el.settingsPane.addEventListener("keydown", e => { if (e.key === "Escape") closeSettings(); });
@@ -250,7 +270,8 @@ export function initSettingsUI() {
     try {
       const res = await loadInventory();
       if (res?.ok) {
-        el.settingsInvStatus.textContent = `✓ ${(res.skuCount ?? 0).toLocaleString()} SKUs`;
+        const skus = res.inStockSkuCount ?? res.skuCount ?? 0;
+        el.settingsInvStatus.textContent = `✓ ${skus.toLocaleString()} SKUs · ${(res.totalCards ?? 0).toLocaleString()} cards`;
         el.settingsInvStatus.className   = "settings-status settings-status--ok";
       } else {
         el.settingsInvStatus.textContent = res?.error === "SessionExpired" ? "Session expired" : "Failed — check session";
@@ -307,5 +328,74 @@ export function initSettingsUI() {
     el.settingsHistPageSize.value = String(v);
     app.settingsCfg.posHistPageSize = v;
     saveSettings({ posHistPageSize: v });
+  });
+
+  /* ── Inventory Repricing settings ──────────────────────────────── */
+  function syncRepriceInputs() {
+    const c = app.settingsCfg;
+    if (el.settingsRepriceCost)      el.settingsRepriceCost.value      = String(c.posRepriceCost ?? SETTINGS_DEFAULTS.posRepriceCost);
+    if (el.settingsRepriceProfit)    el.settingsRepriceProfit.value    = String(c.posRepriceProfit ?? SETTINGS_DEFAULTS.posRepriceProfit);
+    if (el.settingsRepriceShipping)  el.settingsRepriceShipping.value  = Number(c.posRepriceShipping ?? SETTINGS_DEFAULTS.posRepriceShipping).toFixed(2);
+    if (el.settingsRepriceBuyerShip) el.settingsRepriceBuyerShip.value = Number(c.posRepriceBuyerShipping ?? SETTINGS_DEFAULTS.posRepriceBuyerShipping).toFixed(2);
+    if (el.settingsRepriceCategory)  el.settingsRepriceCategory.value  = String(c.posRepriceCategory ?? SETTINGS_DEFAULTS.posRepriceCategory);
+    if (el.settingsRepriceMinPrice)  el.settingsRepriceMinPrice.value  = Number(c.posRepriceMinPrice ?? SETTINGS_DEFAULTS.posRepriceMinPrice).toFixed(2);
+    if (el.settingsRepriceMaxRed) {
+      el.settingsRepriceMaxRed.value = (c.posRepriceMaxReduction === "" || c.posRepriceMaxReduction == null)
+        ? ""
+        : String(c.posRepriceMaxReduction);
+    }
+  }
+  syncRepriceInputs();
+
+  const bindNumSetting = (inputEl, key, { min = 0, max = 999, decimals = 2, allowEmpty = false } = {}) => {
+    inputEl?.addEventListener("change", () => {
+      const raw = inputEl.value.trim();
+      if (allowEmpty && raw === "") {
+        app.settingsCfg[key] = "";
+        saveSettings({ [key]: "" });
+        return;
+      }
+      const parsed = parseFloat(raw);
+      const val = Number.isNaN(parsed)
+        ? SETTINGS_DEFAULTS[key]
+        : Math.min(max, Math.max(min, parsed));
+      const numVal = Number(val);
+      inputEl.value = decimals != null ? numVal.toFixed(decimals) : String(numVal);
+      app.settingsCfg[key] = numVal;
+      saveSettings({ [key]: numVal });
+    });
+  };
+
+  bindNumSetting(el.settingsRepriceCost,      "posRepriceCost",          { min: 0, max: 1, decimals: null });
+  bindNumSetting(el.settingsRepriceProfit,    "posRepriceProfit",        { min: 0, max: 5, decimals: null });
+  bindNumSetting(el.settingsRepriceShipping,  "posRepriceShipping",      { min: 0, max: 50, decimals: 2 });
+  bindNumSetting(el.settingsRepriceBuyerShip, "posRepriceBuyerShipping", { min: 0, max: 50, decimals: 2 });
+  bindNumSetting(el.settingsRepriceMinPrice,  "posRepriceMinPrice",      { min: 0.01, max: 100, decimals: 2 });
+  bindNumSetting(el.settingsRepriceMaxRed,    "posRepriceMaxReduction",  { min: 0, max: 10000, decimals: 2, allowEmpty: true });
+
+  el.settingsRepriceCategory?.addEventListener("change", () => {
+    const v = el.settingsRepriceCategory.value.trim();
+    app.settingsCfg.posRepriceCategory = v;
+    saveSettings({ posRepriceCategory: v });
+  });
+
+  el.settingsRepriceReset?.addEventListener("click", () => {
+    const resetPatch = {
+      posRepriceCost:          SETTINGS_DEFAULTS.posRepriceCost,
+      posRepriceProfit:        SETTINGS_DEFAULTS.posRepriceProfit,
+      posRepriceShipping:      SETTINGS_DEFAULTS.posRepriceShipping,
+      posRepriceBuyerShipping: SETTINGS_DEFAULTS.posRepriceBuyerShipping,
+      posRepriceCategory:      SETTINGS_DEFAULTS.posRepriceCategory,
+      posRepriceMinPrice:      SETTINGS_DEFAULTS.posRepriceMinPrice,
+      posRepriceMaxReduction:  SETTINGS_DEFAULTS.posRepriceMaxReduction,
+    };
+    Object.assign(app.settingsCfg, resetPatch);
+    saveSettings(resetPatch);
+    syncRepriceInputs();
+  });
+
+  el.settingsRepriceOpenBtn?.addEventListener("click", () => {
+    closeSettings();
+    hooks.openRepriceModal?.({ autoRun: true });
   });
 }

@@ -2,7 +2,9 @@
  * typeahead.js — reusable accessible dropdown typeahead + set-code & card-name bindings.
  */
 import { numMatches } from "../api/httpHelpers.js";
-import { app, el, esc } from "./posState.js";
+import { app, el, SUPPORTED_PL_NAMES, renderProductLineBadge, getRowProductLineId, esc } from "./posState.js";
+
+const _SUPPORTED_PL_SET = new Set(SUPPORTED_PL_NAMES.map(n => n.toLowerCase()));
 
 const _TYPEAHEAD_SKIP_TYPES = new Set(["token", "memorabilia", "minigame"]);
 let _setTypeaheadInited      = false;
@@ -66,27 +68,64 @@ function attachTypeahead(input, { listId, getMatches, renderItem, getValue }) {
 }
 
 function getSetTypeaheadCandidates() {
-  if (app.productLineId === 1 && app.scryfallSets.length) {
-    return app.scryfallSets
+  const byKey = new Map();
+  const plId  = app.productLineId;
+
+  const addCandidate = (code, name, itemPlId) => {
+    const c = String(code || "").trim().toUpperCase();
+    const n = String(name || "").trim();
+    if (!c && !n) return;
+    const dedup = c ? `${itemPlId}|${c}` : `${itemPlId}|name:${n.toLowerCase()}`;
+    if (!byKey.has(dedup)) {
+      byKey.set(dedup, { code: c, name: n || c, plId: itemPlId });
+    }
+  };
+
+  // 1. MTG Scryfall sets (for MTG or All)
+  if ((plId === 1 || plId === 0) && app.scryfallSets.length) {
+    const sfSorted = app.scryfallSets
       .filter(s => !_TYPEAHEAD_SKIP_TYPES.has(s.type))
       .sort((a, b) => {
         const rank = t => t === "expansion" ? 0 : t === "core" ? 1 : t === "masters" ? 2 : 3;
         const dr = rank(a.type) - rank(b.type);
         return dr !== 0 ? dr : a.name.localeCompare(b.name);
       });
+    for (const s of sfSorted) addCandidate(s.code, s.name, 1);
   }
-  const byCode = new Map();
-  const plLow  = app.activeConfig.productLineName.toLowerCase();
+
+  // 2. Live TCGplayer catalog sets for PKM / ONE / RFT (for matching line or All)
+  for (const [catPlId, sets] of app.catalogSetsByPl) {
+    if (plId !== 0 && catPlId !== plId) continue;
+    for (const s of sets) {
+      addCandidate(s.code, s.name, catPlId);
+    }
+  }
+
+  // 3. Inventory-derived set codes (including dash-prefixed collector numbers like OP01-047)
+  const plLow = (app.activeConfig.productLineName || "").toLowerCase();
   if (app.inventory?.nameIndex) {
     for (const entries of app.inventory.nameIndex.values()) {
       for (const e of entries) {
-        if (e.productLine && e.productLine.toLowerCase() !== plLow) continue;
-        const code = (e._tcgSetCode || e._setCode || "").toUpperCase();
-        if (code && !byCode.has(code)) byCode.set(code, { code, name: e.setName || code });
+        if (e.productLine) {
+          const ePl = e.productLine.toLowerCase();
+          if (plLow ? ePl !== plLow : !_SUPPORTED_PL_SET.has(ePl)) continue;
+        }
+        const dashCode = (e.number && e.number.includes("-"))
+          ? e.number.slice(0, e.number.lastIndexOf("-")).toUpperCase()
+          : "";
+        const code = (e._tcgSetCode || e._setCode || dashCode || "").toUpperCase();
+        if (code) addCandidate(code, e.setName || code, getRowProductLineId(e));
       }
     }
   }
-  return [...byCode.values()].sort((a, b) => a.name.localeCompare(b.name));
+
+  const list = [...byKey.values()];
+  if (plId === 1) return list; // Preserve Scryfall expansion-first sort for MTG
+  return list.sort((a, b) => {
+    // Prefer entries that have an official short set code
+    if (Boolean(a.code) !== Boolean(b.code)) return a.code ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
 }
 
 export function initSetTypeahead() {
@@ -98,14 +137,19 @@ export function initSetTypeahead() {
     getMatches: q => {
       if (!app.activeConfig.showSetCode) return [];
       return getSetTypeaheadCandidates().filter(s =>
-        s.code.toLowerCase().startsWith(q) || s.name.toLowerCase().includes(q)
+        (s.code && s.code.toLowerCase().startsWith(q)) ||
+        s.name.toLowerCase().includes(q)
       );
     },
-    renderItem: (s, i) =>
-      `<li class="set-typeahead-item" data-idx="${i}" data-code="${esc(s.code)}" role="option">` +
-        `<span class="sta-code">${esc(s.code)}</span>` +
+    renderItem: (s, i) => {
+      const badge = app.productLineId === 0 ? renderProductLineBadge({ productLineId: s.plId }) : "";
+      const val   = s.code || s.name;
+      return `<li class="set-typeahead-item" data-idx="${i}" data-code="${esc(val)}" role="option">` +
+        badge +
+        (s.code ? `<span class="sta-code">${esc(s.code)}</span>` : "") +
         `<span class="sta-name">${esc(s.name)}</span>` +
-      `</li>`,
+      `</li>`;
+    },
     getValue: itemEl => itemEl.dataset.code,
   });
 }
@@ -118,10 +162,12 @@ export function initCardNameTypeahead() {
     listId: "name-typeahead-list",
     getMatches: q => {
       if (!app.inventory?.nameIndex) return [];
-      const plQ       = app.activeConfig.productLineName.trim().toLowerCase();
+      const plQ       = (app.activeConfig.productLineName || "").trim().toLowerCase();
       const inStockOn = el.btnInStockToggle.classList.contains("active");
       const setCode   = el.manualSet.value.trim().toUpperCase();
-      const setNameQ  = (app.productLineId === 1 && setCode) ? (app.setNameByCode.get(setCode) || "").toLowerCase() : "";
+      const setNameQ  = ((app.productLineId === 1 || app.productLineId === 0) && setCode)
+        ? (app.setNameByCode.get(setCode) || "").toLowerCase()
+        : "";
       const rawNum    = el.manualNum.value.trim();
       const condQ     = inStockOn ? el.manualCond.value.trim().toLowerCase() : "";
       const foilQ     = (inStockOn && app.activeConfig.showFoilSelect !== false) ? el.manualFoil.value.trim().toLowerCase() : "";
@@ -131,9 +177,12 @@ export function initCardNameTypeahead() {
         const pos = nameLower.indexOf(q);
         if (pos < 0) continue;
 
-        const hasMatch = entries.some(e => {
+        const matchedEntry = entries.find(e => {
           if (inStockOn && e.qty <= 0) return false;
-          if (plQ && e.productLine && e.productLine.toLowerCase() !== plQ) return false;
+          if (e.productLine) {
+            const ePl = e.productLine.toLowerCase();
+            if (plQ ? ePl !== plQ : !_SUPPORTED_PL_SET.has(ePl)) return false;
+          }
           if (setCode) {
             const codeMatch = (e._setCode && e._setCode.toUpperCase() === setCode) ||
                               (e._tcgSetCode && e._tcgSetCode.toUpperCase() === setCode);
@@ -145,22 +194,27 @@ export function initCardNameTypeahead() {
           if (foilQ && e.foilType.toLowerCase()  !== foilQ) return false;
           return true;
         });
-        if (!hasMatch) continue;
+        if (!matchedEntry) continue;
 
-        const disp = entries[0].cardName;
-        if (pos === 0)                                 prefixHits.push(disp);
-        else if (/\s|-|\/|'/.test(nameLower[pos - 1])) wordHits.push(disp);
-        else                                           subHits.push(disp);
+        const item = {
+          name:      matchedEntry.cardName,
+          badgeHtml: app.productLineId === 0 ? renderProductLineBadge(matchedEntry) : "",
+        };
+        if (pos === 0)                                 prefixHits.push(item);
+        else if (/\s|-|\/|'/.test(nameLower[pos - 1])) wordHits.push(item);
+        else                                           subHits.push(item);
       }
 
-      prefixHits.sort((a, b) => a.localeCompare(b));
-      wordHits.sort((a, b) => a.localeCompare(b));
-      subHits.sort((a, b) => a.localeCompare(b));
+      const byName = (a, b) => a.name.localeCompare(b.name);
+      prefixHits.sort(byName);
+      wordHits.sort(byName);
+      subHits.sort(byName);
       return [...prefixHits, ...wordHits, ...subHits];
     },
-    renderItem: (name, i) =>
-      `<li class="set-typeahead-item" data-idx="${i}" data-name="${esc(name)}" role="option">` +
-        `<span class="sta-name" style="color:var(--text)">${esc(name)}</span>` +
+    renderItem: (item, i) =>
+      `<li class="set-typeahead-item" data-idx="${i}" data-name="${esc(item.name)}" role="option">` +
+        item.badgeHtml +
+        `<span class="sta-name" style="color:var(--text)">${esc(item.name)}</span>` +
       `</li>`,
     getValue: itemEl => itemEl.dataset.name,
   });

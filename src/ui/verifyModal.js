@@ -1,6 +1,7 @@
 /**
  * verifyModal.js — Verify Flagged Card modal for low-confidence camera scans.
  */
+import { stripLeadingZeros } from "../api/httpHelpers.js";
 import { searchInventoryMap } from "../api/pricingApi.js";
 import { searchMpCatalog } from "../api/qlApi.js";
 import {
@@ -62,16 +63,25 @@ export async function runVerifyLookup() {
     const sfSetName = (rowPlId === 1 && vSet) ? (app.setNameByCode.get(vSet.toUpperCase()) || "") : "";
     const combinedQ = [vName, vNum].filter(Boolean).join(" ");
 
+    const vNumBase   = vNum.includes("/") ? stripLeadingZeros(vNum.split("/")[0].trim()) : "";
+    const altVerifyQ = (vNumBase && vNumBase !== vNum) ? [vName, vNumBase].filter(Boolean).join(" ") : "";
+
     const [catalogRes, invRes] = await Promise.all([
       mpSlug
-        ? searchMpCatalog(combinedQ || vName || vNum, mpSlug, vNum, vName, 25, "", true, "", 0, vSet.toUpperCase())
-            .then(res => (res.length || !vSet)
-              ? res
-              : searchMpCatalog(combinedQ || vName || vNum, mpSlug, vNum, vName, 25, "", true, ""))
+        ? (async () => {
+            let res = await searchMpCatalog(combinedQ || vName || vNum, mpSlug, vNum, vName, 25, "", true, "", 0, vSet.toUpperCase());
+            if (!res.length && altVerifyQ) {
+              res = await searchMpCatalog(altVerifyQ, mpSlug, vNum, vName, 25, "", true, "", 0, vSet.toUpperCase());
+            }
+            if (!res.length && vSet) {
+              res = await searchMpCatalog(altVerifyQ || combinedQ || vName || vNum, mpSlug, vNum, vName, 25, "", true, "");
+            }
+            return res;
+          })()
         : Promise.resolve([]),
       app.inventory.size > 0
         ? Promise.resolve(searchInventoryMap(
-            app.inventory, vNum, vName, sfSetName, false,
+            app.inventory, vNum, vName, sfSetName,
             rowCfg.productLineName, "", "", vSet.toUpperCase(), false
           ))
         : Promise.resolve([]),

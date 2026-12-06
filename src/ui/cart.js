@@ -6,10 +6,12 @@ import { placeholderSvgDataUri, toTcgVariant } from "../api/httpHelpers.js";
 import {
   app, state, el, hooks,
   getRowProductLineConfig, getRowProductLineId,
+  productLineColorClass, renderProductLineBadge,
   buildConditionOptions, buildFoilTypes,
   invalidateRowPriceCache, persistCart, roundCents, fmt, esc,
 } from "./posState.js";
 import { resolvePrice, computeCartTotals, hydrateRowMarketPricing } from "./pricing.js";
+import { getOrderConflict, renderConflictBadge, updateOrdersHeaderPill } from "./orderConflicts.js";
 
 /** Clear flash class on specific cart rows without tearing down the DOM. */
 export function clearFlashForRowIds(rowIds) {
@@ -76,6 +78,7 @@ export function renderCart() {
     if (el.clearCartBtn) el.clearCartBtn.style.display = "none";
     el.cartList.innerHTML = `<div style="text-align:center;color:var(--muted);padding:48px 20px;font-size:13px;">
       Cart is empty — scan cards or use the Manual Add bar above.</div>`;
+    updateOrdersHeaderPill();
     updateTotals();
     return;
   }
@@ -106,6 +109,12 @@ export function renderCart() {
       : app.inventory.size > 0
         ? `<span class="badge-not-listed">Not in inventory</span>`
         : `<span class="badge-not-listed">Inventory not loaded</span>`;
+
+    const orderConflict = getOrderConflict(item, p);
+    const conflictBadge = renderConflictBadge(orderConflict, p.stock, totalSkuQ);
+    const fixStockBtn   = p.sku > 0
+      ? `<button type="button" class="badge-fix-btn" data-action="fixStock" data-id="${item.rowId}" title="Fix ghost inventory or re-condition SKU ${p.sku}">✎ Fix Stock</button>`
+      : "";
 
     const priceBadge = p.source === "override"
       ? `<span class="price-badge override">Override</span>`
@@ -145,7 +154,7 @@ export function renderCart() {
     const foilOpts  = buildFoilTypes(item.availableVariants, item);
     const rowImgSrc = item.img || rowCfg?.fallback || placeholderSvgDataUri(rowCfg?.label || "TCG");
 
-    return `<div class="cart-row${item.flash ? " flash" : ""}" data-row-id="${item.rowId}">
+    return `<div class="cart-row ${productLineColorClass(item)}${item.flash ? " flash" : ""}${orderConflict ? " cart-row--order-conflict" : ""}" data-row-id="${item.rowId}">
       <div class="card-art">${tcgUrl
         ? `<a href="${esc(tcgUrl)}" target="_blank" rel="noopener noreferrer" tabindex="-1" title="View on TCGplayer">
              <img class="card-img-fallback" data-plid="${rowPlId}" src="${esc(rowImgSrc)}" />
@@ -154,11 +163,11 @@ export function renderCart() {
       </div>
       <div class="card-info">
         <div class="card-name" title="${esc(item.name)}">
-          <span class="pl-badge">${esc(rowCfg.label)}</span>
+          ${renderProductLineBadge(item)}
           <span class="card-name-text">${esc(item.name)}</span>
         </div>
         <div class="card-meta"><span>${esc(item.set)}${item.num ? ` #${esc(item.num)}` : ""}</span><span>SKU: ${p.sku > 0 ? p.sku : "—"}</span></div>
-        <div class="badge-row">${confBadge}${stockBadge}</div>
+        <div class="badge-row">${confBadge}${stockBadge}${conflictBadge}${fixStockBtn}</div>
       </div>
       <select data-action="condition" data-id="${item.rowId}" aria-label="Condition for ${esc(item.name)}">
         ${Object.keys(condOpts).map(c =>
@@ -194,6 +203,7 @@ export function renderCart() {
   }).join("");
 
   if (el.clearCartBtn) el.clearCartBtn.style.display = state.cart.length ? "" : "none";
+  updateOrdersHeaderPill();
   updateTotals();
 }
 
@@ -238,6 +248,24 @@ export function initCartEvents() {
       return;
     }
     if (action === "verify") { hooks.openVerifyModal(rowId); }
+    if (action === "fixStock") {
+      const item = state.cart[idx];
+      const p    = resolvePrice(item);
+      if (p.sku > 0) {
+        hooks.openStockAdjustModal?.({
+          card:        item,
+          sku:         p.sku,
+          condition:   item.condition || "Near Mint",
+          foilType:    item.foilType  || "Normal",
+          stock:       p.stock ?? 0,
+          listedPrice: p.listedPrice ?? p.unitPrice,
+          marketPrice: p.marketPrice,
+          skuMap:      item.skuMap,
+          skuPrices:   item.skuPrices,
+        });
+      }
+      return;
+    }
     if (action === "startOverride") {
       const item = state.cart[idx];
       item.priceOverride = resolvePrice(item).unitPrice;

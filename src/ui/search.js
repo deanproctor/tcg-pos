@@ -13,12 +13,14 @@ import {
   scryfallCollectionLookup, scryfallImageUrl,
 } from "../api/scryfallApi.js";
 import {
-  app, el,
-  normSetToken, setsCompatible, renderConditionBadge,
+  app, el, hooks, SUPPORTED_PL_NAMES,
+  resolveProductLineIdFromName, getRowProductLineId, getRowProductLineConfig,
+  renderProductLineBadge, normSetToken, setsCompatible, renderConditionBadge,
   clearManualInputs, focusManualSearch, fmt, esc,
 } from "./posState.js";
 import { resolvePrice } from "./pricing.js";
 import { addCardToCartWithFlash } from "./cart.js";
+import { getOrderConflict, renderConflictBadge } from "./orderConflicts.js";
 
 let _searchAbortCtrl = null;
 
@@ -111,11 +113,11 @@ function mergeCatalogById(lists) {
  */
 export async function fetchCatalogResults(ctx) {
   const {
-    setCode, cardNum, cardName, searchName, sfSetName,
-    isToken, inStockOnly, mpSlug, sellerKey, mySeq, signal = null,
+    setCode, cardNum, searchName, sfSetName,
+    inStockOnly, mpSlug, sellerKey, mySeq, signal = null,
   } = ctx;
 
-  if (!mpSlug || (inStockOnly && app.inventory.size > 0)) {
+  if (inStockOnly && app.inventory.size > 0) {
     return [];
   }
 
@@ -157,89 +159,132 @@ export async function fetchCatalogResults(ctx) {
     return slug ? paginateSet({ useSlug: slug }) : [];
   }
 
-  // 2. Token set browse (MTG companion token set "t" + setCode)
-  if (isToken && upperSet && !cardNum && !cardName) {
-    el.manualStatus.textContent = "Searching Scryfall…";
-    let sfTokenCards = await scryfallSearch(`type:token set:t${setCode.toLowerCase()}`, reqOpts);
-    if (!sfTokenCards.length && !signal?.aborted) {
-      sfTokenCards = await scryfallSearch(`type:token set:${setCode.toLowerCase()}`, reqOpts);
+  // 2a. Number-only query: probe raw, stripped, 3-digit (PKM/ONE/RFT) & 4-digit (MTG) forms.
+  //     When searching All games (mpSlug is an array), query each game in parallel so
+  //     high-volume games (PKM/MTG) never crowd out One Piece or Riftbound.
+  if (!searchName && cardNum && !cardNum.includes("-")) {
+    const numLeft  = cardNum.includes("/") ? cardNum.split("/")[0].trim() : cardNum;
+    const stripped = stripLeadingZeros(numLeft);
+    const isPlainInt = /^\d+$/.test(stripped);
+    const pad3     = isPlainInt ? stripped.padStart(3, "0") : "";
+    const pad4     = isPlainInt ? stripped.padStart(4, "0") : "";
+
+    if (Array.isArray(mpSlug) && mpSlug.length > 1) {
+      const perGameLimit = Math.max(8, Math.ceil(catalogLimit / mpSlug.length));
+      const runPerGame = (useSlug, useCode) => Promise.all(
+        mpSlug.map(async slug => {
+          // Use each game's native collector-number padding so 1 call finds hits reliably
+          const qPrimary = (slug === "one-piece-card-game" || slug.startsWith("riftbound"))
+            ? (cardNum.includes("/") ? cardNum : (pad3 || cardNum))
+            : cardNum;
+          let hits = await searchMpCatalog(
+            qPrimary, slug, cardNum, "", perGameLimit, useSlug, includeOutOfStock, effectiveSellerKey, 0, useCode, reqOpts
+          );
+          if (!hits.length && app.searchSeq === mySeq && !signal?.aborted) {
+            const alt = qPrimary !== stripped ? stripped : (pad4 || pad3);
+            if (alt && alt !== qPrimary) {
+              hits = await searchMpCatalog(
+                alt, slug, cardNum, "", perGameLimit, useSlug, includeOutOfStock, effectiveSellerKey, 0, useCode, reqOpts
+              );
+            }
+          }
+          return hits;
+        })
+      ).then(mergeCatalogById);
+
+      if (upperSet) {
+        const byCode = await runPerGame("", upperSet);
+        if (byCode.length || app.searchSeq !== mySeq || signal?.aborted) return byCode;
+        const slug = sfSetName ? getMpSetSlug(sfSetName) : "";
+        if (slug) {
+          const bySlug = await runPerGame(slug, "");
+          if (bySlug.length || app.searchSeq !== mySeq || signal?.aborted) return bySlug;
+        }
+      }
+      return runPerGame("", "");
     }
-    if (app.searchSeq !== mySeq || signal?.aborted) return [];
-    const tokenNames = [...new Set(sfTokenCards.map(sf => sf.name).filter(Boolean))].slice(0, 25);
-    if (tokenNames.length) {
-      const lists = await Promise.all(tokenNames.map(name =>
-        searchMpCatalog(
-          `${name} Token`, mpSlug, "", `${name} Token`,
-          catalogLimit, "", includeOutOfStock, effectiveSellerKey, 0, "", reqOpts
+
+    const queryForms = [...new Set([cardNum, stripped, pad3, pad4].filter(Boolean))];
+    if (queryForms.length > 1) {
+      const runForms = (useSlug, useCode) => Promise.all(
+        queryForms.map(qf =>
+          searchMpCatalog(qf, mpSlug, cardNum, "", catalogLimit, useSlug, includeOutOfStock, effectiveSellerKey, 0, useCode, reqOpts)
         )
-      ));
-      return mergeCatalogById(lists);
-    }
-  }
+      ).then(mergeCatalogById);
 
-  // 3a. Number-only plain integer: query raw + 4-digit zero-padded form
-  if (!searchName && cardNum && !cardNum.includes("/") && !cardNum.includes("-")) {
-    const stripped = stripLeadingZeros(cardNum);
-    const padded   = /^\d+$/.test(stripped) ? stripped.padStart(4, "0") : "";
-    if (padded && padded !== cardNum) {
-      const runPair = (useSlug, useCode) => Promise.all([
-        searchMpCatalog(cardNum, mpSlug, cardNum, "", catalogLimit, useSlug, includeOutOfStock, effectiveSellerKey, 0, useCode, reqOpts),
-        searchMpCatalog(padded,  mpSlug, padded,  "", catalogLimit, useSlug, includeOutOfStock, effectiveSellerKey, 0, useCode, reqOpts),
-      ]).then(mergeCatalogById);
-
-      const byCode = await runPair("", upperSet);
+      const byCode = await runForms("", upperSet);
       if (byCode.length || !upperSet || app.searchSeq !== mySeq || signal?.aborted) return byCode;
       const slug = sfSetName ? getMpSetSlug(sfSetName) : "";
       if (slug) {
-        const bySlug = await runPair(slug, "");
+        const bySlug = await runForms(slug, "");
         if (bySlug.length || app.searchSeq !== mySeq || signal?.aborted) return bySlug;
       }
-      return runPair("", "");
+      return runForms("", "");
     }
   }
 
-  // 3b. Unified query (includes both name & collector number in q= when supplied)
+  // 2b. Unified query (includes both name & collector number in q= when supplied;
+  //     when cardNum uses "125/192", falls back to numerator "125" if slash form misses)
+  const numLeft       = cardNum.includes("/") ? stripLeadingZeros(cardNum.split("/")[0].trim()) : "";
   const combinedQuery = [searchName, cardNum].filter(Boolean).join(" ");
-  const baseQuery     = searchName || cardNum;
+  const altQuery      = (numLeft && numLeft !== cardNum)
+    ? [searchName, numLeft].filter(Boolean).join(" ")
+    : "";
+  const baseQuery     = searchName || numLeft || cardNum;
 
-  const runQuery = async (q, { useCode = "", useSlug = "" } = {}) =>
-    searchMpCatalog(
+  const runQuery = async (q, { useCode = "", useSlug = "" } = {}) => {
+    if (Array.isArray(mpSlug) && mpSlug.length > 1 && !useCode && !useSlug) {
+      const perGameLimit = Math.max(8, Math.ceil(catalogLimit / mpSlug.length));
+      const lists = await Promise.all(
+        mpSlug.map(slug =>
+          searchMpCatalog(
+            q, slug, cardNum, searchName, perGameLimit,
+            "", includeOutOfStock, effectiveSellerKey, 0, "", reqOpts
+          )
+        )
+      );
+      return mergeCatalogById(lists);
+    }
+    return searchMpCatalog(
       q, mpSlug, cardNum, searchName, catalogLimit,
       useSlug, includeOutOfStock, effectiveSellerKey, 0, useCode, reqOpts
     );
+  };
+
+  const runWithFallbacks = async (scope) => {
+    let hits = await runQuery(combinedQuery, scope);
+    if (!hits.length && altQuery && altQuery !== combinedQuery && app.searchSeq === mySeq && !signal?.aborted) {
+      hits = await runQuery(altQuery, scope);
+    }
+    if (!hits.length && baseQuery !== combinedQuery && baseQuery !== altQuery && app.searchSeq === mySeq && !signal?.aborted) {
+      hits = await runQuery(baseQuery, scope);
+    }
+    return hits;
+  };
 
   if (upperSet && app.activeConfig.showSetCode) {
-    let byCode = await runQuery(combinedQuery, { useCode: upperSet });
-    if (!byCode.length && combinedQuery !== baseQuery && app.searchSeq === mySeq && !signal?.aborted) {
-      byCode = await runQuery(baseQuery, { useCode: upperSet });
-    }
+    const byCode = await runWithFallbacks({ useCode: upperSet });
     if (byCode.length > 0 || app.searchSeq !== mySeq || signal?.aborted) return byCode;
 
     const slug = sfSetName ? getMpSetSlug(sfSetName) : "";
     if (slug) {
-      let bySlug = await runQuery(combinedQuery, { useSlug: slug });
-      if (!bySlug.length && combinedQuery !== baseQuery && app.searchSeq === mySeq && !signal?.aborted) {
-        bySlug = await runQuery(baseQuery, { useSlug: slug });
-      }
+      const bySlug = await runWithFallbacks({ useSlug: slug });
       if (bySlug.length > 0 || app.searchSeq !== mySeq || signal?.aborted) return bySlug;
     }
   }
 
-  let broad = await runQuery(combinedQuery);
-  if (!broad.length && combinedQuery !== baseQuery && app.searchSeq === mySeq && !signal?.aborted) {
-    broad = await runQuery(baseQuery);
-  }
-  return broad;
+  return runWithFallbacks({});
 }
 
 async function enrichItemsWithImages(items, { mpSlug, mySeq, signal = null }) {
   const needing = items.filter(c => !hasRealImg(c));
-  if (!needing.length || !mpSlug) return [];
+  if (!needing.length) return [];
 
   const uniquePairs = [...new Map(needing.map(c => [itemDedupKey(c), c])).values()];
   const fetched = (await Promise.all(
     uniquePairs.map(async c => {
       if (app.searchSeq !== mySeq || signal?.aborted) return [];
+      const itemSlug = getRowProductLineConfig(c).mpProductLineSlug || mpSlug || "";
       const cleanName = c.name
         .replace(/\s*\(\d[^)]*\)\s*/g, " ")
         .replace(/\s+/g, " ").trim();
@@ -257,13 +302,13 @@ async function enrichItemsWithImages(items, { mpSlug, mySeq, signal = null }) {
       const itemSetCode = (c.set || "").toUpperCase();
       if (itemSetCode) {
         const scoped = await searchMpCatalog(
-          cleanName || c.name.trim(), mpSlug, num, cleanName,
+          cleanName || c.name.trim(), itemSlug, num, cleanName,
           10, "", true, "", 0, itemSetCode, { signal }
         ).catch(() => []);
         if (scoped.length > 0 || signal?.aborted) return scoped;
       }
       return searchMpCatalog(
-        cleanName || c.name.trim(), mpSlug, num, cleanName,
+        cleanName || c.name.trim(), itemSlug, num, cleanName,
         10, "", true, "", 0, "", { signal }
       ).catch(() => []);
     })
@@ -275,7 +320,7 @@ async function enrichItemsWithImages(items, { mpSlug, mySeq, signal = null }) {
 /**
  * Non-blocking background thumbnail backfill after the results tray opens.
  */
-async function backfillTrayImages(results, { mpSlug, mySeq, signal, isToken, setCode, resolvedName }) {
+async function backfillTrayImages(results, { mpSlug, mySeq, signal, resolvedName }) {
   const needing = results.filter(c => !hasRealImg(c));
   if (!needing.length) return;
 
@@ -334,30 +379,9 @@ async function backfillTrayImages(results, { mpSlug, mySeq, signal, isToken, set
     if (newlyCached.length) putCachedProducts(newlyCached);
   }
 
-  // 2. Token Scryfall companion image enrichment
-  if (isToken && setCode && results.some(r => !hasRealImg(r))) {
-    let sfTokenCards = await scryfallSearch(`type:token set:t${setCode.toLowerCase()}`, { signal });
-    if (!sfTokenCards.length && !signal?.aborted) {
-      sfTokenCards = await scryfallSearch(`type:token set:${setCode.toLowerCase()}`, { signal });
-    }
-    if (app.searchSeq !== mySeq || signal?.aborted) return;
-    if (sfTokenCards.length) {
-      const sfImgByNum = new Map(
-        sfTokenCards.map(sf => [stripLeadingZeros(sf.collector_number), scryfallImageUrl(sf)])
-      );
-      for (const r of results) {
-        if (hasRealImg(r)) continue;
-        for (const part of String(r.num || "").split(/\s*\/\/\s*/)) {
-          const img = sfImgByNum.get(stripLeadingZeros(part));
-          if (img) { r.img = img; patchDomImg(r, img); break; }
-        }
-      }
-    }
-  }
-
-  // 3. MTG Scryfall fallback — batch /cards/collection first, then sequential search
-  if (app.activeConfig.categoryId === 1) {
-    const stillMissing = results.filter(r => !hasRealImg(r));
+  // 2. MTG Scryfall fallback — only for MTG items missing real images
+  {
+    const stillMissing = results.filter(r => !hasRealImg(r) && getRowProductLineId(r) === 1);
     if (!stillMissing.length) return;
 
     const stripParen = n => n.replace(/\s*\([^)]*\)\s*$/, "").trim();
@@ -480,7 +504,10 @@ export function renderTrayResults() {
       : `<span style="color:var(--muted);font-size:10px">not in inventory</span>`;
     const skuLabel   = p.sku > 0 ? `SKU ${p.sku}` : "";
     const dispCond   = c.condition || condition || "Near Mint";
+    const dispFoil   = c.foilType  || foilType  || "Normal";
     const condHtml   = renderConditionBadge(dispCond);
+    const conflict   = getOrderConflict({ ...c, condition: dispCond, foilType: dispFoil }, p);
+    const conflictHtml = conflict ? `<div class="result-conflict-line">${renderConflictBadge(conflict, p.stock, 0)}</div>` : "";
     const tags       = c.variantTags || [];
     const tagHtml    = `<div class="variant-tags">${condHtml}${tags.map(t => {
       const tl  = t.toLowerCase();
@@ -488,13 +515,21 @@ export function renderTrayResults() {
                 : /showcase|borderless|extended|alternate|serial|rainbow|gold/.test(tl) ? "variant-tag--special" : "";
       return `<span class="variant-tag ${cls}">${esc(t)}</span>`;
     }).join("")}</div>`;
+    const plBadgeHtml = renderProductLineBadge(c);
+    const fixBtnHtml  = p.sku > 0
+      ? `<span class="result-micro-actions"><button type="button" class="result-micro-btn" data-card-action="fix-stock" data-idx="${origIdx}" title="Fix ghost inventory or re-condition SKU ${p.sku}">✎ Fix</button></span>`
+      : "";
 
-    return `<div class="result-card${inStock ? " result-card--in-stock" : ""}" data-idx="${origIdx}" tabindex="0" role="button">
-      <img class="card-img-fallback" data-plid="${c.productLineId ?? app.productLineId}" src="${esc(c.img)}" />
+    return `<div class="result-card${inStock ? " result-card--in-stock" : ""}${conflict ? " result-card--conflict" : ""}" data-idx="${origIdx}" tabindex="0" role="button">
+      <img class="card-img-fallback" data-plid="${getRowProductLineId(c)}" src="${esc(c.img)}" />
       <div class="result-meta">
-        <strong>${esc(c.name)}</strong>
+        <div class="result-head-row">
+          <strong>${plBadgeHtml} ${esc(c.name)}</strong>
+          ${fixBtnHtml}
+        </div>
         <span style="color:var(--muted)">${esc(c.set)}${c.num ? ` #${esc(c.num)}` : ""}${c.setName ? ` · ${esc(c.setName)}` : ""}</span>
         ${tagHtml}
+        ${conflictHtml}
         <div class="result-price-line">${badge} ${stockBadge}${skuLabel ? ` <span style="color:var(--muted);font-size:10px">${esc(skuLabel)}</span>` : ""}</div>
       </div></div>`;
   }).join("");
@@ -507,7 +542,6 @@ export async function handleManualSubmit(e) {
   const cardName    = el.manualName.value.trim();
   const foilType    = (app.activeConfig.showFoilSelect === false) ? "" : el.manualFoil.value;
   const condition   = el.manualCond.value;
-  const isToken     = el.btnTokenToggle.classList.contains("active");
   const inStockOnly = el.btnInStockToggle.classList.contains("active");
 
   if (!setCode && !cardNum && !cardName && !(inStockOnly && condition)) {
@@ -529,58 +563,60 @@ export async function handleManualSubmit(e) {
     el.manualStatus.textContent = "Searching…";
 
     let sfImg     = "";
-    let sfSetName = (app.activeConfig.categoryId === 1 && setCode)
-      ? (app.setNameByCode.get(setCode.toUpperCase()) || "")
+    const upperSet    = setCode.toUpperCase();
+    const knownMtgSet = Boolean(upperSet && app.setNameByCode.has(upperSet));
+    const useScryfall = searchPlId === 1 || (searchPlId === 0 && knownMtgSet);
+    let sfSetName = upperSet
+      ? ((useScryfall ? app.setNameByCode.get(upperSet) : "")
+          || app.catalogSetNameByCode.get(`${searchPlId}|${upperSet}`)
+          || app.catalogSetNameByCode.get(upperSet)
+          || (setCode.length > 6 ? setCode : ""))
       : "";
     let invPre    = null;
 
+    const plFilter = app.activeConfig.productLineName || SUPPORTED_PL_NAMES;
     if (inStockOnly && app.inventory.size > 0) {
       invPre = searchInventoryMap(
-        app.inventory, cardNum, cardName, sfSetName, isToken,
-        app.activeConfig.productLineName,
-        condition, foilType, setCode.toUpperCase(), false
+        app.inventory, cardNum, cardName, sfSetName,
+        plFilter,
+        condition, foilType, upperSet, false
       );
     }
 
     const skipScryfall = Boolean(invPre && invPre.length > 0);
-    if (!skipScryfall && app.activeConfig.categoryId === 1 && setCode && cardNum) {
+    if (!skipScryfall && useScryfall && setCode && cardNum) {
       el.manualStatus.textContent = "Searching Scryfall…";
       sfCard = await scryfallCardLookup(setCode, cardNum, { signal });
       if (app.searchSeq !== mySeq || signal.aborted) return;
       sfImg     = sfCard ? scryfallImageUrl(sfCard) : "";
       sfSetName = sfCard?.set_name || sfSetName || await scryfallSetLookup(setCode, { signal });
       if (app.searchSeq !== mySeq || signal.aborted) return;
-    } else if (!skipScryfall && app.activeConfig.categoryId === 1 && setCode && !cardNum && cardName && !sfSetName) {
+    } else if (!skipScryfall && useScryfall && setCode && !cardNum && cardName && !sfSetName) {
       el.manualStatus.textContent = "Searching Scryfall…";
       sfSetName = await scryfallSetLookup(setCode, { signal });
       if (app.searchSeq !== mySeq || signal.aborted) return;
     }
 
-    const sfIsToken = /\btoken\b/i.test(sfCard?.type_line ?? "");
-    resolvedName = cardName
-      || (isToken ? (sfIsToken ? sfCard?.name : "") : sfCard?.name)
-      || "";
-    const searchName = isToken && resolvedName
-      ? `${resolvedName} Token`
-      : isToken ? "Token" : resolvedName;
+    resolvedName = cardName || sfCard?.name || "";
+    const searchName = resolvedName;
 
     const mpSlug    = app.activeConfig.mpProductLineSlug || "";
     const sellerKey = app.settingsCfg.posSellerKey       || "";
 
     const catalogPromise = fetchCatalogResults({
-      setCode, cardNum, cardName, searchName, sfSetName,
-      isToken, inStockOnly, mpSlug, sellerKey, mySeq, signal,
+      setCode, cardNum, searchName, sfSetName,
+      inStockOnly, mpSlug, sellerKey, mySeq, signal,
     });
     const invPromise = skipScryfall
       ? Promise.resolve(invPre)
       : app.inventory.size > 0
         ? Promise.resolve(searchInventoryMap(
-            app.inventory, cardNum, resolvedName, sfSetName, isToken,
-            app.activeConfig.productLineName,
+            app.inventory, cardNum, resolvedName, sfSetName,
+            plFilter,
             inStockOnly ? condition : "",
             inStockOnly ? foilType  : "",
             setCode.toUpperCase(),
-            !inStockOnly
+            false
           ))
         : Promise.resolve([]);
 
@@ -590,12 +626,13 @@ export async function handleManualSubmit(e) {
     const findCatalogMatch = createCatalogMatcher(catalogRaw);
     const newlyCached      = [];
     const invEnriched      = invRaw.map(c => {
-      const hit = findCatalogMatch(c);
+      const hit     = findCatalogMatch(c);
+      const isMtg   = resolveProductLineIdFromName(c.productLine) === 1 || searchPlId === 1;
       if (!hit) {
-        const resolvedSet = (searchPlId === 1 ? app.setCodeByName.get((c.setName || "").toLowerCase()) : "") || c.set;
+        const resolvedSet = (isMtg ? app.setCodeByName.get((c.setName || "").toLowerCase()) : "") || c.set;
         return resolvedSet !== c.set ? { ...c, set: resolvedSet } : c;
       }
-      const setFromScryfall = Boolean(searchPlId === 1 && c.set && app.setNameByCode.has(c.set));
+      const setFromScryfall = Boolean(isMtg && c.set && app.setNameByCode.has(c.set));
       const displaySetName  = setFromScryfall
         ? (app.setNameByCode.get(c.set) || c.setName)
         : (hit.setName || c.setName);
@@ -631,7 +668,7 @@ export async function handleManualSubmit(e) {
         ...c,
         img:         resolvedImg,
         tcgplayerId: resolvedPid,
-        set:         setFromScryfall ? c.set : (hit.set || (searchPlId === 1 ? app.setCodeByName.get((c.setName || "").toLowerCase()) : "") || c.set),
+        set:         setFromScryfall ? c.set : (hit.set || (isMtg ? app.setCodeByName.get((c.setName || "").toLowerCase()) : "") || c.set),
         setName:     displaySetName,
       };
     });
@@ -648,10 +685,6 @@ export async function handleManualSubmit(e) {
 
     results = inStockOnly ? invEnriched : [...invEnriched, ...catalogOnly];
 
-    if (isToken) {
-      results = results.filter(r => (r.name || "").toLowerCase().includes("token"));
-    }
-
     if (sfImg) {
       for (const r of results) {
         if (!hasRealImg(r) && (!cardNum || numMatches(r.num, cardNum))) r.img = sfImg;
@@ -659,13 +692,16 @@ export async function handleManualSubmit(e) {
     }
 
     for (const r of results) {
-      if (r.productLineId == null) r.productLineId = searchPlId;
+      const resolvedPlId = getRowProductLineId(r);
+      if (resolvedPlId > 0) r.productLineId = resolvedPlId;
+      else if (r.productLineId == null && searchPlId > 0) r.productLineId = searchPlId;
     }
 
-    if (results.length === 0 && sfCard && (!isToken || sfIsToken)) {
+    if (results.length === 0 && sfCard) {
       const sfPrice = parseFloat(sfCard.prices?.usd ?? sfCard.prices?.usd_foil ?? 0) || 0;
       results = [{
-        productLineId: searchPlId,
+        productLineId: 1,
+        productLine:   "Magic",
         name: sfCard.name, num: sfCard.collector_number,
         set: sfCard.set.toUpperCase(), setName: sfCard.set_name,
         tcgplayerId: sfCard.tcgplayer_id || sfCard.tcgplayer_etched_id || null,
@@ -713,11 +749,17 @@ export async function handleManualSubmit(e) {
 
   const mpSlug = app.activeConfig.mpProductLineSlug || "";
   backfillTrayImages(results, {
-    mpSlug, mySeq, signal, isToken, setCode, resolvedName,
+    mpSlug, mySeq, signal, resolvedName,
   }).catch(() => {});
 }
 
 export function initSearchEvents() {
+  hooks.rerenderSearchTray = () => {
+    if (el.manualTray.classList.contains("open") && el.manualResultsGrid._results?.length) {
+      renderTrayResults();
+    }
+  };
+
   const pickTrayCard = (cardEl, keepOpen = false) => {
     const list = el.manualResultsGrid._results || [];
     const item = list[+cardEl.dataset.idx];
@@ -730,10 +772,6 @@ export function initSearchEvents() {
     }
   };
 
-  el.btnTokenToggle.addEventListener("click", () => {
-    el.btnTokenToggle.classList.toggle("active");
-    el.btnTokenToggle.setAttribute("aria-pressed", String(el.btnTokenToggle.classList.contains("active")));
-  });
   el.btnInStockToggle.addEventListener("click", () => {
     el.btnInStockToggle.classList.toggle("active");
     el.btnInStockToggle.setAttribute("aria-pressed", String(el.btnInStockToggle.classList.contains("active")));
@@ -743,10 +781,36 @@ export function initSearchEvents() {
   });
   el.manualForm.addEventListener("submit", handleManualSubmit);
   el.closeTrayBtn.addEventListener("click", () => {
+    _searchAbortCtrl?.abort();
     el.manualTray.classList.remove("open");
+    el.manualResultsGrid._results = [];
+    el.manualResultsGrid.innerHTML = "";
+    clearManualInputs();
+    el.manualFoil.value = "";
+    el.manualCond.value = "";
+    el.manualStatus.textContent = "Enter Set+# or Name and press Enter.";
     focusManualSearch();
   });
   el.manualResultsGrid.addEventListener("click", e => {
+    const micro = e.target.closest("[data-card-action]");
+    if (micro) {
+      e.stopPropagation();
+      const list = el.manualResultsGrid._results || [];
+      const item = list[+micro.dataset.idx];
+      if (!item) return;
+      if (micro.dataset.cardAction === "fix-stock") {
+        const cond = item.condition || el.manualResultsGrid._condition || "Near Mint";
+        const foil = item.foilType  || el.manualResultsGrid._foilType  || "Normal";
+        const p    = resolvePrice({ ...item, condition: cond, foilType: foil });
+        if (p.sku > 0) {
+          hooks.openStockAdjustModal?.({
+            card: item, sku: p.sku, condition: cond, foilType: foil,
+            stock: p.stock ?? 0, listedPrice: p.listedPrice ?? p.unitPrice, marketPrice: p.marketPrice,
+          });
+        }
+      }
+      return;
+    }
     const card = e.target.closest("[data-idx]");
     if (card) pickTrayCard(card, e.shiftKey);
   });

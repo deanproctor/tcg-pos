@@ -310,7 +310,7 @@ function anyModalOrPaneOpen() {
   return [
     "connection-gate-modal", "verify-modal", "checkout-modal", "confirm-modal",
     "history-modal", "settings-pane", "price-check-modal", "stock-adjust-modal",
-    "orders-modal", "help-modal", "reprice-modal",
+    "orders-modal", "help-modal", "reprice-modal", "reprice-apply-modal",
   ].some(id => document.getElementById(id)?.classList.contains("open"));
 }
 
@@ -322,10 +322,63 @@ window.addEventListener("keydown", e => {
     const plByDigit = { Digit0: 0, Digit1: 1, Digit2: 3, Digit3: 4, Digit4: 89 };
     if (plByDigit[e.code] !== undefined) { e.preventDefault(); switchProductLine(plByDigit[e.code]); return; }
     if (e.code === "KeyS") { e.preventDefault(); setScannerCollapsed(!state.scannerCollapsed); return; }
-    if (e.code === "KeyP") {
+
+    const toggleModalOrPane = (modalEl, onClose, onOpen) => {
       e.preventDefault();
-      if (el.priceCheckModal?.classList.contains("open")) closePriceCheckModal();
-      else openPriceCheckModal();
+      if (modalEl?.classList.contains("open")) onClose?.();
+      else if (!anyModalOrPaneOpen()) onOpen?.();
+    };
+
+    if (e.code === "KeyP") {
+      toggleModalOrPane(el.priceCheckModal, closePriceCheckModal, openPriceCheckModal);
+      return;
+    }
+    if (e.code === "KeyR") {
+      toggleModalOrPane(el.repriceModal, closeRepriceModal, () => el.repriceBtn?.click());
+      return;
+    }
+    if (e.code === "KeyO") {
+      toggleModalOrPane(el.ordersModal, closeOrdersModal, () => el.ordersPill?.click());
+      return;
+    }
+    if (e.code === "KeyH") {
+      toggleModalOrPane(
+        document.getElementById("history-modal"),
+        () => document.getElementById("close-history-footer-btn")?.click(),
+        () => document.getElementById("history-btn")?.click()
+      );
+      return;
+    }
+    if (e.code === "Comma") {
+      toggleModalOrPane(
+        el.settingsPane,
+        () => el.closeSettingsBtn?.click(),
+        () => el.settingsBtn?.click()
+      );
+      return;
+    }
+    if (e.code === "KeyI" && !anyModalOrPaneOpen()) {
+      e.preventDefault();
+      el.btnInStockToggle?.click();
+      return;
+    }
+    if (e.code === "KeyK" && !anyModalOrPaneOpen()) {
+      e.preventDefault();
+      el.creditInput?.focus();
+      el.creditInput?.select();
+      return;
+    }
+    if (e.code === "Backspace" && !anyModalOrPaneOpen() && state.cart.length > 0) {
+      e.preventDefault();
+      el.clearCartBtn?.click();
+      return;
+    }
+  }
+
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === "Enter") {
+    if (!anyModalOrPaneOpen() && el.checkoutBtn && !el.checkoutBtn.disabled) {
+      e.preventDefault();
+      el.checkoutBtn.click();
       return;
     }
   }
@@ -356,6 +409,11 @@ window.addEventListener("keydown", e => {
     if (el.stockAdjustModal?.classList.contains("open")) { closeStockAdjustModal(); return; }
     if (el.ordersModal?.classList.contains("open"))      { closeOrdersModal(); return; }
     if (el.priceCheckModal?.classList.contains("open"))  { closePriceCheckModal(); return; }
+    if (document.getElementById("history-modal")?.classList.contains("open")) {
+      document.getElementById("close-history-footer-btn")?.click();
+      return;
+    }
+    if (el.settingsPane?.classList.contains("open"))     { el.closeSettingsBtn?.click(); return; }
     if (el.confirmModal.classList.contains("open"))      { el.confirmCancelBtn.click(); return; }
     if (el.verifyModal.classList.contains("open"))       { closeVerifyModal(); return; }
     if (el.checkoutModal.classList.contains("open") && !el.closeCheckoutX.disabled) {

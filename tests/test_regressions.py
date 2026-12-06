@@ -34,29 +34,22 @@ class TestRegressions(POSFunctionalTestBase):
         run._assert("regressions", "Fix 1 — scan guard: non-zero baseSku returned unchanged",
                     not failures, "; ".join(failures))
 
-        # --- Catalog path sanity (baseSku == 0, uses active FOIL_TYPES) ---
-        # With baseSku=0, computeSku should return foilOff + condOff.
-        # We use the FIRST foil type key from the current active config so
-        # this check is product-line-agnostic.
-        catalog_check = s.js("""
-            (function(){
-                const p    = window.__posTest;
-                const cfg  = p.PRODUCT_LINE_CONFIGS;
-                const pid  = Object.keys(cfg).map(Number).find(id => {
-                    // find which productLine is active by checking pill text
-                    const lbl = document.getElementById('product-line-text')?.textContent || '';
-                    return cfg[id].label === lbl || cfg[id].abbreviation === lbl;
-                }) || 1;
-                // Any key in the active printingConfig with a known skuOff
-                const pc   = cfg[pid]?.printingConfig || {};
-                const normalKey = Object.keys(pc).find(k => pc[k].skuOff === 0);
-                if (!normalKey) return 'no-normal-key';
-                const got = p.computeSku(0, normalKey, 'Near Mint');
-                return got === 0 ? 'ok' : `computeSku(0,${normalKey},NM)=${got}`;
-            })()
-        """)
-        run._assert("regressions", "Fix 1 — catalog path: baseSku=0 + Normal returns 0",
-                    catalog_check == "ok", catalog_check)
+        # --- Zero baseSku guard ---
+        # computeSku(0, ...) must ALWAYS return 0 (never fabricate offset integers like 1, 10, 11).
+        zero_cases = [
+            ("Normal",              "Near Mint"),
+            ("Foil",                "Near Mint"),
+            ("Foil",                "Lightly Played"),
+            ("Foil",                "Damaged"),
+            ("Nontraditional Foil", "Heavily Played"),
+        ]
+        zero_failures = []
+        for ft, cond in zero_cases:
+            got = s.js(f"window.__posTest.computeSku(0, {json.dumps(ft)}, {json.dumps(cond)})")
+            if got != 0:
+                zero_failures.append(f"computeSku(0,{ft!r},{cond!r}): expected 0, got {got}")
+        run._assert("regressions", "Fix 1 — zero baseSku always returns 0 (never fabricated offsets)",
+                    not zero_failures, "; ".join(zero_failures))
 
     def test_regressions__fix3_store_host_removed(self, s, run):
         """Fix 3: STORE_HOST constant must not be defined anywhere accessible."""
@@ -238,3 +231,212 @@ class TestRegressions(POSFunctionalTestBase):
             })()
         """)
         time.sleep(0.3)
+
+    def test_regressions__price_override_deduction(self, s, run):
+        """
+        Overriding unitPrice on a listed card must preserve real stock/deductible
+        status, charge unitPrice in cart totals, and write original listedPrice
+        (not priceOverride) into buildDeductionCSV.
+        """
+        res = s.js("""
+            (function(){
+                const p = window.__posTest;
+                const testSku = '99887766';
+                const prev = p.inventory.get(testSku);
+                p.inventory.set(testSku, {
+                    qty: 3, price: 12.50, skuId: 99887766,
+                    cardName: 'Override Test Card', number: '001',
+                    condition: 'Near Mint', foilType: 'Normal',
+                    setName: 'Test Set', productLine: 'Magic',
+                });
+                try {
+                    const row = {
+                        rowId: 77701, name: 'Override Test Card', set: 'TST',
+                        setName: 'Test Set', num: '001',
+                        baseSku: 99887766, scannedCondition: 'Near Mint', scannedFoilType: 'Normal',
+                        condition: 'Near Mint', foilType: 'Normal',
+                        marketPrice: 10.00, priceOverride: 7.25, qty: 1,
+                    };
+                    p._priceCache.clear();
+                    const priced = p.resolvePrice(row);
+                    const ded = p.buildDeductionCSV([{
+                        sku: priced.sku,
+                        unitPrice: priced.unitPrice,
+                        listedPrice: priced.listedPrice,
+                        qty: row.qty,
+                        maxStock: priced.stock,
+                    }]);
+                    return {
+                        unitPrice: priced.unitPrice,
+                        listedPrice: priced.listedPrice,
+                        source: priced.source,
+                        stock: priced.stock,
+                        deductible: priced.deductible,
+                        csv: ded.csv,
+                    };
+                } finally {
+                    if (prev !== undefined) p.inventory.set(testSku, prev);
+                    else p.inventory.delete(testSku);
+                    p._priceCache.clear();
+                }
+            })()
+        """)
+        run._assert("regressions", "priceOverride sets source='override' and unitPrice=7.25",
+                    res and res.get("source") == "override" and res.get("unitPrice") == 7.25, str(res))
+        run._assert("regressions", "priceOverride preserves stock=3, listedPrice=12.50, deductible=true",
+                    res and res.get("stock") == 3 and res.get("listedPrice") == 12.50 and res.get("deductible") is True,
+                    str(res))
+        run._assert("regressions", "buildDeductionCSV writes listedPrice (12.50), not override (7.25)",
+                    res and "99887766,-1,12.50" in str(res.get("csv", "")), str(res))
+
+    def test_regressions__maxstock_clamping_and_zero_stock(self, s, run):
+        """
+        buildDeductionCSV must clamp over-stock quantities to maxStock, aggregate
+        duplicate SKUs before clamping, and skip 0-stock SKUs. resolvePrice must
+        mark 0-stock listed entries as non-deductible.
+        """
+        res = s.js("""
+            (function(){
+                const p = window.__posTest;
+                const ded = p.buildDeductionCSV([
+                    { sku: 1001, unitPrice: 2.00, listedPrice: 2.50, qty: 5, maxStock: 2 },
+                    { sku: 1002, unitPrice: 3.00, listedPrice: 3.00, qty: 2, maxStock: 4 },
+                    { sku: 1002, unitPrice: 3.00, listedPrice: 3.00, qty: 3, maxStock: 4 },
+                    { sku: 1003, unitPrice: 4.00, listedPrice: 4.00, qty: 1, maxStock: 0 },
+                ]);
+
+                const zeroSku = '99887700';
+                const prev = p.inventory.get(zeroSku);
+                p.inventory.set(zeroSku, {
+                    qty: 0, price: 4.00, skuId: 99887700,
+                    cardName: 'Zero Stock Card', number: '002',
+                    condition: 'Near Mint', foilType: 'Normal',
+                    setName: 'Test Set', productLine: 'Magic',
+                });
+                let zeroPriced;
+                try {
+                    p._priceCache.clear();
+                    zeroPriced = p.resolvePrice({
+                        rowId: 77702, name: 'Zero Stock Card', set: 'TST', num: '002',
+                        baseSku: 99887700, scannedCondition: 'Near Mint', scannedFoilType: 'Normal',
+                        condition: 'Near Mint', foilType: 'Normal', marketPrice: 4.00, qty: 1,
+                    });
+                } finally {
+                    if (prev !== undefined) p.inventory.set(zeroSku, prev);
+                    else p.inventory.delete(zeroSku);
+                    p._priceCache.clear();
+                }
+
+                return {
+                    csv: ded.csv,
+                    rowCount: ded.rows.size,
+                    clamped: ded.clamped,
+                    zeroDeductible: zeroPriced.deductible,
+                    zeroStock: zeroPriced.stock,
+                };
+            })()
+        """)
+        csv_text = str(res.get("csv", "")) if isinstance(res, dict) else ""
+        run._assert("regressions", "buildDeductionCSV clamps single SKU qty 5→2 at listedPrice 2.50",
+                    "1001,-2,2.50" in csv_text, csv_text)
+        run._assert("regressions", "buildDeductionCSV aggregates duplicate SKUs (2+3) and clamps to 4",
+                    "1002,-4,3.00" in csv_text, csv_text)
+        run._assert("regressions", "buildDeductionCSV skips 0-stock SKU 1003",
+                    "1003," not in csv_text and res.get("rowCount") == 2, str(res))
+        run._assert("regressions", "resolvePrice marks 0-stock listed SKU deductible=false",
+                    res.get("zeroStock") == 0 and res.get("zeroDeductible") is False, str(res))
+
+    def test_regressions__nextrowid_restore_no_collision(self, s, run):
+        """
+        Restoring a cart from chrome.storage.session on reload must advance
+        nextRowId past the highest restored rowId so new rows never collide.
+        """
+        from framework import RELOAD_WAIT_S
+        fake_cart = json.dumps([{
+            "rowId": 500, "name": "RowId Restore Card", "set": "TST",
+            "num": "001", "baseSku": 0, "tcgplayerId": None,
+            "marketPrice": 1.00, "img": "", "condition": "Near Mint",
+            "foilType": "Normal", "qty": 1, "lowConfidence": False,
+            "flash": False, "fromInventory": False, "variantTags": [],
+        }])
+        s.js(f"(async()=>{{ await chrome.storage.session.set({{ posCart: {fake_cart} }}); }})()")
+        time.sleep(0.2)
+        s.reload(ignore_cache=False)
+        time.sleep(RELOAD_WAIT_S)
+
+        next_id = s.js("window.__posTest.nextRowId")
+        run._assert("regressions", "nextRowId advances past restored max rowId (500)",
+                    isinstance(next_id, int) and next_id > 500, f"nextRowId={next_id}")
+        self._clear_cart(s)
+
+    def test_regressions__sellerkey_gating_on_catalog_search(self, s, run):
+        """
+        When inStockOnly is OFF, fetchCatalogResults must omit sellerKey and set
+        includeOutOfStock=true (empty listingSearch.filters.range).
+        When inStockOnly is ON and inventory is loaded, fetchCatalogResults must
+        make 0 catalog API calls.
+        """
+        res = s.js("""
+            (async function(){
+                const p = window.__posTest;
+                const origFetch = window.fetch;
+                const captured = [];
+                window.fetch = async (url, opts) => {
+                    if (String(url).includes('mp-search-api.tcgplayer.com')) {
+                        captured.push({ url: String(url), body: JSON.parse(opts?.body || '{}') });
+                        return new Response(JSON.stringify({ results: [{ results: [] }] }), {
+                            status: 200, headers: { 'Content-Type': 'application/json' },
+                        });
+                    }
+                    return origFetch(url, opts);
+                };
+                try {
+                    // 1. inStockOnly=false must omit sellerKey & allow out-of-stock
+                    await p.fetchCatalogResults({
+                        setCode: '', cardNum: '', cardName: 'Black Lotus',
+                        searchName: 'Black Lotus', sfSetName: '', isToken: false,
+                        inStockOnly: false, mpSlug: 'magic', sellerKey: 'f25b4f42',
+                        mySeq: p._searchSeq,
+                    });
+                    const unlistedCall = captured[0] || null;
+                    const countAfterUnlisted = captured.length;
+
+                    // 2. inStockOnly=true with loaded inventory makes 0 catalog calls
+                    const invHadItems = p.inventory.size > 0;
+                    if (!invHadItems) {
+                        p.inventory.set('__dummy__', { qty: 1, price: 1, skuId: 1 });
+                    }
+                    await p.fetchCatalogResults({
+                        setCode: 'TRK', cardNum: '224', cardName: '',
+                        searchName: '', sfSetName: '', isToken: false,
+                        inStockOnly: true, mpSlug: 'magic', sellerKey: 'f25b4f42',
+                        mySeq: p._searchSeq,
+                    });
+                    const callsForInStock = captured.length - countAfterUnlisted;
+                    if (!invHadItems) p.inventory.delete('__dummy__');
+
+                    return {
+                        unlistedSellerKey: unlistedCall?.body?.listingSearch?.filters?.term?.sellerKey ?? null,
+                        unlistedRange: unlistedCall?.body?.listingSearch?.filters?.range ?? null,
+                        callsForInStock,
+                    };
+                } finally {
+                    window.fetch = origFetch;
+                }
+            })()
+        """)
+        run._assert("regressions", "sellerKey omitted when inStockOnly is OFF",
+                    isinstance(res, dict) and res.get("unlistedSellerKey") is None, str(res))
+        run._assert("regressions", "includeOutOfStock=true (empty range) when inStockOnly is OFF",
+                    isinstance(res, dict) and res.get("unlistedRange") == {}, str(res))
+        run._assert("regressions", "0 catalog API calls when inStockOnly is ON and inventory loaded",
+                    isinstance(res, dict) and res.get("callsForInStock") == 0, str(res))
+
+    def test_regressions__settings_sync_images_control_exists(self, s, run):
+        """Settings pane must expose the Sync Missing Images button and status element."""
+        has_els = s.js("""
+            Boolean(document.getElementById('settings-sync-images') &&
+                    document.getElementById('settings-sync-status'))
+        """)
+        run._assert("regressions", "Settings Sync Missing Images controls present",
+                    has_els is True, f"has_els={has_els}")

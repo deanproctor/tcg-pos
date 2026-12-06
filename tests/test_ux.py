@@ -84,52 +84,42 @@ class TestUX(POSFunctionalTestBase):
         self._clear_cart(s)
 
     def test_ux__product_line_dropdown_exists(self, s, run):
-        """Product-line switcher must have the dropdown wrapper and four options."""
+        """Product-line quick tabs must exist with all four product-line options."""
         result = s.js("""(function(){
-            const sw  = document.getElementById('pl-switcher');
-            const dd  = document.getElementById('pl-dropdown');
-            const opts = document.querySelectorAll('#pl-dropdown .pl-option');
-            const plids = Array.from(opts).map(o => Number(o.dataset.plid)).sort((a,b)=>a-b);
+            const tabsWrap = document.getElementById('pl-quick-tabs');
+            const tabs = document.querySelectorAll('#pl-quick-tabs .pl-quick-tab');
+            const plids = Array.from(tabs).map(t => Number(t.dataset.plid)).sort((a,b)=>a-b);
             return {
-                hasSwitcher: !!sw,
-                hasDropdown: !!dd,
-                optCount: opts.length,
+                hasTabsWrap: !!tabsWrap,
+                tabCount: tabs.length,
                 plids: plids,
-                dropdownHidden: dd ? !dd.classList.contains('open') : null,
+                noLegacyDropdown: !document.getElementById('pl-dropdown'),
             };
         })()""")
-        run._assert("ux", "pl-switcher wrapper exists",          result.get("hasSwitcher") is True)
-        run._assert("ux", "pl-dropdown exists",                  result.get("hasDropdown") is True)
-        run._assert("ux", "pl-dropdown has 4 options",           result.get("optCount") == 4, str(result.get("optCount")))
-        run._assert("ux", "pl-dropdown starts hidden",           result.get("dropdownHidden") is True)
-        run._assert("ux", "pl-dropdown options have correct product-line IDs",
+        run._assert("ux", "pl-quick-tabs wrapper exists",           result.get("hasTabsWrap") is True)
+        run._assert("ux", "pl-quick-tabs has 4 product-line tabs",  result.get("tabCount") == 4, str(result.get("tabCount")))
+        run._assert("ux", "legacy header dropdown removed",         result.get("noLegacyDropdown") is True)
+        run._assert("ux", "pl-quick-tabs have correct product-line IDs",
                     sorted(result.get("plids", [])) == [1, 3, 4, 89],
                     str(result.get("plids")))
 
     def test_ux__product_line_dropdown_opens_on_click(self, s, run):
-        """Clicking the product-line pill must open the dropdown."""
-        # Ensure dropdown is closed first
-        s.js("document.getElementById('pl-dropdown')?.classList.remove('open')")
-        s.js("document.getElementById('product-line-pill')?.setAttribute('aria-expanded','false')")
+        """Clicking a quick tab must immediately activate that product line."""
+        s.js("window.__posTest.switchProductLine(1)")
+        time.sleep(0.3)
+        s.js("document.querySelector('#pl-quick-tabs .pl-quick-tab[data-plid=\"3\"]')?.click()")
+        time.sleep(0.3)
+        active_id = s.js("Number(document.querySelector('#pl-quick-tabs .pl-quick-tab.active')?.dataset.plid || 0)")
+        run._assert("ux", "Clicking PKM quick tab activates plid=3", active_id == 3, f"active_id={active_id}")
+        s.js("window.__posTest.switchProductLine(1)")
+        time.sleep(0.3)
 
-        s.js("document.getElementById('product-line-pill').click()")
-        time.sleep(0.15)
-
-        is_open   = s.js("document.getElementById('pl-dropdown').classList.contains('open')")
-        aria_exp  = s.js("document.getElementById('product-line-pill').getAttribute('aria-expanded')")
-        run._assert("ux", "pl-dropdown opens on pill click",         is_open is True,  str(is_open))
-        run._assert("ux", "pill aria-expanded set to true on open",  aria_exp == "true", str(aria_exp))
-
-        # Close it
-        s.js("document.getElementById('pl-dropdown').classList.remove('open')")
-
-    def test_ux__product_line_switch_warning_with_cart(self, s, run):
+    def test_ux__product_line_switch_seamless_with_cart(self, s, run):
         """
-        Clicking a dropdown option when the cart has items must open the styled
-        confirm modal (not window.confirm, which would block CDP).  Cancelling
-        must leave the product line unchanged.
+        Because each cart row stores its own productLineId, switching product
+        lines with items in the cart must switch directly without a blocking
+        warning modal while keeping existing cart items intact.
         """
-        # Add an item via the search form
         s.js("document.getElementById('manual-name').value = 'Mountain'")
         s.js("""document.getElementById('manual-add-form')
                    .dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))""")
@@ -139,37 +129,36 @@ class TestUX(POSFunctionalTestBase):
             s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
             time.sleep(0.4)
         if s.js("window.__posTest.state.cart.length") == 0:
-            run._skip("ux", "Product-line switch warning (no cart items)", "search returned nothing")
+            run._skip("ux", "Product-line switch with cart (no cart items)", "search returned nothing")
             return
 
-        current_text = s.js("document.getElementById('product-line-text')?.textContent || ''")
+        orig_plid = s.js("window.__posTest.state.cart[0]?.productLineId")
+        current_text = s.js("document.querySelector('#pl-quick-tabs .pl-quick-tab.active')?.textContent || ''")
         target_label = "PKM" if str(current_text).strip() != "PKM" else "MTG"
 
-        # Open the dropdown and click a different product line
-        s.js("document.getElementById('product-line-pill')?.click()")
-        time.sleep(0.2)
         s.js(f"""
             (function(){{
-                const opts = document.querySelectorAll('#pl-dropdown .pl-option');
-                for (const o of opts) {{
-                    if (o.textContent.trim().startsWith('{target_label}')) {{ o.click(); return; }}
+                const tabs = document.querySelectorAll('#pl-quick-tabs .pl-quick-tab');
+                for (const t of tabs) {{
+                    if (t.textContent.trim() === '{target_label}') {{ t.click(); return; }}
                 }}
             }})()
         """)
-        time.sleep(0.4)
+        time.sleep(0.5)
 
-        # The styled confirm modal must have opened
         modal_open = s.js("document.getElementById('confirm-modal')?.classList.contains('open') || false")
-        run._assert("ux", "Confirm modal opens on product-line switch with cart items",
-                    modal_open is True, "confirm-modal did not open")
+        new_text = s.js("document.querySelector('#pl-quick-tabs .pl-quick-tab.active')?.textContent || ''")
+        still_plid = s.js("window.__posTest.state.cart[0]?.productLineId")
+        run._assert("ux", "No blocking confirm modal on product-line switch with cart items",
+                    modal_open is False, f"modal_open={modal_open}")
+        run._assert("ux", "Product line switched immediately to target",
+                    target_label in str(new_text), f"was '{current_text}', now '{new_text}'")
+        run._assert("ux", "Existing cart item keeps its original productLineId",
+                    still_plid == orig_plid, f"orig={orig_plid}, now={still_plid}")
 
-        # Cancel — product line must stay the same
-        s.js("document.getElementById('confirm-cancel-btn')?.click()")
-        time.sleep(0.3)
-        new_text = s.js("document.getElementById('product-line-text')?.textContent || ''")
-        run._assert("ux", "Product line unchanged after confirm cancel",
-                    new_text == current_text, f"was '{current_text}', now '{new_text}'")
-
+        # Restore original line & clear cart
+        s.js(f"window.__posTest.switchProductLine({orig_plid or 1})")
+        time.sleep(0.4)
         self._clear_cart(s)
 
     def test_ux__inventory_status_element(self, s, run):

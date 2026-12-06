@@ -35,12 +35,12 @@ class TestProductLine(POSFunctionalTestBase):
         run._assert("productline", "Set code HIDDEN for RFT (id=89)", d == "none", f"display={d}")
 
     def test_productline__pill_text_updates(self, s, run):
-        """Product line pill text must reflect the active line."""
+        """Active product line tab must reflect the active line."""
         for pid, label in [(1, "MTG"), (3, "PKM"), (4, "ONE"), (1, "MTG")]:
             s.js(f"window.__posTest.switchProductLine({pid})")
             time.sleep(0.5)
-            txt = s.js("document.getElementById('product-line-text')?.textContent || ''")
-            run._assert("productline", f"Pill text updates to '{label}'",
+            txt = s.js("document.querySelector('#pl-quick-tabs .pl-quick-tab.active')?.textContent || ''")
+            run._assert("productline", f"Active tab updates to '{label}'",
                         label in txt or label.lower() in txt.lower(), f"got '{txt}'")
 
     def test_productline__price_cache_cleared_on_switch(self, s, run):
@@ -118,58 +118,54 @@ class TestProductLine(POSFunctionalTestBase):
 
     def test_productline__pill_cycles_through_all_lines_in_order(self, s, run):
         """
-        The product-line dropdown must expose all four product lines and allow
-        switching to each one via its pill option.
+        The product-line quick tabs must expose all four product lines and allow
+        switching to each one in a single click.
         """
-        # Start from MTG (id=1) with an empty cart so no confirm fires
         self._clear_cart(s)
         s.js("window.__posTest.switchProductLine(1)")
         time.sleep(0.5)
         expected_cycle = ["PKM", "ONE", "RFT", "MTG"]
         for expected_label in expected_cycle:
-            # Open the dropdown, then click the matching option
-            s.js("document.getElementById('product-line-pill')?.click()")
-            time.sleep(0.2)
             s.js(f"""
                 (function(){{
-                    const opts = document.querySelectorAll('#pl-dropdown .pl-option');
-                    for (const o of opts) {{
-                        if (o.textContent.trim().startsWith('{expected_label}')) {{
-                            o.click(); return;
+                    const tabs = document.querySelectorAll('#pl-quick-tabs .pl-quick-tab');
+                    for (const t of tabs) {{
+                        if (t.textContent.trim() === '{expected_label}') {{
+                            t.click(); return;
                         }}
                     }}
                 }})()
             """)
-            time.sleep(0.8)
-            txt = s.js("document.getElementById('product-line-text')?.textContent || ''")
+            time.sleep(0.5)
+            txt = s.js("document.querySelector('#pl-quick-tabs .pl-quick-tab.active')?.textContent || ''")
             run._assert("productline",
-                        f"Dropdown selects {expected_label}",
+                        f"Quick tab selects {expected_label}",
                         expected_label in str(txt),
                         f"got '{txt}', expected '{expected_label}'")
 
-    def test_productline__cart_rows_rerend_with_new_foil_options(self, s, run):
+    def test_productline__cart_rows_preserve_own_product_line_foil_options(self, s, run):
         """
-        Adding an item on MTG then switching to PKM must re-render cart rows
-        with PKM foil types in their foilType select, not MTG foil types.
+        Each cart row stores its own productLineId: adding an item on MTG then
+        switching to PKM must keep the MTG row's MTG foil options (not mutate
+        them into PKM Holofoil options).
         """
         self._clear_cart(s)
         s.js("window.__posTest.switchProductLine(1)")
         time.sleep(0.5)
         if not self._ensure_cart_has_item(s, run, "productline"):
             return
+        row_plid = s.js("window.__posTest.state.cart[0]?.productLineId")
         s.js("window.__posTest.switchProductLine(3)")
         time.sleep(0.8)
-        # PKM should offer Holofoil; MTG-only "Nontraditional Foil" should not appear
         opts = s.js("""
             Array.from(document.querySelectorAll('[data-action="foilType"] option'))
                  .map(o => o.value)
         """)
-        pkm_ok  = "Holofoil" in (opts or [])
-        mtg_bad = "Nontraditional Foil" in (opts or [])
-        run._assert("productline", "Cart re-renders with PKM foil types after switch",
-                    pkm_ok, f"options={opts}")
-        run._assert("productline", "MTG-only foil type absent after switching to PKM",
-                    not mtg_bad, f"options={opts}")
+        run._assert("productline", "MTG cart row stores productLineId === 1",
+                    row_plid == 1, f"row_plid={row_plid}")
+        run._assert("productline", "MTG cart row retains MTG foil options after switching to PKM",
+                    "Holofoil" not in (opts or []) and "Normal" in (opts or []),
+                    f"options={opts}")
         s.js("window.__posTest.switchProductLine(1)")
         time.sleep(0.5)
         self._clear_cart(s)

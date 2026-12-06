@@ -40,7 +40,7 @@ class TestImages(POSFunctionalTestBase):
               const PAT = /\(0\d+\)|\(Showcase\)|\(Borderless\)|\(Extended Art\)|\(Surge Foil\)/i;
               return (document.getElementById('manual-results-grid')._results || [])
                 .filter(r => r.fromInventory && PAT.test(r.name) &&
-                             r.img && r.img.includes('placehold.co'))
+                             (!r.img || r.img.includes('placehold.co') || r.img.startsWith('data:image/svg+xml')))
                 .map(r => r.name + ' #' + r.num);
             })()
         """)
@@ -103,12 +103,13 @@ class TestImages(POSFunctionalTestBase):
               const mixed = [];
               for (const [num, group] of Object.entries(byNum)) {
                 if (group.length < 2) continue;
-                const hasReal = group.some(r => r.img && !r.img.includes('placehold.co'));
-                const hasPh   = group.some(r => !r.img || r.img.includes('placehold.co'));
+                const isPh    = u => !u || u.includes('placehold.co') || u.startsWith('data:image/svg+xml');
+                const hasReal = group.some(r => !isPh(r.img));
+                const hasPh   = group.some(r => isPh(r.img));
                 if (hasReal && hasPh) {
                   mixed.push({
                     num,
-                    items: group.map(r => r.name + ' img=' + (r.img.includes('placehold.co') ? 'PH' : 'REAL')),
+                    items: group.map(r => r.name + ' img=' + (isPh(r.img) ? 'PH' : 'REAL')),
                   });
                 }
               }
@@ -176,11 +177,12 @@ class TestImages(POSFunctionalTestBase):
               // other item at the same number has a real image.  If so, the
               // plain-name item must also be real.
               const failed = [];
+              const isPh = u => !u || u.includes('placehold.co') || u.startsWith('data:image/svg+xml');
               for (const r of inv) {
                 if (/\(/.test(r.name)) continue;          // skip items that already have parens
-                if (!r.img || !r.img.includes('placehold.co')) continue; // already real
+                if (!isPh(r.img)) continue;               // already real
                 const siblings = (byNum[String(r.num)] || [])
-                  .filter(s2 => s2 !== r && s2.img && !s2.img.includes('placehold.co'));
+                  .filter(s2 => s2 !== r && !isPh(s2.img));
                 if (siblings.length > 0) {
                   failed.push(r.name + ' #' + r.num +
                               ' (sibling with real img: ' + siblings[0].name + ')');
@@ -238,7 +240,7 @@ class TestImages(POSFunctionalTestBase):
             })()
         """, timeout=5)
         run._assert("images", "Error handler replaces broken img src",
-                    result and "placehold.co" in str(result),
+                    result and ("data:image/svg+xml" in str(result) or "placehold.co" in str(result)),
                     f"src after error='{str(result)[:80]}'")
 
     def test_images__preview_hidden_for_placeholder_images(self, s, run):

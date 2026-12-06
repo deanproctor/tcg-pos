@@ -86,7 +86,7 @@ class POSFunctionalTestBase:
                   const r = document.getElementById('manual-results-grid')?._results;
                   if (!r) return null;
                   return { total: r.length,
-                           ph: r.filter(c => c.img && c.img.includes('placehold.co')).length };
+                           ph: r.filter(c => !c.img || c.img.includes('placehold.co') || c.img.startsWith('data:image/svg+xml')).length };
                 })()
             """, timeout=30)
             if snap and isinstance(snap.get("total"), int) and snap["total"] > 0:

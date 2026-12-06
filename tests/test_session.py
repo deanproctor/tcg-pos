@@ -8,18 +8,19 @@ from base import POSFunctionalTestBase
 class TestSession(POSFunctionalTestBase):
 
     def test_session__pill_connected(self, s, run):
-        """Session pill must show 'Connected' text when logged into Seller Portal."""
-        txt = s.js("document.getElementById('session-pill-text')?.textContent || ''")
-        ok  = "Connected" in str(txt) or "connected" in str(txt).lower()
-        run._assert("session", "Session pill shows Connected", ok, txt)
+        """When logged into Seller Portal, sessionOk is true and connection gate stays hidden."""
+        sess_ok   = s.js("window.__posTest.sessionOk")
+        gate_open = s.js("document.getElementById('connection-gate-modal')?.classList.contains('open') || false")
+        run._assert("session", "Seller Portal session connected & gate hidden",
+                    sess_ok is True and gate_open is False,
+                    f"sessionOk={sess_ok}, gate_open={gate_open}")
 
     def test_session__sessionok_matches_pill(self, s, run):
-        """sessionOk boolean must be true when the pill says Connected."""
-        sess_ok = s.js("window.__posTest.sessionOk")
-        txt     = s.js("document.getElementById('session-pill-text')?.textContent || ''")
-        pill_ok = "connected" in str(txt).lower()
-        run._assert("session", "sessionOk matches pill text",
-                    sess_ok == pill_ok, f"sessionOk={sess_ok}, pill='{txt}'")
+        """Connection gate visibility must match sessionOk status."""
+        sess_ok   = s.js("window.__posTest.sessionOk")
+        gate_open = s.js("document.getElementById('connection-gate-modal')?.classList.contains('open') || false")
+        run._assert("session", "sessionOk matches connection gate state",
+                    sess_ok == (not gate_open), f"sessionOk={sess_ok}, gate_open={gate_open}")
 
     def test_session__inventory_loaded(self, s, run):
         """Inventory Map must be populated after startup."""

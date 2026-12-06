@@ -442,14 +442,14 @@ class TestCart(POSFunctionalTestBase):
         self._clear_cart(s)
 
     def test_cart__price_badge_shows_listed_or_market(self, s, run):
-        """Every cart row must show either a 'Listed' or 'Market' price badge."""
+        """Every cart row must show 'Listed', 'Market', or 'Est. Market' price badge."""
         self._clear_cart(s)
         if not self._ensure_cart_has_item(s, run, "cart"):
             return
         badge = s.js("""
             (document.querySelector('.price-badge')?.textContent || '').trim()
         """)
-        run._assert("cart", "Price badge shows 'Listed' or 'Market'",
-                    str(badge).lower() in ("listed", "market"),
+        run._assert("cart", "Price badge shows 'Listed', 'Market', or 'Est. Market'",
+                    str(badge).lower() in ("listed", "market", "est. market"),
                     f"badge='{badge}'")
         self._clear_cart(s)

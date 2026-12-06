@@ -1,0 +1,302 @@
+/**
+ * checkout.js — confirmation dialog, inventory deduction pipeline,
+ * Google Sheets sale logging, audit CSV preview/copy, and cart clearing.
+ */
+import { runDeductionPipeline } from "../api/pricingApi.js";
+import { deleteScanBatch } from "../api/qlApi.js";
+import { appendSaleToSheets } from "./sheetsIntegration.js";
+import { app, state, el, hooks, markSessionExpired, trapFocus, fmt } from "./posState.js";
+import { resolvePrice, computeCartTotals, applyOptimisticInventoryDeduction } from "./pricing.js";
+import { renderCart, updateTotals } from "./cart.js";
+
+let _checkoutTrapCleanup  = null;
+let _saleRecordedForModal = false;
+let _checkoutSucceeded    = false;
+let _postCheckoutInvTimer = null;
+
+export function showConfirmModal(bodyHtml, { title = "Confirm Sale", proceedLabel = "Complete Sale" } = {}) {
+  return new Promise(resolve => {
+    document.getElementById("confirm-modal-body").innerHTML    = bodyHtml;
+    document.getElementById("confirm-modal-title").textContent = title;
+    const backdrop   = el.confirmModal;
+    const proceedBtn = el.confirmProceedBtn;
+    const cancelBtn  = el.confirmCancelBtn;
+    proceedBtn.textContent = proceedLabel;
+    backdrop.classList.add("open");
+    const trapCleanup = trapFocus(backdrop);
+
+    function cleanup(result) {
+      backdrop.classList.remove("open");
+      trapCleanup();
+      proceedBtn.removeEventListener("click", onProceed);
+      cancelBtn.removeEventListener("click", onCancel);
+      backdrop.removeEventListener("click", onBackdrop);
+      resolve(result);
+    }
+    const onProceed  = () => cleanup(true);
+    const onCancel   = () => cleanup(false);
+    const onBackdrop = e  => { if (e.target === backdrop) cleanup(false); };
+
+    proceedBtn.addEventListener("click", onProceed);
+    cancelBtn.addEventListener("click", onCancel);
+    backdrop.addEventListener("click", onBackdrop);
+  });
+}
+
+function setStep(stepEl, mode, label) {
+  stepEl.classList.remove("running", "done", "error");
+  if (mode) stepEl.classList.add(mode);
+  stepEl.querySelector(".step-status").textContent = label;
+}
+
+export function recordSaleAndClearCart() {
+  if (!state.cart.length) return;
+  const { credit, tax, grand } = computeCartTotals();
+  const items = state.cart.map(row => {
+    const p = resolvePrice(row);
+    return {
+      name:      row.name,
+      set:       row.set,
+      setName:   row.setName   || "",
+      num:       row.num       || "",
+      foilType:  row.foilType  || "Normal",
+      condition: row.condition || "Near Mint",
+      qty:       row.qty,
+      unitPrice: p.unitPrice,
+      sku:       p.sku,
+    };
+  });
+  const record = {
+    id:        String(Date.now()),
+    ts:        new Date().toISOString(),
+    credit:    +credit.toFixed(2),
+    tax:       +tax.toFixed(2),
+    total:     +grand.toFixed(2),
+    itemCount: items.reduce((s, i) => s + i.qty, 0),
+    items,
+  };
+
+  if (!window.__POS_TEST_MODE) {
+    appendSaleToSheets(record).then(result => {
+      if (result?.noAuth || result?.needsReauth) {
+        el.scannerStatus.textContent = "Transaction complete. \u26a0 Google Sheets needs re-authorization.";
+        hooks.markSheetsDisconnected("Google Sheets authorization expired — re-authorize to record sales.");
+      }
+    }).catch(err => console.warn("[POS] Sheets write error:", err));
+  }
+
+  state.cart = [];
+  app.priceCache.clear();
+  chrome.storage.session.remove("posCart").catch(() => {});
+  el.creditInput.value = "0.00";
+  _saleRecordedForModal = true;
+  renderCart();
+}
+
+function schedulePostCheckoutInventoryRefresh() {
+  if (_postCheckoutInvTimer) clearTimeout(_postCheckoutInvTimer);
+  _postCheckoutInvTimer = setTimeout(() => {
+    _postCheckoutInvTimer = null;
+    hooks.loadInventory()?.catch?.(() => {});
+  }, 6000);
+}
+
+export async function runCheckoutPipeline() {
+  if (app.isCheckingOut || !state.cart.length) return;
+  if (!app.sessionOk) {
+    el.scannerStatus.textContent = "Seller Portal session expired — sign in to continue.";
+    markSessionExpired();
+    return;
+  }
+
+  app.isCheckingOut = true;
+  el.checkoutBtn.disabled = true;
+
+  try {
+    const { itemCount, subtotal, credit, tax, grand } = computeCartTotals();
+    const resolvedRows = state.cart.map(row => ({ row, p: resolvePrice(row) }));
+    const deductItems = resolvedRows
+      .filter(({ p }) => p.deductible)
+      .map(({ row, p }) => ({
+        sku:         p.sku,
+        unitPrice:   p.unitPrice,
+        listedPrice: p.listedPrice,
+        qty:         row.qty,
+        maxStock:    p.stock,
+      }));
+    const skippedCount = resolvedRows.length - deductItems.length;
+
+    const summaryParts = [`${itemCount} item${itemCount === 1 ? "" : "s"} — ${fmt(grand)}`];
+    if (credit > 0 || tax > 0) {
+      summaryParts.push(
+        `(Subtotal ${fmt(subtotal)}${credit > 0 ? ` − ${fmt(credit)} credit` : ""}${tax > 0 ? ` + ${fmt(tax)} tax` : ""})`
+      );
+    }
+    const confirmMsg = deductItems.length > 0
+      ? `Complete sale?\n\n${summaryParts.join("\n")}\n\nThis will deduct ${deductItems.length} SKU${deductItems.length === 1 ? "" : "s"} from your live TCGplayer inventory.`
+      : `Complete sale?\n\n${summaryParts.join("\n")}\n\n(No in-stock items are listed in your TCGplayer inventory — no deduction will occur.)`;
+
+    const confirmed = await showConfirmModal(confirmMsg.replace(/\n\n/g, "<br><br>").replace(/\n/g, "<br>"));
+    if (!confirmed) return;
+
+    _saleRecordedForModal = false;
+    _checkoutSucceeded    = false;
+    el.checkoutModal.classList.add("open");
+    _checkoutTrapCleanup = trapFocus(el.checkoutModal);
+    el.closeCheckoutX.disabled       = true;
+    el.copyCsvBtn.disabled           = true;
+    el.finishCheckoutBtn.disabled    = true;
+    el.finishCheckoutBtn.textContent = "Finish & Clear Cart";
+    el.finishCheckoutBtn.className   = "btn-success";
+    el.checkoutError.classList.remove("visible");
+    el.pipelineStatus.textContent    = "Processing sale…";
+    el.csvPreview.textContent        = "TCGplayer Id,Add to Quantity,TCG Marketplace Price";
+    el.csvPreview.style.display      = "none";
+    const csvDisc = document.getElementById("csv-disclosure");
+    if (csvDisc) {
+      csvDisc.querySelector("span").textContent = "▶ Audit CSV";
+      csvDisc.setAttribute("aria-expanded", "false");
+    }
+    el.csvRowCount.textContent = "Preparing…";
+    ["step-1", "step-2", "step-3", "step-4"].forEach(id =>
+      setStep(document.getElementById(id), "", "Pending"));
+
+    let moveToLiveFailed = false;
+    let clamped          = [];
+    let deductedRows     = null;
+
+    try {
+      if (window.__POS_TEST_MODE) {
+        ["step-1", "step-2", "step-3", "step-4"].forEach(id =>
+          setStep(document.getElementById(id), "done", "✓ TEST — skipped"));
+        el.pipelineStatus.textContent = "TEST MODE — deduction skipped.";
+        app.lastCsv = "";
+        el.csvPreview.textContent = "(test mode — no CSV generated)";
+        el.csvRowCount.textContent = "0 rows";
+      } else if (deductItems.length === 0) {
+        const skippedMsg = `Skipped (${skippedCount} item${skippedCount === 1 ? "" : "s"} not in stock online)`;
+        setStep(el.step1, "done", `✓ ${skippedMsg}`);
+        setStep(el.step2, "done", "✓ Skipped");
+        setStep(el.step3, "done", "✓ Skipped");
+        app.lastCsv = "";
+        el.csvPreview.textContent = "(nothing to deduct — no in-stock TCGplayer listings)";
+        el.csvRowCount.textContent = "0 rows";
+      } else {
+        const res = await runDeductionPipeline(deductItems, (step, state_, detail) => {
+          const stepEl = el[`step${step}`];
+          setStep(stepEl, state_, state_ === "done" ? "✓ Done" : state_ === "error" ? "✗ Error" : "Running…");
+          if (step === 1 && state_ === "done" && detail) {
+            app.lastCsv = detail.csv;
+            el.csvPreview.textContent = detail.csv;
+            el.csvRowCount.textContent = `${detail.rows.size} unique SKU row${detail.rows.size === 1 ? "" : "s"}`
+              + (skippedCount ? ` (+${skippedCount} skipped)` : "")
+              + (detail.clamped.length ? ` · ${detail.clamped.length} clamped to stock` : "");
+          }
+        });
+        moveToLiveFailed = res.moveToLiveFailed;
+        clamped          = res.clamped || [];
+        deductedRows     = res.rows    || null;
+        if (moveToLiveFailed) setStep(el.step3, "done", "⚠ Staged — needs Move to Live");
+      }
+
+      setStep(el.step4, "running", "Running…");
+      for (const bid of app.pendingBatchIds) {
+        // eslint-disable-next-line no-await-in-loop
+        try { await deleteScanBatch(bid); } catch { /* already gone */ }
+      }
+      app.pendingBatchIds = [];
+      setStep(el.step4, "done", "✓ Done");
+
+      _checkoutSucceeded = true;
+      if (deductedRows) applyOptimisticInventoryDeduction(deductedRows);
+      recordSaleAndClearCart();
+      if (deductItems.length > 0 && !window.__POS_TEST_MODE) {
+        schedulePostCheckoutInventoryRefresh();
+      }
+
+      const clampNote = clamped.length
+        ? ` (${clamped.length} SKU${clamped.length === 1 ? "" : "s"} clamped to available stock)`
+        : "";
+      el.pipelineStatus.textContent = deductItems.length
+        ? (moveToLiveFailed
+            ? `Staged successfully${clampNote} — open TCGplayer Pricing Manager and click Move to Live to finish.`
+            : `Sale complete & recorded${clampNote}. Live listings updated.`)
+        : "Sale complete & recorded. No live listing changes needed.";
+    } catch (err) {
+      _checkoutSucceeded = false;
+      for (const stepEl of [el.step1, el.step2, el.step3, el.step4]) {
+        if (stepEl.classList.contains("running")) setStep(stepEl, "error", "✗ Error");
+      }
+      el.checkoutError.textContent = `Error: ${err.message}`;
+      el.checkoutError.classList.add("visible");
+      el.pipelineStatus.textContent    = "Pipeline failed — cart preserved so you can retry.";
+      el.finishCheckoutBtn.textContent = "Close & Keep Cart";
+      el.finishCheckoutBtn.className   = "btn-danger";
+      if (err.message === "SessionExpired") markSessionExpired();
+    }
+
+    el.closeCheckoutX.disabled    = false;
+    el.copyCsvBtn.disabled        = !app.lastCsv;
+    el.finishCheckoutBtn.disabled = false;
+  } finally {
+    app.isCheckingOut = false;
+    updateTotals();
+  }
+}
+
+export function finishAndClear() {
+  if (_checkoutSucceeded && !_saleRecordedForModal && state.cart.length) {
+    recordSaleAndClearCart();
+  }
+  const wasSuccess = _checkoutSucceeded;
+  _saleRecordedForModal = false;
+  _checkoutSucceeded    = false;
+  if (_checkoutTrapCleanup) { _checkoutTrapCleanup(); _checkoutTrapCleanup = null; }
+  el.checkoutModal.classList.remove("open");
+  el.scannerStatus.textContent = wasSuccess
+    ? "Transaction complete. Cart cleared."
+    : "Checkout cancelled after error. Cart preserved.";
+}
+
+function copyCsvToClipboard() {
+  if (!app.lastCsv) return;
+  navigator.clipboard.writeText(app.lastCsv).then(() => {
+    el.copyCsvBtn.textContent = "Copied!";
+    setTimeout(() => { el.copyCsvBtn.textContent = "Copy CSV"; }, 1400);
+  }).catch(() => {
+    el.pipelineStatus.textContent = "Clipboard blocked — select CSV text above to copy manually.";
+  });
+}
+
+export function initCheckoutEvents() {
+  document.getElementById("csv-disclosure")?.addEventListener("click", () => {
+    const pre  = el.csvPreview;
+    const disc = document.getElementById("csv-disclosure");
+    const open = pre.style.display !== "none";
+    pre.style.display = open ? "none" : "";
+    disc.querySelector("span").textContent = open ? "▶ Audit CSV" : "▼ Audit CSV";
+    disc.setAttribute("aria-expanded", String(!open));
+  });
+
+  el.clearCartBtn?.addEventListener("click", async () => {
+    if (!state.cart.length) return;
+    const total = state.cart.reduce((s, r) => s + r.qty, 0);
+    const ok = await showConfirmModal(
+      `<span style="white-space:nowrap">Clear all <strong>${total}</strong> item(s) from the cart?</span><br><small style="color:var(--muted)">This cannot be undone.</small>`,
+      { title: "Clear Cart", proceedLabel: "Clear Cart" }
+    );
+    if (!ok) return;
+    state.cart = [];
+    app.priceCache.clear();
+    chrome.storage.session.remove("posCart").catch(() => {});
+    renderCart();
+  });
+
+  el.checkoutBtn.addEventListener("click", runCheckoutPipeline);
+  el.copyCsvBtn.addEventListener("click", copyCsvToClipboard);
+  el.finishCheckoutBtn.addEventListener("click", finishAndClear);
+  el.closeCheckoutX.addEventListener("click", () => {
+    if (_checkoutTrapCleanup) { _checkoutTrapCleanup(); _checkoutTrapCleanup = null; }
+    el.checkoutModal.classList.remove("open");
+  });
+}

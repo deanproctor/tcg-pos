@@ -1,15 +1,19 @@
 /**
  * tcgApi.js — re-export barrel
  *
- * This file re-exports everything from the focused sub-modules so that
- * existing imports from "./tcgApi.js" continue to work unchanged.
- *
- * For new code, prefer importing directly from the specific module:
- *   import { scryfallCardLookup } from "./scryfallApi.js";
- *   import { getProductLines }    from "./qlApi.js";
- *   import { parseLiveExportCSV } from "./pricingApi.js";
+ * Re-exports everything from the focused sub-modules so existing imports
+ * from "./tcgApi.js" continue to work unchanged.
  */
 
+export {
+  placeholderSvgDataUri, isPlaceholderImg,
+  createRateLimiter, fetchWithRetry, scryfallLimiter, mpSearchLimiter,
+  stripLeadingZeros, normNum, bareNum, numMatches, cleanCatalogName,
+  VARIANT_TO_POS, POS_TO_VARIANT, toPosFoilType, toTcgVariant,
+  PRODUCT_ID_CACHE_KEY, productImageUrl, normProductLine, productCacheKey,
+  loadProductIdCache, getCachedProduct, putCachedProducts, flushProductIdCache,
+  getProductIdCache,
+} from "./httpHelpers.js";
 export * from "./scryfallApi.js";
 export * from "./qlApi.js";
 export * from "./pricingApi.js";

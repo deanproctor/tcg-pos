@@ -23,7 +23,7 @@ class TestSmoke(POSFunctionalTestBase):
     def test_init__all_expected_dom_elements_present(self, s, run):
         """Key DOM elements referenced by pos.js must all exist."""
         ids = [
-            "session-pill", "session-pill-text", "product-line-pill",
+            "pl-quick-tabs", "connection-gate-modal",
             "manual-add-form", "manual-name", "manual-num", "manual-set-wrap",
             "manual-status", "manual-results-tray", "manual-results-grid",
             "cart-list", "total-items", "total-subtotal", "total-grand",

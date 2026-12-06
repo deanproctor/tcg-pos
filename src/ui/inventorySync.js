@@ -1,0 +1,576 @@
+/**
+ * inventorySync.js — Live CSV inventory loading, Scryfall set-code enrichment,
+ * persistent productId cache stamping, and diagnostic background image sync.
+ */
+import {
+  normNum, numMatches, productImageUrl, productCacheKey,
+  loadProductIdCache, getCachedProduct, putCachedProducts,
+  flushProductIdCache, getProductIdCache,
+} from "../api/httpHelpers.js";
+import { downloadLiveExportCSV, parseLiveExportCSV } from "../api/pricingApi.js";
+import { searchMpCatalog, getMpSetSlug, fetchMpSellerSetSlugs } from "../api/qlApi.js";
+import { fetchScryfallSets } from "../api/scryfallApi.js";
+import {
+  app, state, el, hooks, PRODUCT_LINE_CONFIGS,
+  mergeProductLineMetadata, markSessionExpired, normSetToken, sleep,
+} from "./posState.js";
+import { resolvePrice, hydrateRowMarketPricing } from "./pricing.js";
+import { renderCart } from "./cart.js";
+import { initSetTypeahead, initCardNameTypeahead } from "./typeahead.js";
+
+let _imageSyncPromise = null;
+let _loadInvPromise   = null;
+
+const SYNC_COOLDOWN_KEY = "posImageSyncCooldown";
+const SYNC_COOLDOWN_MS  = 24 * 60 * 60 * 1000; // 24 h cooldown for unmatchable items on background sync
+
+async function loadSyncCooldown() {
+  try {
+    if (typeof chrome !== "undefined" && chrome?.storage?.local) {
+      const stored = await chrome.storage.local.get(SYNC_COOLDOWN_KEY);
+      const raw = stored?.[SYNC_COOLDOWN_KEY];
+      if (raw && typeof raw === "object") {
+        const now = Date.now();
+        const pruned = {};
+        for (const [k, ts] of Object.entries(raw)) {
+          if (typeof ts === "number" && now - ts < SYNC_COOLDOWN_MS) pruned[k] = ts;
+        }
+        return pruned;
+      }
+    }
+  } catch { /* ignore */ }
+  return {};
+}
+
+async function saveSyncCooldown(map) {
+  try {
+    if (typeof chrome !== "undefined" && chrome?.storage?.local) {
+      await chrome.storage.local.set({ [SYNC_COOLDOWN_KEY]: map });
+    }
+  } catch { /* ignore */ }
+}
+
+function entrySyncKey(e) {
+  return productCacheKey(e.productLine, e.setName, e.rawProductName || e.cardName, e.number);
+}
+
+/**
+ * Strip all parentheticals and trailing " - <variant>" only as a final fallback
+ * after exact rawProductName and cleaned cardName+num checks.
+ */
+function _coreName(name) {
+  return String(name || "")
+    .replace(/\s*\([^)]*\)/g, "")
+    .replace(/\s+-\s+[^-]+$/, "")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function _plSlugForCsvLine(productLineName) {
+  const low = String(productLineName || "").trim().toLowerCase();
+  for (const cfg of Object.values(PRODUCT_LINE_CONFIGS)) {
+    if (cfg.productLineName.toLowerCase() === low && cfg.mpProductLineSlug) {
+      return cfg.mpProductLineSlug;
+    }
+  }
+  return "";
+}
+
+/* ── Set-code enrichment (strictly scoped to Magic: The Gathering) ── */
+export function enrichInventoryWithSetCodes() {
+  if (!app.inventory?.nameIndex || !app.setCodeByName.size) return;
+
+  const scryfallCmdSets = app.scryfallSets
+    .filter(s => s.type === "commander")
+    .map(s => ({ code: s.code, base: s.name.toLowerCase().replace(/\s+commander$/i, "").trim() }));
+
+  function resolveCode(tcgName) {
+    const lc = tcgName.toLowerCase();
+
+    let code = app.setCodeByName.get(lc);
+    if (code) return code;
+
+    const ubStripped = lc.replace(/^universes beyond:\s*/i, "");
+    code = app.setCodeByName.get(ubStripped);
+    if (code) return code;
+
+    const cmdM = tcgName.match(/^Commander:\s*(.+)$/i);
+    if (cmdM) {
+      const baseNorm = cmdM[1].toLowerCase().replace(/^universes beyond:\s*/i, "");
+      code = app.setCodeByName.get(baseNorm + " commander");
+      if (code) return code;
+      for (const cs of scryfallCmdSets) {
+        if (cs.base.length >= 4 && baseNorm.includes(cs.base)) return cs.code;
+      }
+    }
+
+    if (lc.includes("commander") || ubStripped !== lc) {
+      for (const cs of scryfallCmdSets) {
+        if (!cs.base.startsWith("commander") && cs.base.length >= 4 && ubStripped.includes(cs.base)) {
+          return cs.code;
+        }
+      }
+    }
+
+    return "";
+  }
+
+  for (const entries of app.inventory.nameIndex.values()) {
+    for (const e of entries) {
+      if (e.productLine && e.productLine.toLowerCase() !== "magic") continue;
+      if (!e._setCode && e.setName) {
+        e._setCode = resolveCode(e.setName);
+      }
+    }
+  }
+}
+
+export async function loadScryfallSets() {
+  try {
+    const sets = await fetchScryfallSets();
+    app.scryfallSets = sets;
+    for (const s of sets) {
+      app.setCodeByName.set(s.name.toLowerCase(), s.code);
+      app.setNameByCode.set(s.code, s.name);
+    }
+    enrichInventoryWithSetCodes();
+    initSetTypeahead();
+  } catch (e) {
+    console.warn("[POS] Scryfall sets load failed:", e.message);
+  }
+}
+
+/* ── Persistent productId cache stamping & delta sync ───────────── */
+
+export function stampInventoryFromProductCache(invMap) {
+  if (!invMap?.nameIndex) return { totalInStock: 0, cachedInStock: 0, missedInStock: 0 };
+  let totalInStock = 0, cachedInStock = 0, missedInStock = 0;
+  let missedNumberless = 0, missedNoSetName = 0, missedUnmappedPl = 0;
+  const missedByPl   = {};
+  const sampleMisses = [];
+
+  for (const entries of invMap.nameIndex.values()) {
+    for (const e of entries) {
+      // Check exact rawProductName key first, then cleaned cardName key (preserves existing cache hits)
+      const hit = (e.rawProductName && getCachedProduct(e.productLine, e.setName, e.rawProductName, e.number))
+        || getCachedProduct(e.productLine, e.setName, e.cardName, e.number);
+      if (hit?.productId) {
+        e.tcgplayerId = hit.productId;
+        e.img = productImageUrl(hit.productId);
+        if (hit.setCode) {
+          e._tcgSetCode = hit.setCode.toUpperCase();
+          if (!e._setCode) e._setCode = e._tcgSetCode;
+        }
+      }
+      if (e.qty > 0) {
+        totalInStock++;
+        if (e.tcgplayerId) {
+          cachedInStock++;
+        } else {
+          missedInStock++;
+          const pl = e.productLine || "(none)";
+          missedByPl[pl] = (missedByPl[pl] || 0) + 1;
+          if (!e.number) missedNumberless++;
+          if (!e.setName) missedNoSetName++;
+          if (!_plSlugForCsvLine(e.productLine)) missedUnmappedPl++;
+          if (sampleMisses.length < 15) {
+            sampleMisses.push({
+              skuId: e.skuId,
+              productLine: e.productLine,
+              setName: e.setName,
+              cardName: e.cardName,
+              number: e.number || "(empty)",
+              condition: e.condition,
+              foilType: e.foilType,
+              cacheKey: productCacheKey(e.productLine, e.setName, e.cardName, e.number),
+            });
+          }
+        }
+      }
+    }
+  }
+  return {
+    totalInStock,
+    cachedInStock,
+    missedInStock,
+    missedNumberless,
+    missedNoSetName,
+    missedUnmappedPl,
+    missedByPl,
+    sampleMisses,
+  };
+}
+
+function collectUncachedInStockGroups(invMap, cooldownMap = null) {
+  const groups = new Map();
+  if (!invMap?.nameIndex) return groups;
+  const now = Date.now();
+  for (const entries of invMap.nameIndex.values()) {
+    for (const e of entries) {
+      if (e.qty <= 0 || e.tcgplayerId || !e.setName || !e.productLine) continue;
+      if (cooldownMap) {
+        const ts = cooldownMap[entrySyncKey(e)];
+        if (ts && now - ts < SYNC_COOLDOWN_MS) continue;
+      }
+      const plSlug = _plSlugForCsvLine(e.productLine);
+      if (!plSlug) continue;
+      const key = `${plSlug}|${e.setName}`;
+      let g = groups.get(key);
+      if (!g) {
+        g = { plSlug, productLine: e.productLine, setName: e.setName, entries: [] };
+        groups.set(key, g);
+      }
+      g.entries.push(e);
+    }
+  }
+  return groups;
+}
+
+export async function syncMissingInventoryImages({ background = false, onProgress = null } = {}) {
+  if (_imageSyncPromise) return _imageSyncPromise;
+
+  const run = (async () => {
+    await loadProductIdCache();
+    stampInventoryFromProductCache(app.inventory);
+
+    const cooldownMap = await loadSyncCooldown();
+    // Background sync respects 24 h cooldown; manual Settings sync retries everything
+    const groups = collectUncachedInStockGroups(app.inventory, background ? cooldownMap : null);
+    if (groups.size === 0) {
+      const res = { synced: 0, remaining: 0, totalMisses: 0, setsProcessed: 0 };
+      onProgress?.({ phase: "done", ...res });
+      return res;
+    }
+
+    const sellerKey = (app.settingsCfg.posSellerKey || "").trim();
+    if (!sellerKey) {
+      const totalMisses = [...groups.values()].reduce((s, g) => s + g.entries.length, 0);
+      const res = { synced: 0, remaining: totalMisses, totalMisses, setsProcessed: 0, noSellerKey: true };
+      onProgress?.({ phase: "no-seller-key", ...res });
+      return res;
+    }
+
+    const totalMisses   = [...groups.values()].reduce((s, g) => s + g.entries.length, 0);
+    const activePlSlugs = [...new Set([...groups.values()].map(g => g.plSlug))];
+    onProgress?.({ phase: "aggregations", setsDone: 0, setsTotal: groups.size, synced: 0, totalMisses });
+
+    const slugsByPl = new Map();
+    await Promise.all(activePlSlugs.map(async plSlug => {
+      const displayToSlug = await fetchMpSellerSetSlugs(plSlug, sellerKey);
+      const normToSlug    = new Map();
+      for (const [disp, slug] of displayToSlug) {
+        normToSlug.set(normSetToken(disp), slug);
+      }
+      slugsByPl.set(plSlug, { displayToSlug, normToSlug });
+    }));
+
+    const tasks           = [];
+    const missingSetSlugs = [];
+    for (const g of groups.values()) {
+      const plSlugs = slugsByPl.get(g.plSlug);
+      const setSlug = plSlugs?.displayToSlug.get(g.setName)
+        || plSlugs?.normToSlug.get(normSetToken(g.setName))
+        || getMpSetSlug(g.setName)
+        || "";
+      if (setSlug) {
+        tasks.push({ ...g, setSlug });
+      } else {
+        missingSetSlugs.push({
+          productLine: g.productLine,
+          setName: g.setName,
+          count: g.entries.length,
+          sample: g.entries.slice(0, 3).map(e => `${e.cardName} #${e.number || "(none)"}`),
+        });
+      }
+    }
+
+    console.warn("[POS][ImageSync] Starting delta sync:", {
+      background,
+      totalMisses,
+      groupCount: groups.size,
+      resolvedSetTasks: tasks.length,
+      unresolvedSetSlugs: missingSetSlugs.length,
+      aggregationRequests: activePlSlugs.length,
+      cacheSizeBefore: getProductIdCache().size,
+    });
+    if (missingSetSlugs.length) {
+      console.warn("[POS][ImageSync] Sets skipped (no setSlug found in seller aggregations):", missingSetSlugs);
+    }
+
+    let setsDone       = 0;
+    let synced         = 0;
+    let nextIdx        = 0;
+    let totalPageCalls = 0;
+    const unmatchedDiagnostics = [];
+    const CONCURRENCY = 3;
+    const PAGE_SIZE   = 50;
+    const MAX_PAGES   = 40;
+    const PAGE_DELAY  = background ? 120 : 80;
+
+    const processSetTask = async task => {
+      const seenProductIds  = new Set();
+      const fetchedProducts = [];
+      const toCache         = [];
+      const uncached        = new Set(task.entries);
+      let pagesForSet       = 0;
+
+      // Include Sealed Products whenever a set has Unopened or numberless entries
+      const includeSealed = task.entries.some(
+        e => !e.number || String(e.condition || "").toLowerCase() === "unopened"
+      );
+
+      for (let page = 0; page < MAX_PAGES && uncached.size > 0; page++) {
+        pagesForSet++;
+        totalPageCalls++;
+        // eslint-disable-next-line no-await-in-loop
+        const chunk = await searchMpCatalog(
+          "", task.plSlug, "", "", PAGE_SIZE,
+          task.setSlug, false, sellerKey, page * PAGE_SIZE, "",
+          { cardsOnly: !includeSealed }
+        );
+        if (!chunk.length) break;
+
+        for (const p of chunk) {
+          const pid = Math.round(Number(p.tcgplayerId));
+          if (!pid || seenProductIds.has(pid)) continue;
+          seenProductIds.add(pid);
+          fetchedProducts.push(p);
+
+          const pRawLow  = (p.rawProductName || p.name || "").toLowerCase();
+          const pNameLow = (p.name || "").toLowerCase();
+          const pCoreLow = _coreName(p.rawProductName || p.name);
+          const pNumNorm = normNum(p.num);
+          const pSetCode = p.setCode || "";
+          const pImg     = productImageUrl(pid);
+
+          for (const entry of uncached) {
+            const eRawLow  = (entry.rawProductName || entry.cardName || "").toLowerCase();
+            const eNameLow = (entry.cardName || "").toLowerCase();
+            const eCoreLow = _coreName(entry.rawProductName || entry.cardName);
+            const eNumNorm = normNum(entry.number);
+
+            // 1. Exact TCGplayer catalog Product Name match (highest precision, zero heuristics)
+            const rawMatch   = Boolean(eRawLow && eRawLow === pRawLow);
+            // 2. Cleaned display name + collector number match
+            const cleanMatch = Boolean(eNameLow && eNameLow === pNameLow && numMatches(entry.number, p.num));
+            // 3. Fallback: core name + non-empty exact collector number match
+            const coreMatch  = Boolean(eCoreLow && eCoreLow === pCoreLow && eNumNorm && eNumNorm === pNumNorm);
+            if (!rawMatch && !cleanMatch && !coreMatch) continue;
+
+            entry.tcgplayerId = pid;
+            entry.img = pImg;
+            if (pSetCode) {
+              entry._tcgSetCode = pSetCode.toUpperCase();
+              if (!entry._setCode) entry._setCode = entry._tcgSetCode;
+            }
+            toCache.push({
+              productLine: entry.productLine,
+              setName:     entry.setName,
+              cardName:    entry.rawProductName || entry.cardName,
+              num:         entry.number,
+              productId:   pid,
+              setCode:     entry._setCode || pSetCode,
+            });
+            delete cooldownMap[entrySyncKey(entry)];
+            uncached.delete(entry);
+            synced++;
+          }
+        }
+
+        if (chunk.length < PAGE_SIZE) break;
+        // eslint-disable-next-line no-await-in-loop
+        await sleep(PAGE_DELAY);
+      }
+
+      if (uncached.size > 0) {
+        const now = Date.now();
+        const missedDetails = [...uncached].map(entry => {
+          cooldownMap[entrySyncKey(entry)] = now;
+          const eCore = _coreName(entry.rawProductName || entry.cardName);
+          const eNum  = normNum(entry.number);
+          const nearMisses = fetchedProducts
+            .filter(p => {
+              const pCore = _coreName(p.rawProductName || p.name);
+              const pNum  = normNum(p.num);
+              return (eNum && pNum && eNum === pNum)
+                || (eCore && pCore && (pCore === eCore || pCore.includes(eCore) || eCore.includes(pCore)));
+            })
+            .slice(0, 3)
+            .map(p => ({ apiName: p.rawProductName || p.name, apiNum: p.num || "(empty)", apiProductId: p.tcgplayerId }));
+
+          const reason = nearMisses.length
+            ? "name_or_num_mismatch"
+            : fetchedProducts.length === 0
+              ? "mp_search_returned_0_products_for_set"
+              : "not_returned_by_mp_search";
+          return {
+            skuId: entry.skuId,
+            rawProductName: entry.rawProductName || entry.cardName,
+            cardName: entry.cardName,
+            number: entry.number || "(empty)",
+            condition: entry.condition,
+            foilType: entry.foilType,
+            qty: entry.qty,
+            reason,
+            nearMisses,
+          };
+        });
+        unmatchedDiagnostics.push({
+          productLine: task.productLine,
+          setName: task.setName,
+          setSlug: task.setSlug,
+          pagesFetched: pagesForSet,
+          apiProductsReturned: fetchedProducts.length,
+          matchedInSet: task.entries.length - uncached.size,
+          unmatchedCount: uncached.size,
+          unmatched: missedDetails,
+        });
+      }
+
+      if (toCache.length) putCachedProducts(toCache);
+      setsDone++;
+      if (setsDone % 5 === 0) await flushProductIdCache();
+      onProgress?.({ phase: "syncing", setsDone, setsTotal: tasks.length, synced, totalMisses });
+    };
+
+    const workers = Array.from({ length: Math.min(CONCURRENCY, tasks.length) }, async () => {
+      while (nextIdx < tasks.length) {
+        const task = tasks[nextIdx++];
+        // eslint-disable-next-line no-await-in-loop
+        await processSetTask(task).catch(err => {
+          console.warn(`[POS][ImageSync] Set task failed for "${task.setName}":`, err?.message);
+          setsDone++;
+        });
+      }
+    });
+    await Promise.all(workers);
+    await flushProductIdCache();
+    // Also mark sets with no resolved setSlug under cooldown so they don't re-trigger on every open
+    if (missingSetSlugs.length) {
+      const now = Date.now();
+      for (const g of groups.values()) {
+        if (!tasks.some(t => t.plSlug === g.plSlug && t.setName === g.setName)) {
+          for (const e of g.entries) cooldownMap[entrySyncKey(e)] = now;
+        }
+      }
+    }
+    await saveSyncCooldown(cooldownMap);
+
+    const remaining    = collectUncachedInStockGroups(app.inventory);
+    const remCount     = [...remaining.values()].reduce((s, g) => s + g.entries.length, 0);
+    const reasonCounts = {};
+    for (const d of unmatchedDiagnostics) {
+      for (const u of d.unmatched) {
+        reasonCounts[u.reason] = (reasonCounts[u.reason] || 0) + 1;
+      }
+    }
+    if (missingSetSlugs.length) {
+      reasonCounts.missing_set_slug = missingSetSlugs.reduce((s, m) => s + m.count, 0);
+    }
+
+    console.warn("[POS][ImageSync] Sync finished:", {
+      totalApiRequests: activePlSlugs.length + totalPageCalls,
+      aggregationCalls: activePlSlugs.length,
+      setPageCalls: totalPageCalls,
+      setsProcessed: setsDone,
+      synced,
+      remaining: remCount,
+      cacheSizeAfter: getProductIdCache().size,
+      remainingReasonCounts: reasonCounts,
+    });
+    if (unmatchedDiagnostics.length) {
+      console.warn("[POS][ImageSync] Unmatched set details (expand to inspect nearMisses):", unmatchedDiagnostics);
+    }
+
+    const res = { synced, remaining: remCount, totalMisses, setsProcessed: setsDone };
+    onProgress?.({ phase: "done", ...res });
+    return res;
+  })();
+
+  _imageSyncPromise = run.finally(() => { _imageSyncPromise = null; });
+  return _imageSyncPromise;
+}
+
+/* ── Inventory load (deduplicated, session-safe, feeds dynamic metadata) ── */
+
+function ingestInventoryMetadata(invMap) {
+  if (!invMap?.conditionsByProductLine && !invMap?.printingsByProductLine) return;
+  for (const [idStr, cfg] of Object.entries(PRODUCT_LINE_CONFIGS)) {
+    const plLow = cfg.productLineName.toLowerCase();
+    const conds = [...(invMap.conditionsByProductLine?.get(plLow) ?? [])];
+    const foils = [...(invMap.printingsByProductLine?.get(plLow)  ?? [])];
+    if (conds.length || foils.length) {
+      mergeProductLineMetadata(Number(idStr), { conditions: conds, printings: foils });
+    }
+  }
+}
+
+export async function loadInventory() {
+  if (_loadInvPromise) return _loadInvPromise;
+
+  _loadInvPromise = (async () => {
+    try {
+      el.inventoryStatus.textContent = "Loading inventory…";
+      const [csv] = await Promise.all([
+        downloadLiveExportCSV(),
+        loadProductIdCache(),
+      ]);
+      app.inventory = parseLiveExportCSV(csv);
+      app.priceCache.clear();
+      enrichInventoryWithSetCodes();
+      ingestInventoryMetadata(app.inventory);
+      const cacheStats = stampInventoryFromProductCache(app.inventory);
+      if (cacheStats.missedInStock > 0) {
+        console.warn("[POS][ImageSync] Inventory cache stamp summary:", {
+          totalInStock: cacheStats.totalInStock,
+          cachedInStock: cacheStats.cachedInStock,
+          missedInStock: cacheStats.missedInStock,
+          missedNumberless: cacheStats.missedNumberless,
+          missedNoSetName: cacheStats.missedNoSetName,
+          missedUnmappedPl: cacheStats.missedUnmappedPl,
+          missedByProductLine: cacheStats.missedByPl,
+          cacheEntriesLoaded: getProductIdCache().size,
+          sampleMisses: cacheStats.sampleMisses,
+        });
+      }
+      el.inventoryStatus.textContent = `Inventory: ${(app.inventory.skuCount ?? app.inventory.size).toLocaleString()} SKUs loaded`;
+      initCardNameTypeahead();
+      initSetTypeahead();
+      renderCart();
+
+      for (const r of state.cart) {
+        if (r.tcgplayerId && !r.skuPrices && resolvePrice(r).source === "market") {
+          hydrateRowMarketPricing(r);
+        }
+      }
+
+      if (cacheStats.missedInStock > 0 && app.settingsCfg.posSellerKey && !window.__POS_TEST_MODE) {
+        syncMissingInventoryImages({ background: true }).catch(() => {});
+      }
+      return { ok: true, skuCount: app.inventory.skuCount ?? app.inventory.size };
+    } catch (e) {
+      console.warn("[POS] Inventory load failed:", e.message);
+      if (e.message === "SessionExpired") {
+        markSessionExpired();
+        el.inventoryStatus.textContent = "Session expired — inventory not updated";
+      } else {
+        el.inventoryStatus.textContent = app.inventory.size > 0
+          ? `Inventory refresh failed (using ${(app.inventory.skuCount ?? app.inventory.size).toLocaleString()} cached SKUs)`
+          : "Inventory unavailable — Market prices used";
+      }
+      for (const r of state.cart) {
+        if (!r.fromInventory && r.tcgplayerId && (!r.skuMap || !r.skuPrices)) {
+          hydrateRowMarketPricing(r);
+        }
+      }
+      return { ok: false, error: e.message };
+    } finally {
+      _loadInvPromise = null;
+    }
+  })();
+
+  return _loadInvPromise;
+}
+
+hooks.loadInventory = loadInventory;

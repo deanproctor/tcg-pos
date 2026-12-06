@@ -449,7 +449,7 @@ initHistoryModal(
   }
 
   applyFoilMults(app.settingsCfg.posFoilMults);
-  setScannerCollapsed(Boolean(app.settingsCfg.posScannerCollapsed), { persist: false });
+  setScannerCollapsed(true, { persist: false });
 
   const savedPL = app.settingsCfg.posDefaultPL != null ? Number(app.settingsCfg.posDefaultPL) : 0;
   app.productLineId = (savedPL === 0 || PRODUCT_LINE_CONFIGS[savedPL]) ? savedPL : 0;

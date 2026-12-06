@@ -12,6 +12,7 @@ import {
   fetchWithRetry, createRateLimiter, cleanCatalogName,
 } from "./httpHelpers.js";
 import { splitConditionPrinting } from "./pricingApi.js";
+import { TOTAL_FEE_PERCENTAGE, TCG_FLAT_FEE } from "./repriceEngine.js";
 
 const ORDER_MGMT_BASE = "https://order-management-api.tcgplayer.com";
 const ordersLimiter   = createRateLimiter({ concurrency: 3, minIntervalMs: 100 });
@@ -41,15 +42,10 @@ function splitCsvLine(line) {
 }
 
 /**
- * Parses the CSV returned by
+ * Parses every row of the CSV returned by
  * POST https://order-management-api.tcgplayer.com/orders/export?api-version=2.0
- *
- * Columns:
- *   Order #,Buyer Name,Order Date,Status,Shipping Type,Product Amt,Shipping Amt,Total Amt,Buyer Paid,Carrier Information
- *
- * Returns only unshipped ("Ready to Ship") order summaries.
  */
-export function parseOrderExportCSV(csvText) {
+export function parseAllOrdersExportCSV(csvText) {
   const lines = String(csvText || "").replace(/^\uFEFF/, "").trim().split(/\r?\n/);
   if (lines.length < 2) return [];
 
@@ -58,30 +54,39 @@ export function parseOrderExportCSV(csvText) {
   const iBuyer  = headers.indexOf("buyer name");
   const iDate   = headers.indexOf("order date");
   const iStatus = headers.indexOf("status");
+  const iProd   = headers.indexOf("product amt");
+  const iShip   = headers.indexOf("shipping amt");
   const iTotal  = headers.indexOf("total amt");
 
   if (iOrder < 0 || iStatus < 0) return [];
 
-  const ready = [];
+  const all = [];
   for (let n = 1; n < lines.length; n++) {
     const raw = lines[n].trim();
     if (!raw) continue;
-    const cols   = splitCsvLine(raw);
-    const status = (cols[iStatus] || "").trim();
-    if (!UNSHIPPED_STATUS_RE.test(status)) continue;
-
+    const cols        = splitCsvLine(raw);
+    const status      = (cols[iStatus] || "").trim();
     const orderNumber = (cols[iOrder] || "").trim();
     if (!orderNumber) continue;
 
-    ready.push({
+    all.push({
       orderNumber,
-      buyerName: iBuyer >= 0 ? (cols[iBuyer] || "").trim() : "",
-      orderDate: iDate  >= 0 ? (cols[iDate]  || "").trim() : "",
+      buyerName:   iBuyer >= 0 ? (cols[iBuyer] || "").trim() : "",
+      orderDate:   iDate  >= 0 ? (cols[iDate]  || "").trim() : "",
       status,
-      totalAmt:  iTotal >= 0 ? (parseFloat(cols[iTotal]) || 0) : 0,
+      productAmt:  iProd  >= 0 ? (parseFloat(cols[iProd])  || 0) : 0,
+      shippingAmt: iShip  >= 0 ? (parseFloat(cols[iShip])  || 0) : 0,
+      totalAmt:    iTotal >= 0 ? (parseFloat(cols[iTotal]) || 0) : 0,
     });
   }
-  return ready;
+  return all;
+}
+
+/**
+ * Returns only unshipped ("Ready to Ship") order summaries from an export CSV.
+ */
+export function parseOrderExportCSV(csvText) {
+  return parseAllOrdersExportCSV(csvText).filter(o => UNSHIPPED_STATUS_RE.test(o.status));
 }
 
 /* ── Order detail product parser (/orders/{orderNumber}?api-version=2.0) ─── */
@@ -180,31 +185,20 @@ async function fetchOrderLineItems(orderNumber, buyerName = "", { signal = null 
   }
 }
 
-/**
- * Fetches currently unshipped ("Ready to Ship") Seller Portal orders via:
- *   1. POST https://order-management-api.tcgplayer.com/orders/export?api-version=2.0
- *   2. GET  https://order-management-api.tcgplayer.com/orders/{orderNumber}?api-version=2.0
- *
- * Returns: { ok, orders, items, orderCount, source, reason, authFailed }
- */
-export async function fetchUnshippedOnlineOrders(sellerKey = "", { signal = null } = {}) {
+async function fetchOrdersExportCsvText(sellerKey = "", {
+  searchRange = "LastThreeMonths",
+  from        = 0,
+  size        = 1000,
+  signal      = null,
+} = {}) {
   const key = String(sellerKey || "").trim();
   if (!key) {
-    return {
-      ok:         false,
-      orders:     [],
-      items:      [],
-      orderCount: 0,
-      source:     "none",
-      authFailed: false,
-      reason:     "TCGplayer seller key not set (check Settings or open Seller Portal)",
-    };
+    return { ok: false, csvText: "", authFailed: false, reason: "TCGplayer seller key not set (check Settings or open Seller Portal)" };
   }
 
   const tzOffsetHours = -Math.round(new Date().getTimezoneOffset() / 60);
   const url = `${ORDER_MGMT_BASE}/orders/export?api-version=2.0`;
 
-  let csvText = "";
   try {
     const r = await fetchWithRetry(
       url,
@@ -217,11 +211,11 @@ export async function fetchUnshippedOnlineOrders(sellerKey = "", { signal = null
         },
         body: JSON.stringify({
           searchOrdersRequestModel: {
-            searchRange: "LastThreeMonths",
+            searchRange,
             filters:     { sellerKey: key },
             sortBy:      [{ sortingType: "orderDate", direction: "descending" }],
-            from:        0,
-            size:        1000,
+            from,
+            size,
           },
           timezoneOffset: tzOffsetHours,
         }),
@@ -230,66 +224,212 @@ export async function fetchUnshippedOnlineOrders(sellerKey = "", { signal = null
     );
 
     if (r.status === 401 || r.status === 403) {
-      return {
-        ok:         false,
-        orders:     [],
-        items:      [],
-        orderCount: 0,
-        source:     "none",
-        authFailed: true,
-        reason:     `HTTP ${r.status} from orders export`,
-      };
+      return { ok: false, csvText: "", authFailed: true, reason: `HTTP ${r.status} from orders export` };
     }
     if (!r.ok) {
-      return {
-        ok:         false,
-        orders:     [],
-        items:      [],
-        orderCount: 0,
-        source:     "none",
-        authFailed: false,
-        reason:     `Orders export failed (HTTP ${r.status})`,
-      };
+      return { ok: false, csvText: "", authFailed: false, reason: `Orders export failed (HTTP ${r.status})` };
     }
-    csvText = await r.text();
+    return { ok: true, csvText: await r.text(), authFailed: false, reason: "" };
   } catch (err) {
+    return {
+      ok:         false,
+      csvText:    "",
+      authFailed: false,
+      reason:     err?.message || "Network error fetching orders export",
+    };
+  }
+}
+
+/**
+ * Fetches currently unshipped ("Ready to Ship") Seller Portal orders.
+ * Returns: { ok, orders, items, orderCount, source, reason, authFailed }
+ */
+export async function fetchUnshippedOnlineOrders(sellerKey = "", { signal = null } = {}) {
+  const exp = await fetchOrdersExportCsvText(sellerKey, { signal });
+  if (!exp.ok) {
     return {
       ok:         false,
       orders:     [],
       items:      [],
       orderCount: 0,
       source:     "none",
-      authFailed: false,
-      reason:     err?.message || "Network error fetching orders export",
+      authFailed: exp.authFailed,
+      reason:     exp.reason,
     };
   }
 
-  const readyOrders = parseOrderExportCSV(csvText);
+  const readyOrders = parseOrderExportCSV(exp.csvText);
   if (readyOrders.length === 0) {
-    return {
-      ok:         true,
-      orders:     [],
-      items:      [],
-      orderCount: 0,
-      source:     "live",
-      authFailed: false,
-      reason:     "",
-    };
+    return { ok: true, orders: [], items: [], orderCount: 0, source: "live", authFailed: false, reason: "" };
   }
 
-  // Fetch exact SKU line items for each Ready-to-Ship order in parallel (rate-limited, capped at 40)
   const itemLists = await Promise.all(
     readyOrders.slice(0, 40).map(ord => fetchOrderLineItems(ord.orderNumber, ord.buyerName, { signal }))
   );
-  const items = itemLists.flat();
-
   return {
     ok:         true,
     orders:     readyOrders,
-    items,
+    items:      itemLists.flat(),
     orderCount: readyOrders.length,
     source:     "live",
     authFailed: false,
     reason:     "",
+  };
+}
+
+function normalizeOrderIsoDate(orderDateStr) {
+  const ts = Date.parse(String(orderDateStr || "").trim());
+  if (Number.isNaN(ts)) return String(orderDateStr || "").trim();
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/**
+ * Serializes one order + its parsed line items into `Online Sales` tab rows.
+ * Order-level shipping, estimated TCG fees, and estimated net payout are written
+ * on row 0 of each order so column sums and order counts stay exact.
+ */
+export function buildOnlineOrderRows(order, items) {
+  if (!Array.isArray(items) || !items.length) return [];
+  const dateStr  = normalizeOrderIsoDate(order.orderDate);
+  const shipAmt  = +(Number(order.shippingAmt) || 0).toFixed(2);
+  const totalAmt = +(Number(order.totalAmt) || 0).toFixed(2);
+  const estFees  = +((totalAmt * TOTAL_FEE_PERCENTAGE) + TCG_FLAT_FEE).toFixed(2);
+  const estNet   = +(totalAmt - estFees).toFixed(2);
+
+  return items.map((item, idx) => {
+    const isSealed = /-\s*unopened$/i.test(String(item.rawProductName || "").trim())
+      || String(item.condition || "").toLowerCase() === "unopened";
+    const lineTotal = +((Number(item.unitPrice) || 0) * (Number(item.qty) || 0)).toFixed(2);
+    return [
+      dateStr,
+      String(order.orderNumber || ""),
+      String(order.status || ""),
+      "TCGplayer",
+      String(item.productLine || ""),
+      String(item.rawProductName || item.cardName || ""),
+      String(item.setName || ""),
+      String(item.condition || ""),
+      String(item.foilType || "Normal"),
+      isSealed ? "Sealed" : "Single",
+      Number(item.qty) || 0,
+      +(Number(item.unitPrice) || 0).toFixed(2),
+      lineTotal,
+      item.skuId || "",
+      idx === 0 ? shipAmt : "",
+      idx === 0 ? estFees : "",
+      idx === 0 ? estNet  : "",
+    ];
+  });
+}
+
+/**
+ * Fetches active online orders for `searchRange` ("LastThreeMonths" or "LastTwoYears"),
+ * paginating the export endpoint when >1,000 rows exist, skips cancelled/refunded
+ * and any `Order #` already present in `existingOrderNumbers`, fetches line-item
+ * details in sequential batches (checkpointing via `onBatch` when provided),
+ * and returns formatted rows / totals for the `Online Sales` tab.
+ */
+export async function fetchOnlineOrdersForSync(sellerKey = "", {
+  existingOrderNumbers = new Set(),
+  searchRange          = "LastThreeMonths",
+  onProgress           = null,
+  onBatch              = null,
+  batchSize            = 100,
+  signal               = null,
+} = {}) {
+  const PAGE_SIZE = 1000;
+  const MAX_PAGES = 20;
+  const seenOrderNumbers = new Set();
+  const allUniqueOrders  = [];
+
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const from = page * PAGE_SIZE;
+    // eslint-disable-next-line no-await-in-loop
+    const exp = await fetchOrdersExportCsvText(sellerKey, {
+      searchRange,
+      from,
+      size: PAGE_SIZE,
+      signal,
+    });
+    if (!exp.ok) {
+      return {
+        ok:                false,
+        totalActiveOrders: 0,
+        skippedExisting:   0,
+        newOrdersCount:    0,
+        rows:              [],
+        totalRowsCount:    0,
+        authFailed:        exp.authFailed,
+        reason:            exp.reason,
+      };
+    }
+
+    const rawPageOrders = parseAllOrdersExportCSV(exp.csvText);
+    let newUniqueOnPage = 0;
+    for (const ord of rawPageOrders) {
+      if (!seenOrderNumbers.has(ord.orderNumber)) {
+        seenOrderNumbers.add(ord.orderNumber);
+        allUniqueOrders.push(ord);
+        newUniqueOnPage++;
+      }
+    }
+
+    onProgress?.({ phase: "export", page: page + 1, fetched: allUniqueOrders.length });
+
+    // Stop if this page wasn't full or the server returned no new orders (e.g. ignored `from`)
+    if (rawPageOrders.length < PAGE_SIZE || newUniqueOnPage === 0) break;
+  }
+
+  const allActive = allUniqueOrders.filter(o => !/cancel|refund/i.test(o.status));
+  const pending   = allActive.filter(o => !existingOrderNumbers.has(o.orderNumber));
+  const skippedExisting = allActive.length - pending.length;
+
+  // Sort oldest -> newest so Google Sheet grows chronologically
+  pending.sort((a, b) => (Date.parse(a.orderDate) || 0) - (Date.parse(b.orderDate) || 0));
+
+  let done = 0;
+  const total = pending.length;
+  onProgress?.({ phase: "details", done: 0, total, skippedExisting });
+
+  const step = Math.max(1, batchSize);
+  const allRows = [];
+  let totalRowsCount = 0;
+
+  for (let i = 0; i < pending.length; i += step) {
+    const chunk = pending.slice(i, i + step);
+    // eslint-disable-next-line no-await-in-loop
+    const chunkRowArrays = await Promise.all(chunk.map(async ord => {
+      const items = await fetchOrderLineItems(ord.orderNumber, ord.buyerName, { signal });
+      done++;
+      onProgress?.({ phase: "details", done, total, skippedExisting });
+      return buildOnlineOrderRows(ord, items);
+    }));
+
+    const chunkRows = chunkRowArrays.flat();
+    totalRowsCount += chunkRows.length;
+
+    if (onBatch) {
+      if (chunkRows.length > 0) {
+        // eslint-disable-next-line no-await-in-loop
+        await onBatch(chunkRows, { ordersDone: done, totalOrders: total });
+      }
+    } else {
+      allRows.push(...chunkRows);
+    }
+  }
+
+  return {
+    ok:                true,
+    totalActiveOrders: allActive.length,
+    skippedExisting,
+    newOrdersCount:    pending.length,
+    rows:              allRows,
+    totalRowsCount,
+    authFailed:        false,
+    reason:            "",
   };
 }

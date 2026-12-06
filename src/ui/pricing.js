@@ -2,7 +2,7 @@
  * pricing.js — SKU resolution, per-SKU live market pricing hydration,
  * cart totals, and optimistic post-checkout stock decrement.
  */
-import { normNum, numMatches, toTcgVariant } from "../api/httpHelpers.js";
+import { normNum, numMatches, toPosFoilType, toTcgVariant } from "../api/httpHelpers.js";
 import { fetchProductMarketPricing } from "../api/qlApi.js";
 import {
   app, state, el, hooks, DEFAULT_CONDITION_META,
@@ -29,6 +29,97 @@ export function adjPrice(base, foilType, condition, rowOrPlId = null) {
   const condMap  = getConditionsForProductLine(plId);
   const condMult = condMap[condition]?.mult ?? DEFAULT_CONDITION_META[condition]?.mult ?? 1;
   return Math.max(0.01, +(base * (foilMap[foilType]?.mult ?? 1) * condMult).toFixed(2));
+}
+
+const CONDITION_LADDER = ["Near Mint", "Lightly Played", "Moderately Played", "Heavily Played", "Damaged"];
+
+/**
+ * Estimates a missing SKU's Market Price from the closest known condition of
+ * the same printing in `item.skuPrices` (or closest printing+condition), scaling
+ * cleanly without double-applying foil multipliers on foil-only cards.
+ */
+export function estimateMarketPrice(item, foilType, condition) {
+  const targetFoil    = foilType || "Normal";
+  const targetPosFoil = toPosFoilType(targetFoil);
+  const targetTcgVar  = toTcgVariant(targetFoil);
+  const targetCond    = condition || "Near Mint";
+  const plId          = getRowProductLineId(item);
+  const foilMap       = getFoilTypesForProductLine(plId);
+  const condMap       = getConditionsForProductLine(plId);
+
+  const getCondMult = c => condMap[c]?.mult ?? DEFAULT_CONDITION_META[c]?.mult ?? 1;
+  const getFoilMult = f => foilMap[f]?.mult ?? foilMap[toPosFoilType(f)]?.mult ?? 1;
+  const condIdxOf   = c => CONDITION_LADDER.indexOf(c);
+
+  const allKnown = [];
+  for (const [key, skuVal] of Object.entries(item?.skuMap || {})) {
+    const sep = key.indexOf("|");
+    if (sep < 0) continue;
+    const price = Number(item?.skuPrices?.[skuVal]);
+    if (!(price > 0)) continue;
+    const kCond    = key.slice(0, sep);
+    const kVar     = key.slice(sep + 1);
+    const kPosFoil = toPosFoilType(kVar);
+    allKnown.push({
+      cond:    kCond,
+      varName: kVar,
+      posFoil: kPosFoil,
+      condIdx: condIdxOf(kCond),
+      price,
+    });
+  }
+
+  const targetCondIdx  = condIdxOf(targetCond);
+  const targetCondMult = getCondMult(targetCond);
+  const targetFoilMult = getFoilMult(targetFoil);
+
+  const distScore = e => (targetCondIdx >= 0 && e.condIdx >= 0)
+    ? Math.abs(e.condIdx - targetCondIdx)
+    : 99;
+
+  // Step A: Closest known condition within the exact same printing
+  const samePrinting = allKnown.filter(e =>
+    e.posFoil === targetPosFoil || e.varName === targetTcgVar || e.varName === targetFoil
+  );
+  if (samePrinting.length) {
+    samePrinting.sort((a, b) => distScore(a) - distScore(b) || a.condIdx - b.condIdx);
+    const anchor = samePrinting[0];
+    const anchorMult = getCondMult(anchor.cond) || 1;
+    let est = anchor.price * (targetCondMult / anchorMult);
+
+    if (targetCondIdx >= 0) {
+      let better = null, worse = null;
+      for (const e of samePrinting) {
+        if (e.condIdx >= 0 && e.condIdx < targetCondIdx && (!better || e.condIdx > better.condIdx)) better = e;
+        if (e.condIdx > targetCondIdx && (!worse || e.condIdx < worse.condIdx)) worse = e;
+      }
+      if (better) est = Math.min(est, better.price);
+      if (worse)  est = Math.max(est, worse.price);
+    }
+    return Math.max(0.01, +est.toFixed(2));
+  }
+
+  // Step B: Closest known printing + condition when target printing has zero prices
+  if (allKnown.length) {
+    allKnown.sort((a, b) =>
+      distScore(a) - distScore(b)
+      || (a.posFoil === "Normal" ? -1 : 1) - (b.posFoil === "Normal" ? -1 : 1)
+      || a.condIdx - b.condIdx
+    );
+    const anchor     = allKnown[0];
+    const anchorCond = getCondMult(anchor.cond) || 1;
+    const anchorFoil = getFoilMult(anchor.posFoil) || 1;
+    const est = anchor.price * (targetFoilMult / anchorFoil) * (targetCondMult / anchorCond);
+    return Math.max(0.01, +est.toFixed(2));
+  }
+
+  // Step C: No skuPrices available — avoid double foil mult when single-printing matches
+  const base = Number(item?.marketPrice) || 0;
+  if (!base) return 0;
+  if (item?.availableVariants?.length === 1 && toPosFoilType(item.availableVariants[0]) === targetPosFoil) {
+    return Math.max(0.01, +(base * targetCondMult).toFixed(2));
+  }
+  return adjPrice(base, targetFoil, targetCond, item);
 }
 
 /** Fallback lookup for bare synthetic test Maps that lack inventory.nameIndex. */
@@ -148,7 +239,7 @@ export function resolvePrice(item) {
     : null;
   const marketPrice = exactSkuMarket != null
     ? exactSkuMarket
-    : adjPrice(item.marketPrice, foilType || "Normal", condition || "Near Mint", item);
+    : estimateMarketPrice(item, foilType || "Normal", condition || "Near Mint");
 
   const stock       = inv ? (inv.qty ?? 0) : null;
   // 0-stock historical rows never override live market pricing

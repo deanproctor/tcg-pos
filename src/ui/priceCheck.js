@@ -20,10 +20,11 @@ import {
   productLineColorClass, renderProductLineBadge, getConditionsForProductLine, getFoilTypesForProductLine,
   renderConditionBadge, trapFocus, fmt, esc,
 } from "./posState.js";
-import { resolvePrice, adjPrice } from "./pricing.js";
+import { resolvePrice, estimateMarketPrice } from "./pricing.js";
 import { addCardToCartWithFlash } from "./cart.js";
 import { itemDedupKey, createCatalogMatcher, hasRealImg } from "./search.js";
 import { getOrderConflict, renderConflictBadge } from "./orderConflicts.js";
+import { initPriceCheckTypeahead } from "./typeahead.js";
 
 let _pcAbortCtrl    = null;
 let _pcSeq          = 0;
@@ -82,34 +83,35 @@ async function runPriceCheckSearch(e) {
     const altQ      = (numBase && numBase !== cardNum) ? [queryName, numBase].filter(Boolean).join(" ") : "";
     const setFilter = cfg.showSetCode ? upperSet : "";
 
+    const fetchCatalogWithPagination = async (q, slug, setFilterArg) => {
+      let hits = await searchMpCatalog(
+        q, slug, cardNum, queryName, 50, "", true, "", 0, setFilterArg, { signal }
+      ).catch(() => []);
+      if (!hits.length && altQ && !signal.aborted) {
+        hits = await searchMpCatalog(
+          altQ, slug, cardNum, queryName, 50, "", true, "", 0, setFilterArg, { signal }
+        ).catch(() => []);
+      } else if (hits.length >= 45 && !signal.aborted) {
+        const page2 = await searchMpCatalog(
+          q, slug, cardNum, queryName, 50, "", true, "", 50, setFilterArg, { signal }
+        ).catch(() => []);
+        if (page2.length) hits = [...hits, ...page2];
+      }
+      return hits;
+    };
+
     const catalogPromise = (async () => {
       if (Array.isArray(mpSlug) && mpSlug.length > 1 && !setFilter) {
         const pad3 = (!queryName && cardNum && /^\d+$/.test(stripLeadingZeros(cardNum)))
           ? stripLeadingZeros(cardNum).padStart(3, "0") : "";
-        const lists = await Promise.all(mpSlug.map(async slug => {
+        const lists = await Promise.all(mpSlug.map(slug => {
           const q0 = (!queryName && pad3 && (slug === "one-piece-card-game" || slug.startsWith("riftbound")))
             ? pad3 : combined;
-          let hits = await searchMpCatalog(
-            q0, slug, cardNum, queryName, 8, "", true, "", 0, "", { signal }
-          ).catch(() => []);
-          if (!hits.length && altQ && !signal.aborted) {
-            hits = await searchMpCatalog(
-              altQ, slug, cardNum, queryName, 8, "", true, "", 0, "", { signal }
-            ).catch(() => []);
-          }
-          return hits;
+          return fetchCatalogWithPagination(q0, slug, "");
         }));
         return lists.flat();
       }
-      let hits = await searchMpCatalog(
-        combined, mpSlug, cardNum, queryName, 20, "", true, "", 0, setFilter, { signal }
-      ).catch(() => []);
-      if (!hits.length && altQ && !signal.aborted) {
-        hits = await searchMpCatalog(
-          altQ, mpSlug, cardNum, queryName, 20, "", true, "", 0, setFilter, { signal }
-        ).catch(() => []);
-      }
-      return hits;
+      return fetchCatalogWithPagination(combined, mpSlug, setFilter);
     })();
 
     const invPromise = app.inventory.size > 0
@@ -170,10 +172,12 @@ function renderPriceCheckList() {
   el.pcResultsList.innerHTML = _pcResults.map((c, i) => {
     const active = _pcSelectedCard === c ? " pc-result-item--active" : "";
     const p = resolvePrice({ ...c, condition: "", foilType: "" });
-    const stockTag = p.stock != null && p.stock > 0
+    const inStock = p.stock != null && p.stock > 0;
+    const inStockCls = inStock ? " pc-result-item--in-stock" : "";
+    const stockTag = inStock
       ? `<span style="color:var(--green);font-size:10px;font-weight:700">✓ Stock</span>`
       : `<span style="color:var(--muted);font-size:10px">Catalog</span>`;
-    return `<button type="button" class="pc-result-item${active}" data-pc-idx="${i}">
+    return `<button type="button" class="pc-result-item${inStockCls}${active}" data-pc-idx="${i}">
       <img class="card-img-fallback" data-plid="${getRowProductLineId(c)}" src="${esc(c.img)}" />
       <div class="pc-result-info">
         <div class="pc-result-name">${renderProductLineBadge(c)} ${esc(c.name)}</div>
@@ -209,12 +213,13 @@ function buildMatrixRows(card, marketInfo) {
     for (const condition of conditions) {
       const probe = {
         ...card,
-        productLineId: plId,
+        productLineId:     plId,
         condition,
-        foilType:  printing,
+        foilType:          printing,
         skuMap,
         skuPrices,
-        marketPrice: baseMkt,
+        availableVariants: marketInfo?.variants || card.availableVariants,
+        marketPrice:       baseMkt,
       };
       const resolved = resolvePrice(probe);
       const sku = resolved.sku
@@ -222,7 +227,7 @@ function buildMatrixRows(card, marketInfo) {
         || skuMap[`${condition}|${printing}`]
         || 0;
       const exactMkt = (sku > 0 && skuPrices[sku] != null) ? Number(skuPrices[sku]) : null;
-      const market   = exactMkt != null ? exactMkt : adjPrice(baseMkt, printing, condition, probe);
+      const market   = exactMkt != null ? exactMkt : estimateMarketPrice(probe, printing, condition);
       const conflict = getOrderConflict(probe, { ...resolved, sku });
 
       rows.push({
@@ -312,7 +317,9 @@ function renderPriceCheckDetail(card, { loading = false, marketInfo = null } = {
           ${esc(card.set || "")}${card.num ? ` #${esc(card.num)}` : ""}${card.setName ? ` · ${esc(card.setName)}` : ""}
         </div>
         <div class="pc-card-summary">
-          ${loading ? "" : `<span class="badge-ok">Total In Stock: ${totalInStock}</span>`}
+          ${loading ? "" : (totalInStock > 0
+            ? `<span class="badge-ok">Total In Stock: ${totalInStock}</span>`
+            : `<span class="badge-not-listed">Not in inventory</span>`)}
           ${tcgUrl ? `<a class="pc-ext-link" href="${esc(tcgUrl)}" target="_blank" rel="noopener noreferrer">View on TCGplayer ↗</a>` : ""}
         </div>
       </div>
@@ -403,6 +410,8 @@ export function closePriceCheckModal() {
 export function initPriceCheckUI() {
   hooks.openPriceCheckModal   = openPriceCheckModal;
   hooks.refreshOpenPriceCheck = refreshOpenPriceCheck;
+
+  initPriceCheckTypeahead({ onPickName: () => runPriceCheckSearch() });
 
   el.priceCheckBtn?.addEventListener("click", () => openPriceCheckModal());
   el.closePriceCheckBtn?.addEventListener("click", closePriceCheckModal);

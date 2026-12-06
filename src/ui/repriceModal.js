@@ -9,35 +9,48 @@
  */
 
 import { downloadLiveExportCSV, runRepriceUploadPipeline } from "../api/pricingApi.js";
-import { runRepriceAnalysis, listInStockRows, calculatePricingAndMetrics } from "../api/repriceEngine.js";
-import { fetchSalesVelocityForProducts } from "../api/salesHistoryApi.js";
+import { runRepriceAnalysis, listInStockRows } from "../api/repriceEngine.js";
+import { fetchSalesVelocityForSkus, updateInventoryAgeSnapshots } from "../api/salesHistoryApi.js";
 import { loadProductIdCache, getCachedProduct } from "../api/httpHelpers.js";
 import {
-  app, el, hooks,
+  app, el, hooks, SETTINGS_DEFAULTS,
   renderProductLineBadge, renderConditionBadge,
   markSessionExpired, trapFocus, fmt, esc,
 } from "./posState.js";
-import { showConfirmModal } from "./checkout.js";
 
-let _trapCleanup   = null;
-let _lastResult    = null;
-let _lastCsv       = null;
-let _isRunning     = false;
-let _isApplying    = false;
-let _refreshTimer  = null;
+let _trapCleanup      = null;
+let _applyTrapCleanup = null;
+let _lastResult       = null;
+let _lastCsv          = null;
+let _isRunning        = false;
+let _isApplying       = false;
+let _applyDone        = false;
+let _refreshTimer     = null;
+let _velocityAbort    = null;
 
 function getRepriceSettings() {
   const c = app.settingsCfg || {};
   return {
-    cost:          Number(c.posRepriceCost ?? 0.55),
-    profit:        Number(c.posRepriceProfit ?? 0.40),
-    shipping:      Number(c.posRepriceShipping ?? 0.82),
-    buyerShipping: Number(c.posRepriceBuyerShipping ?? 1.22),
-    category:      String(c.posRepriceCategory ?? "").trim(),
-    minPrice:      Number(c.posRepriceMinPrice ?? 0.15),
-    maxReduction:  c.posRepriceMaxReduction === "" || c.posRepriceMaxReduction == null
+    strategy:         c.posRepriceStrategy || SETTINGS_DEFAULTS.posRepriceStrategy,
+    skipSealed:       c.posRepriceSkipSealed ?? SETTINGS_DEFAULTS.posRepriceSkipSealed,
+    cost:             Number(c.posRepriceCost ?? SETTINGS_DEFAULTS.posRepriceCost),
+    profit:           Number(c.posRepriceProfit ?? SETTINGS_DEFAULTS.posRepriceProfit),
+    shipping:         Number(c.posRepriceShipping ?? SETTINGS_DEFAULTS.posRepriceShipping),
+    buyerShipping:    Number(c.posRepriceBuyerShipping ?? SETTINGS_DEFAULTS.posRepriceBuyerShipping),
+    category:         String(c.posRepriceCategory ?? SETTINGS_DEFAULTS.posRepriceCategory).trim(),
+    minPrice:         Number(c.posRepriceMinPrice ?? SETTINGS_DEFAULTS.posRepriceMinPrice),
+    maxReduction:     c.posRepriceMaxReduction === "" || c.posRepriceMaxReduction == null
       ? ""
       : Number(c.posRepriceMaxReduction),
+    sub50DiscountPct: Number(c.posRepriceSub50Pct ?? SETTINGS_DEFAULTS.posRepriceSub50Pct),
+    bulkAgingDays:    Number(c.posRepriceBulkAgingDays ?? SETTINGS_DEFAULTS.posRepriceBulkAgingDays),
+    bulkAgingPct:     Number(c.posRepriceBulkAgingPct ?? SETTINGS_DEFAULTS.posRepriceBulkAgingPct),
+    hotCutoff:        Number(c.posRepriceHotCutoff ?? SETTINGS_DEFAULTS.posRepriceHotCutoff),
+    normalCutoff:     Number(c.posRepriceNormalCutoff ?? SETTINGS_DEFAULTS.posRepriceNormalCutoff),
+    deadProfit:       Number(c.posRepriceDeadProfit ?? SETTINGS_DEFAULTS.posRepriceDeadProfit),
+    maxDropPct:       Number(c.posRepriceMaxDropPct ?? SETTINGS_DEFAULTS.posRepriceMaxDropPct),
+    trackedThreshold: Number(c.posRepriceTrackedThreshold ?? SETTINGS_DEFAULTS.posRepriceTrackedThreshold),
+    trackedShipping:  Number(c.posRepriceTrackedShipping ?? SETTINGS_DEFAULTS.posRepriceTrackedShipping),
   };
 }
 
@@ -45,14 +58,16 @@ function renderConfigSummary() {
   if (!el.repriceConfigSummary) return;
   const cfg = getRepriceSettings();
   const chips = [
-    `Cost ${(cfg.cost * 100).toFixed(0)}%`,
-    `Profit ${(cfg.profit * 100).toFixed(0)}%`,
-    `Ship ${fmt(cfg.shipping)} / Buyer ${fmt(cfg.buyerShipping)}`,
+    cfg.strategy === "legacy" ? "Legacy Cost-Plus" : "Velocity-Tiered",
+    `Cost ${(cfg.cost * 100).toFixed(0)}% / ROI ${(cfg.profit * 100).toFixed(0)}%`,
+    cfg.strategy !== "legacy" ? `<$0.50 @ ${(cfg.sub50DiscountPct * 100).toFixed(0)}%` : `Ship ${fmt(cfg.shipping)} / ${fmt(cfg.buyerShipping)}`,
+    cfg.skipSealed ? "Skip Sealed" : "Incl Sealed",
     `Min ${fmt(cfg.minPrice)}`,
-    `Category: ${cfg.category || "All"}`,
   ];
+  if (cfg.strategy !== "legacy" && cfg.maxDropPct > 0) chips.push(`Max Drop ${cfg.maxDropPct}%`);
+  if (cfg.category) chips.push(`Category: ${cfg.category}`);
   if (cfg.maxReduction !== "" && !Number.isNaN(cfg.maxReduction)) {
-    chips.push(`Max Drop ${fmt(cfg.maxReduction)}`);
+    chips.push(`Max -$${Number(cfg.maxReduction).toFixed(2)}`);
   }
   el.repriceConfigSummary.innerHTML = chips
     .map(t => `<span class="reprice-cfg-chip">${esc(t)}</span>`)
@@ -77,7 +92,7 @@ function renderKpis(res) {
     <div class="reprice-kpi">
       <div class="reprice-kpi-label">In-Stock Evaluated</div>
       <div class="reprice-kpi-val">${res.processedCount.toLocaleString()}</div>
-      <div class="reprice-kpi-sub">${res.skippedCount.toLocaleString()} zero-qty skipped</div>
+      <div class="reprice-kpi-sub">${res.skippedCount.toLocaleString()} zero-qty${res.sealedSkippedCount ? ` · ${res.sealedSkippedCount} sealed` : ""} skipped</div>
     </div>
     <div class="reprice-kpi">
       <div class="reprice-kpi-label">Total Market Value</div>
@@ -94,6 +109,27 @@ function renderKpis(res) {
       <div class="reprice-kpi-val">${res.changes.length.toLocaleString()}</div>
       <div class="reprice-kpi-sub"><span style="color:var(--green)">↑ ${upCount}</span> · <span style="color:var(--red)">↓ ${downCount}</span></div>
     </div>`;
+}
+
+const TIER_LABELS = {
+  hot:       "Hot",
+  normal:    "Normal",
+  slow:      "Slow",
+  dead:      "Dead",
+  sub50:     "<$0.50",
+  bulk:      "Bulk",
+  bulk_aged: "Aged",
+  legacy:    "Legacy",
+};
+
+function renderTierBadge(c) {
+  const parts = [];
+  if (c.tier && TIER_LABELS[c.tier]) parts.push(TIER_LABELS[c.tier]);
+  if (c.guardrailed) parts.push("Guard");
+  if (!parts.length) return "";
+  return parts.map(label =>
+    `<span class="reprice-cfg-chip" style="padding:1px 5px;font-size:10px">${esc(label)}</span>`
+  ).join(" ");
 }
 
 function renderChangesTable() {
@@ -155,7 +191,10 @@ function renderChangesTable() {
                   ${renderProductLineBadge({ productLine: c.productLine })}
                   <strong>${esc(c.name)}</strong>
                 </div>
-                <div style="font-size:11px;color:var(--muted)">${esc(c.setName)}${c.number ? ` #${esc(c.number)}` : ""} · SKU ${c.sku}</div>
+                <div style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+                  <span>${esc(c.setName)}${c.number ? ` #${esc(c.number)}` : ""} · SKU ${c.sku}</span>
+                  ${renderTierBadge(c)}
+                </div>
               </td>
               <td>${renderConditionBadge(c.condition.split(" ")[0])} <span style="font-size:11px;color:var(--muted)">${esc(c.condition)}</span></td>
               <td style="text-align:right">${c.qty}</td>
@@ -187,6 +226,21 @@ function updateActionButtons() {
   if (el.closeRepriceBtn) el.closeRepriceBtn.disabled = _isApplying;
 }
 
+function formatVelocityProgress(prefix, p) {
+  const parts = [`${p.done.toLocaleString()} / ${p.total.toLocaleString()} fetched`];
+  if (p.cached) parts.push(`${p.cached.toLocaleString()} cached`);
+  if (p.failed) parts.push(`${p.failed} failed`);
+  if (p.rateLimited) parts.push("paused briefly for rate limit…");
+  return `${prefix} ${parts.join(" · ")}`;
+}
+
+function resolveRowProductId(r) {
+  const inv = app.inventory?.get(String(r.sku));
+  return Number(inv?.tcgplayerId)
+    || Number(getCachedProduct(r.productLine, r.setName, r.name, r.number)?.productId)
+    || 0;
+}
+
 async function runPreview() {
   if (_isRunning || _isApplying) return;
   if (!app.sessionOk) {
@@ -204,23 +258,51 @@ async function runPreview() {
   try {
     const csv = await downloadLiveExportCSV();
     _lastCsv = csv;
-    el.repriceStatus.textContent = "Calculating target prices and profit metrics…";
     const cfg = getRepriceSettings();
-    _lastResult = runRepriceAnalysis(csv, cfg);
+    const inStockRows = listInStockRows(csv);
+    const daysUnsoldBySku = await updateInventoryAgeSnapshots(inStockRows);
+
+    let velocityBySku = null;
+    if (cfg.strategy !== "legacy") {
+      await loadProductIdCache();
+      const targets = inStockRows.filter(r =>
+        r.marketPrice >= 1.44 && r.condition.toLowerCase() !== "unopened"
+      );
+      if (targets.length) {
+        _velocityAbort = new AbortController();
+        const resVel = await fetchSalesVelocityForSkus(targets, {
+          resolveProductId: resolveRowProductId,
+          signal: _velocityAbort.signal,
+          onProgress: p => {
+            el.repriceStatus.textContent = formatVelocityProgress("Checking 30d sales velocity —", p);
+          },
+        });
+        velocityBySku = resVel.bySku;
+      }
+    }
+
+    el.repriceStatus.textContent = "Calculating target prices and profit metrics…";
+    _lastResult = runRepriceAnalysis(csv, { ...cfg, velocityBySku, daysUnsoldBySku });
 
     renderConfigSummary();
     renderKpis(_lastResult);
     renderChangesTable();
 
     el.repriceStatus.textContent =
-      `Evaluated ${_lastResult.processedCount.toLocaleString()} in-stock SKUs — ` +
+      `Evaluated ${_lastResult.processedCount.toLocaleString()} in-stock SKUs` +
+      `${_lastResult.sealedSkippedCount ? ` (${_lastResult.sealedSkippedCount} sealed skipped)` : ""} — ` +
       `${_lastResult.changes.length.toLocaleString()} price change${_lastResult.changes.length === 1 ? "" : "s"} found.`;
   } catch (err) {
-    el.repriceError.textContent = `Reprice preview failed: ${err.message}`;
-    el.repriceError.classList.add("visible");
-    el.repriceStatus.textContent = "Preview failed.";
-    if (err.message === "SessionExpired") markSessionExpired();
+    if (err?.name === "AbortError") {
+      el.repriceStatus.textContent = "Preview cancelled (fetched velocity cached).";
+    } else {
+      el.repriceError.textContent = `Reprice preview failed: ${err.message}`;
+      el.repriceError.classList.add("visible");
+      el.repriceStatus.textContent = "Preview failed.";
+      if (err.message === "SessionExpired") markSessionExpired();
+    }
   } finally {
+    _velocityAbort = null;
     _isRunning = false;
     updateActionButtons();
   }
@@ -246,8 +328,8 @@ function csvCell(v) {
 }
 
 /**
- * Read-only analysis: fetches 90-day market-wide sales for every in-stock single
- * (Market >= $1.00, excluding sealed), joins by SKU, and downloads a CSV.
+ * Read-only analysis: fetches 30-day market-wide sales via `latestsales` for every
+ * in-stock single (Market >= $1.00, excluding sealed), joins by SKU, and downloads a CSV.
  * Never modifies prices.
  */
 async function runVelocityAnalysis() {
@@ -258,58 +340,46 @@ async function runVelocityAnalysis() {
 
   try {
     const cfg  = getRepriceSettings();
-    const maxRed = cfg.maxReduction === "" || Number.isNaN(Number(cfg.maxReduction)) ? Infinity : Number(cfg.maxReduction);
     const rows = listInStockRows(_lastCsv).filter(r =>
       r.marketPrice >= VELOCITY_MIN_MARKET && r.condition.toLowerCase() !== "unopened"
     );
 
     await loadProductIdCache();
-    const unresolved = [];
-    for (const r of rows) {
-      const inv = app.inventory?.get(String(r.sku));
-      r.productId = Number(inv?.tcgplayerId)
-        || Number(getCachedProduct(r.productLine, r.setName, r.name, r.number)?.productId)
-        || 0;
-      if (!r.productId) unresolved.push(r);
-    }
+    for (const r of rows) r.productId = resolveRowProductId(r);
 
-    const pids = rows.filter(r => r.productId).map(r => r.productId);
-    el.repriceStatus.textContent = `Fetching sales history for ${new Set(pids).size.toLocaleString()} products…`;
-
-    const { bySku, failed, total } = await fetchSalesVelocityForProducts(pids, {
+    el.repriceStatus.textContent = `Fetching 30d sales via latestsales…`;
+    _velocityAbort = new AbortController();
+    const { bySku, failed, total, cached, unresolvedCount } = await fetchSalesVelocityForSkus(rows, {
+      resolveProductId: r => r.productId,
+      signal: _velocityAbort.signal,
       onProgress: p => {
-        el.repriceStatus.textContent =
-          `Fetching 90-day sales history… ${p.done.toLocaleString()} / ${p.total.toLocaleString()} products` +
-          (p.failed ? ` (${p.failed} failed)` : "");
+        el.repriceStatus.textContent = formatVelocityProgress("Fetching 30-day sales —", p);
       },
     });
 
+    const analysis = runRepriceAnalysis(_lastCsv, { ...cfg, velocityBySku: bySku });
+    const changeBySku = new Map(analysis.changes.map(c => [c.sku, c]));
+
     const header = [
       "TCGplayer Id", "Product Id", "Product Line", "Set Name", "Product Name", "Number", "Condition",
-      "Qty", "Market", "Low With Shipping", "Current Listed", "Current Logic Price",
-      "Sold 30d", "Txn 30d", "Sold 90d", "Txn 90d", "Days Since Last Sale", "Avg Sale With Ship 90d",
-      "History Found",
+      "Qty", "Market", "Low With Shipping", "Current Listed", "Target Price",
+      "Sold 30d", "Txn 30d", "Days Since Last Sale", "History Found",
     ];
     const out = [header.join(",")];
     const dist = { hot: 0, normal: 0, slow: 0, dead: 0, missing: 0 };
     for (const r of rows) {
-      const cur = calculatePricingAndMetrics({
-        marketPrice: r.marketPrice, lowPriceWithShipping: r.lowWithShip,
-        costPct: cfg.cost, outOfPocketShipping: cfg.shipping, buyerShipping: cfg.buyerShipping,
-        targetProfitPct: cfg.profit, minPrice: cfg.minPrice, maxDollarReduction: maxRed,
-      });
       const s = bySku.get(String(r.sku));
+      const ch = changeBySku.get(r.sku);
       if (!s) dist.missing++;
-      else if (s.sold90 >= 15) dist.hot++;
-      else if (s.sold90 >= 5) dist.normal++;
-      else if (s.sold90 >= 1) dist.slow++;
+      else if (s.sold30 >= cfg.hotCutoff) dist.hot++;
+      else if (s.sold30 >= cfg.normalCutoff) dist.normal++;
+      else if (s.sold30 >= 1) dist.slow++;
       else dist.dead++;
       out.push([
         r.sku, r.productId || "", r.productLine, r.setName, r.name, r.number, r.condition,
         r.qty, r.marketPrice.toFixed(2), r.lowWithShip.toFixed(2), r.oldPrice.toFixed(2),
-        cur.listingPrice.toFixed(2),
-        s?.sold30 ?? "", s?.txn30 ?? "", s?.sold90 ?? "", s?.txn90 ?? "",
-        s?.daysSinceLastSale ?? "", s?.avgSaleWithShip90 ?? "",
+        ch ? ch.newPrice.toFixed(2) : r.oldPrice.toFixed(2),
+        s?.sold30 ?? "", s?.txn30 ?? "", s?.daysSinceLastSale ?? "",
         s ? "Y" : "N",
       ].map(csvCell).join(","));
     }
@@ -318,15 +388,21 @@ async function runVelocityAnalysis() {
     downloadTextFile(out.join("\n") + "\n", `sales_velocity_analysis_${stamp}.csv`);
 
     el.repriceStatus.textContent =
-      `✓ Sales velocity for ${rows.length.toLocaleString()} SKUs (${total.toLocaleString()} products` +
-      `${failed ? `, ${failed} failed` : ""}${unresolved.length ? `, ${unresolved.length} SKUs without a product ID` : ""}). ` +
-      `90-day sales — 15+: ${dist.hot} · 5–14: ${dist.normal} · 1–4: ${dist.slow} · 0: ${dist.dead}` +
+      `✓ Sales velocity for ${rows.length.toLocaleString()} SKUs (${total.toLocaleString()} fetched` +
+      `${cached ? `, ${cached.toLocaleString()} cached` : ""}` +
+      `${failed ? `, ${failed} failed` : ""}${unresolvedCount ? `, ${unresolvedCount} without productId` : ""}). ` +
+      `30d sales — ${cfg.hotCutoff}+: ${dist.hot} · ${cfg.normalCutoff}–${cfg.hotCutoff - 1}: ${dist.normal} · 1–${cfg.normalCutoff - 1}: ${dist.slow} · 0: ${dist.dead}` +
       `${dist.missing ? ` · no data: ${dist.missing}` : ""}. CSV downloaded.`;
   } catch (err) {
-    el.repriceError.textContent = `Sales velocity analysis failed: ${err.message}`;
-    el.repriceError.classList.add("visible");
-    el.repriceStatus.textContent = "Sales velocity analysis failed.";
+    if (err?.name === "AbortError") {
+      el.repriceStatus.textContent = "Sales velocity fetch cancelled (progress cached).";
+    } else {
+      el.repriceError.textContent = `Sales velocity analysis failed: ${err.message}`;
+      el.repriceError.classList.add("visible");
+      el.repriceStatus.textContent = "Sales velocity analysis failed.";
+    }
   } finally {
+    _velocityAbort = null;
     _isRunning = false;
     updateActionButtons();
   }
@@ -337,7 +413,21 @@ function downloadRepricedCsv() {
   downloadTextFile(_lastResult.repricedCsv, "repriced_inventory.csv");
 }
 
-async function applyRepriceLive() {
+function setRepriceStep(stepEl, mode, label) {
+  if (!stepEl) return;
+  stepEl.classList.remove("running", "done", "error");
+  if (mode) stepEl.classList.add(mode);
+  const statusEl = stepEl.querySelector(".step-status");
+  if (statusEl) statusEl.textContent = label;
+}
+
+export function closeRepriceApplyModal() {
+  if (!el.repriceApplyModal || _isApplying) return;
+  el.repriceApplyModal.classList.remove("open");
+  if (_applyTrapCleanup) { _applyTrapCleanup(); _applyTrapCleanup = null; }
+}
+
+function openRepriceApplyModal() {
   if (_isRunning || _isApplying || !_lastResult?.changes?.length) return;
   if (!app.sessionOk) {
     el.repriceError.textContent = "Seller Portal session expired — sign in first.";
@@ -352,27 +442,101 @@ async function applyRepriceLive() {
   const delta    = _lastResult.totalAdjustedValue - _lastResult.totalOldValue;
   const deltaStr = `${delta >= 0 ? "+" : "−"}${fmt(Math.abs(delta))}`;
 
-  const ok = await showConfirmModal(
-    `Apply <strong>${count.toLocaleString()}</strong> price change${count === 1 ? "" : "s"} to your live TCGplayer inventory?<br><br>` +
-    `• Raises: <strong style="color:var(--green)">${upCount.toLocaleString()}</strong> · Drops: <strong style="color:var(--red)">${dnCount.toLocaleString()}</strong><br>` +
-    `• Net inventory value change: <strong>${deltaStr}</strong><br><br>` +
-    `<small style="color:var(--muted)">Quantities are NOT modified (Add to Quantity = 0).</small>`,
-    { title: "Confirm Live Reprice", proceedLabel: `Apply ${count.toLocaleString()} Prices` }
+  _applyDone = false;
+  if (el.repriceApplySummary) {
+    el.repriceApplySummary.innerHTML =
+      `Apply <strong>${count.toLocaleString()}</strong> price change${count === 1 ? "" : "s"} to your live TCGplayer inventory?<br>` +
+      `• Raises: <strong style="color:var(--green)">${upCount.toLocaleString()}</strong> · ` +
+      `Drops: <strong style="color:var(--red)">${dnCount.toLocaleString()}</strong> · ` +
+      `Net value: <strong>${deltaStr}</strong><br>` +
+      `<small style="color:var(--muted)">Quantities are NOT modified (Add to Quantity = 0).</small>`;
+  }
+  if (el.repriceApplyStatus) {
+    el.repriceApplyStatus.textContent = "Review changes and click Apply to execute the live Seller Portal update.";
+  }
+  el.repriceApplyError?.classList.remove("visible");
+  [el.repriceStep1, el.repriceStep2, el.repriceStep3, el.repriceStep4].forEach(s =>
+    setRepriceStep(s, "", "Pending")
   );
-  if (!ok) return;
+
+  if (el.repriceApplyCloseX)    el.repriceApplyCloseX.disabled    = false;
+  if (el.repriceApplyCancelBtn) {
+    el.repriceApplyCancelBtn.disabled = false;
+    el.repriceApplyCancelBtn.style.display = "";
+  }
+  if (el.repriceApplyConfirmBtn) {
+    el.repriceApplyConfirmBtn.disabled    = false;
+    el.repriceApplyConfirmBtn.className   = "btn-success";
+    el.repriceApplyConfirmBtn.textContent = `Apply ${count.toLocaleString()} Prices`;
+  }
+
+  el.repriceApplyModal?.classList.add("open");
+  _applyTrapCleanup = el.repriceApplyModal ? trapFocus(el.repriceApplyModal) : null;
+  el.repriceApplyConfirmBtn?.focus();
+}
+
+async function executeApplyPipeline() {
+  if (_isApplying || !_lastResult?.changes?.length) return;
+  if (_applyDone) {
+    closeRepriceApplyModal();
+    return;
+  }
+  if (!app.sessionOk) {
+    if (el.repriceApplyError) {
+      el.repriceApplyError.textContent = "Seller Portal session expired — sign in first.";
+      el.repriceApplyError.classList.add("visible");
+    }
+    markSessionExpired();
+    return;
+  }
 
   _isApplying = true;
-  el.repriceError.classList.remove("visible");
-  el.repriceStatus.textContent = "Initializing TCGplayer Pricing Hub upload…";
+  el.repriceError?.classList.remove("visible");
+  el.repriceApplyError?.classList.remove("visible");
+  if (el.repriceApplyCloseX)     el.repriceApplyCloseX.disabled     = true;
+  if (el.repriceApplyCancelBtn)  el.repriceApplyCancelBtn.disabled  = true;
+  if (el.repriceApplyConfirmBtn) {
+    el.repriceApplyConfirmBtn.disabled    = true;
+    el.repriceApplyConfirmBtn.textContent = "Applying…";
+  }
   updateActionButtons();
+
+  let activeStepEl = el.repriceStep1;
+  setRepriceStep(el.repriceStep1, "running", "Initializing…");
 
   try {
     const res = await runRepriceUploadPipeline(_lastResult.changes, p => {
-      if (p.phase === "init")       el.repriceStatus.textContent = "Initializing staged pricing upload…";
-      if (p.phase === "uploading")  el.repriceStatus.textContent = `Uploading price updates (${p.uploaded.toLocaleString()} / ${p.total.toLocaleString()})…`;
-      if (p.phase === "finalizing") el.repriceStatus.textContent = `Finalizing ${p.total.toLocaleString()} staged price updates…`;
-      if (p.phase === "moving")     el.repriceStatus.textContent = "Moving staged prices to Live listings…";
+      if (p.phase === "init") {
+        activeStepEl = el.repriceStep1;
+        setRepriceStep(el.repriceStep1, "running", "Initializing…");
+        if (el.repriceApplyStatus) el.repriceApplyStatus.textContent = "Initializing staged pricing upload…";
+      } else if (p.phase === "uploading") {
+        setRepriceStep(el.repriceStep1, "done", "Ready");
+        activeStepEl = el.repriceStep2;
+        setRepriceStep(el.repriceStep2, "running", `${p.uploaded.toLocaleString()} / ${p.total.toLocaleString()} SKUs…`);
+        if (el.repriceApplyStatus) {
+          el.repriceApplyStatus.textContent = `Uploading price updates (${p.uploaded.toLocaleString()} / ${p.total.toLocaleString()})…`;
+        }
+      } else if (p.phase === "finalizing") {
+        setRepriceStep(el.repriceStep2, "done", `${p.total.toLocaleString()} SKUs`);
+        activeStepEl = el.repriceStep3;
+        setRepriceStep(el.repriceStep3, "running", "Finalizing…");
+        if (el.repriceApplyStatus) {
+          el.repriceApplyStatus.textContent = `Finalizing ${p.total.toLocaleString()} staged price updates…`;
+        }
+      } else if (p.phase === "moving") {
+        setRepriceStep(el.repriceStep3, "done", "Finalized");
+        activeStepEl = el.repriceStep4;
+        setRepriceStep(el.repriceStep4, "running", "Moving to live…");
+        if (el.repriceApplyStatus) {
+          el.repriceApplyStatus.textContent = "Moving staged prices to Live listings…";
+        }
+      }
     });
+
+    setRepriceStep(el.repriceStep1, "done", "Ready");
+    setRepriceStep(el.repriceStep2, "done", `${res.updatedCount.toLocaleString()} SKUs`);
+    setRepriceStep(el.repriceStep3, "done", "Finalized");
 
     // Update local in-memory prices optimistically
     for (const ch of _lastResult.changes) {
@@ -383,12 +547,22 @@ async function applyRepriceLive() {
     hooks.renderCart();
     hooks.rerenderSearchTray?.();
 
-    if (res.moveToLiveFailed) {
-      el.repriceStatus.textContent =
-        `⚠ ${res.updatedCount.toLocaleString()} prices staged in TCGplayer, but Move to Live did not confirm. Open Pricing Manager and click Move to Live.`;
-    } else {
-      el.repriceStatus.textContent =
-        `✓ Applied ${res.updatedCount.toLocaleString()} price updates to live TCGplayer listings.`;
+    const msg = res.moveToLiveFailed
+      ? `⚠ ${res.updatedCount.toLocaleString()} prices staged in TCGplayer, but Move to Live did not confirm. Open Pricing Manager and click Move to Live.`
+      : `✓ Applied ${res.updatedCount.toLocaleString()} price updates to live TCGplayer listings.`;
+
+    if (res.moveToLiveFailed) setRepriceStep(el.repriceStep4, "error", "Move to Live needed");
+    else                      setRepriceStep(el.repriceStep4, "done",  "Live");
+
+    if (el.repriceApplyStatus) el.repriceApplyStatus.textContent = msg;
+    if (el.repriceStatus)      el.repriceStatus.textContent      = msg;
+
+    _applyDone = true;
+    if (el.repriceApplyCancelBtn)  el.repriceApplyCancelBtn.style.display = "none";
+    if (el.repriceApplyConfirmBtn) {
+      el.repriceApplyConfirmBtn.disabled    = false;
+      el.repriceApplyConfirmBtn.textContent = "Done";
+      el.repriceApplyConfirmBtn.focus();
     }
 
     if (!window.__POS_TEST_MODE) {
@@ -399,12 +573,23 @@ async function applyRepriceLive() {
       }, 6000);
     }
   } catch (err) {
-    el.repriceError.textContent = `Live upload failed: ${err.message}`;
-    el.repriceError.classList.add("visible");
-    el.repriceStatus.textContent = "Reprice upload failed.";
+    setRepriceStep(activeStepEl, "error", "Failed");
+    const errMsg = `Live upload failed: ${err.message}`;
+    if (el.repriceApplyError) {
+      el.repriceApplyError.textContent = errMsg;
+      el.repriceApplyError.classList.add("visible");
+    }
+    if (el.repriceApplyStatus) el.repriceApplyStatus.textContent = "Reprice upload failed.";
+    if (el.repriceStatus)      el.repriceStatus.textContent      = "Reprice upload failed.";
+    if (el.repriceApplyCancelBtn)  el.repriceApplyCancelBtn.disabled  = false;
+    if (el.repriceApplyConfirmBtn) {
+      el.repriceApplyConfirmBtn.disabled    = false;
+      el.repriceApplyConfirmBtn.textContent = "Retry Apply";
+    }
     if (err.message === "SessionExpired") markSessionExpired();
   } finally {
     _isApplying = false;
+    if (el.repriceApplyCloseX) el.repriceApplyCloseX.disabled = false;
     updateActionButtons();
   }
 }
@@ -424,7 +609,13 @@ export function openRepriceModal({ autoRun = false } = {}) {
 }
 
 export function closeRepriceModal() {
-  if (!el.repriceModal || _isApplying) return;
+  if (_isApplying) return;
+  if (el.repriceApplyModal?.classList.contains("open")) {
+    closeRepriceApplyModal();
+    return;
+  }
+  if (!el.repriceModal) return;
+  if (_velocityAbort) _velocityAbort.abort();
   el.repriceModal.classList.remove("open");
   if (_trapCleanup) { _trapCleanup(); _trapCleanup = null; }
 }
@@ -438,6 +629,13 @@ export function initRepriceUI() {
     if (e.target === el.repriceModal && !_isApplying) closeRepriceModal();
   });
 
+  el.repriceApplyCloseX?.addEventListener("click", closeRepriceApplyModal);
+  el.repriceApplyCancelBtn?.addEventListener("click", closeRepriceApplyModal);
+  el.repriceApplyConfirmBtn?.addEventListener("click", executeApplyPipeline);
+  el.repriceApplyModal?.addEventListener("click", e => {
+    if (e.target === el.repriceApplyModal && !_isApplying) closeRepriceApplyModal();
+  });
+
   el.repriceEditSettingsBtn?.addEventListener("click", () => {
     closeRepriceModal();
     hooks.openSettingsTab?.("repricing");
@@ -447,5 +645,5 @@ export function initRepriceUI() {
   el.repriceFilterInput?.addEventListener("input", renderChangesTable);
   el.repriceDownloadBtn?.addEventListener("click", downloadRepricedCsv);
   el.repriceVelocityBtn?.addEventListener("click", runVelocityAnalysis);
-  el.repriceApplyBtn?.addEventListener("click", applyRepriceLive);
+  el.repriceApplyBtn?.addEventListener("click", openRepriceApplyModal);
 }

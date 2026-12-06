@@ -12,38 +12,54 @@ export const TCG_FLAT_FEE         = 0.30;   // $0.30
 export const TOTAL_FEE_PERCENTAGE = TCG_MARKETPLACE_FEE + TCG_CC_FEE;
 
 export const REPRICE_DEFAULTS = {
-  cost:          0.55,
-  profit:        0.40,
-  shipping:      0.82,
-  buyerShipping: 1.22,
-  category:      "",
-  minPrice:      0.15,
-  maxReduction:  null, // null / "" = unlimited (Infinity)
+  strategy:          "velocity", // "velocity" | "legacy"
+  cost:              0.55,
+  profit:            0.40,
+  shipping:          0.82,
+  buyerShipping:     1.22,
+  category:          "",
+  minPrice:          0.15,
+  maxReduction:      null,       // null / "" = unlimited (Infinity)
+  skipSealed:        true,
+  maxDropPct:        25,         // max % drop vs current listed price on cards > $5 (0 / null = disabled)
+  trackedThreshold:  50,
+  trackedShipping:   6.00,
+  hotCutoff:         25,         // 30d SKU sales >= hotCutoff -> Hot
+  normalCutoff:      3,          // 30d SKU sales >= normalCutoff -> Normal (1..normalCutoff-1 -> Slow, 0 -> Dead)
+  deadProfit:        0.20,       // target ROI floor for Dead (0/30d) stock
+  sub50DiscountPct:  0.85,       // flat % of Market for < $0.50 cards (floored at minPrice)
+  bulkAgingDays:     60,         // days unsold before bulk ($0.50..$1.43) marks down
+  bulkAgingPct:      0.85,       // markdown % of Market for aged bulk
 };
 
 /**
- * Exact JS port of `calculate_pricing_and_metrics()` from ~/repos/tcgplayer/reprice.py.
+ * Computes target listing price and profit metrics for a single SKU.
+ * Supports `"velocity"` (default: tiered by 30d sales + <$0.50 flat 85% + bulk aging + guardrails)
+ * and `"legacy"` (original cost-plus ceiling).
  */
 export function calculatePricingAndMetrics({
   marketPrice,
   lowPriceWithShipping = 0,
+  oldPrice             = 0,
+  sold30               = null,
+  daysUnsold           = null,
+  strategy             = REPRICE_DEFAULTS.strategy,
   costPct              = REPRICE_DEFAULTS.cost,
   outOfPocketShipping  = REPRICE_DEFAULTS.shipping,
   buyerShipping        = REPRICE_DEFAULTS.buyerShipping,
   targetProfitPct      = REPRICE_DEFAULTS.profit,
   minPrice             = REPRICE_DEFAULTS.minPrice,
   maxDollarReduction   = Infinity,
+  maxDropPct           = REPRICE_DEFAULTS.maxDropPct,
+  trackedThreshold     = REPRICE_DEFAULTS.trackedThreshold,
+  trackedShipping      = REPRICE_DEFAULTS.trackedShipping,
+  hotCutoff            = REPRICE_DEFAULTS.hotCutoff,
+  normalCutoff         = REPRICE_DEFAULTS.normalCutoff,
+  deadProfit           = REPRICE_DEFAULTS.deadProfit,
+  sub50DiscountPct     = REPRICE_DEFAULTS.sub50DiscountPct,
+  bulkAgingDays        = REPRICE_DEFAULTS.bulkAgingDays,
+  bulkAgingPct         = REPRICE_DEFAULTS.bulkAgingPct,
 }) {
-  // Adjust out-of-pocket shipping dynamically if the card value is over $50
-  const actualOutOfPocket = marketPrice > 50.00 ? 6.00 : outOfPocketShipping;
-
-  // 1. True out-of-pocket investment
-  const investment = (marketPrice * costPct) + actualOutOfPocket;
-
-  // 2. Target calculations for required revenue
-  const targetRevenueWithFlatFee = (investment * (1 + targetProfitPct)) + TCG_FLAT_FEE;
-  const targetTotalOrderValue    = targetRevenueWithFlatFee / (1 - TOTAL_FEE_PERCENTAGE);
-
   // TCGplayer buyer shipping tier ($1.49 minimum under $5.00)
   const getEffectiveShipping = price =>
     price < 5.00 ? Math.max(buyerShipping, 1.49) : buyerShipping;
@@ -52,33 +68,105 @@ export function calculatePricingAndMetrics({
   const getListingPriceFromTotal = totalVal => {
     const testPrice = totalVal - buyerShipping;
     if (testPrice >= 5.00) return testPrice;
-    const effShipping = Math.max(buyerShipping, 1.49);
-    return totalVal - effShipping;
+    return totalVal - Math.max(buyerShipping, 1.49);
   };
 
-  // 3. Base listing price using dynamic shipping logic
-  let listingPrice = getListingPriceFromTotal(targetTotalOrderValue);
+  const getProfitFloor = (profitPct, isTracked) => {
+    const oop = isTracked ? trackedShipping : outOfPocketShipping;
+    const inv = (marketPrice * costPct) + oop;
+    const targetRev = (inv * (1 + profitPct)) + TCG_FLAT_FEE;
+    return getListingPriceFromTotal(targetRev / (1 - TOTAL_FEE_PERCENTAGE));
+  };
 
-  // 4. Rule: Never exceed market price
-  listingPrice = Math.min(listingPrice, marketPrice);
+  const lowListing = lowPriceWithShipping > 0 ? getListingPriceFromTotal(lowPriceWithShipping) : 0;
+  let listingPrice;
+  let tier = "legacy";
+  let guardrailed = false;
 
-  // 5. Override: Never leave a negative difference vs Lowest Competitor (with shipping)
-  const currentEffShipping = getEffectiveShipping(listingPrice);
-  const currentTotalPrice  = listingPrice + currentEffShipping;
-  if (lowPriceWithShipping > 0 && currentTotalPrice < lowPriceWithShipping) {
-    listingPrice = getListingPriceFromTotal(lowPriceWithShipping);
+  if (strategy === "legacy") {
+    const floorTarget = getProfitFloor(targetProfitPct, marketPrice > trackedThreshold);
+    listingPrice = Math.min(floorTarget, marketPrice);
+    if (lowPriceWithShipping > 0 && listingPrice + getEffectiveShipping(listingPrice) < lowPriceWithShipping) {
+      listingPrice = lowListing;
+    }
+    if (Number.isFinite(maxDollarReduction)) {
+      listingPrice = Math.max(listingPrice, marketPrice - maxDollarReduction);
+    }
+    listingPrice = Math.max(listingPrice, minPrice);
+  } else {
+    const floorMain = getProfitFloor(targetProfitPct, marketPrice > trackedThreshold);
+    const floorDead = getProfitFloor(deadProfit, marketPrice > trackedThreshold);
+
+    const resolveVelocityTier = () => {
+      if (sold30 == null) return "normal";
+      if (sold30 >= hotCutoff) return "hot";
+      if (sold30 >= normalCutoff) return "normal";
+      if (sold30 >= 1) return "slow";
+      return "dead";
+    };
+
+    if (marketPrice < 0.50) {
+      tier = "sub50";
+      listingPrice = Math.max(marketPrice * sub50DiscountPct, minPrice);
+      if (lowPriceWithShipping > 0 && listingPrice + getEffectiveShipping(listingPrice) < lowPriceWithShipping) {
+        listingPrice = lowListing;
+      }
+    } else if (marketPrice < 5.00 && floorMain >= marketPrice) {
+      // Low-value bulk ($0.50–$1.43) where PWE 40% ROI floor already exceeds Market
+      if (bulkAgingDays > 0 && daysUnsold != null && daysUnsold >= bulkAgingDays) {
+        tier = "bulk_aged";
+        listingPrice = Math.max(marketPrice * bulkAgingPct, minPrice);
+      } else {
+        tier = "bulk";
+        listingPrice = marketPrice;
+      }
+      if (lowPriceWithShipping > 0 && listingPrice + getEffectiveShipping(listingPrice) < lowPriceWithShipping) {
+        listingPrice = lowListing;
+      }
+    } else {
+      tier = resolveVelocityTier();
+      if (lowPriceWithShipping > 0 && lowListing >= marketPrice) {
+        // Respect buyout / low-supply floor above Market regardless of tier
+        listingPrice = lowListing;
+      } else if (tier === "hot") {
+        listingPrice = marketPrice;
+        // On $10+ Hot cards, match Low if within 3% of Market to protect single-card Buy Box
+        if (marketPrice >= 10 && lowListing > 0 && lowListing >= marketPrice * 0.97 && lowListing >= floorMain) {
+          listingPrice = lowListing;
+        }
+      } else if (tier === "normal") {
+        const normalFloor = Math.max(floorMain, marketPrice * 0.95);
+        listingPrice = lowListing > 0 ? Math.max(lowListing, normalFloor) : marketPrice;
+      } else if (tier === "slow") {
+        listingPrice = lowListing > 0
+          ? Math.max(lowListing - 0.01, floorMain)
+          : Math.min(floorMain, marketPrice);
+      } else {
+        // dead (0 sales in 30d)
+        listingPrice = lowListing > 0
+          ? Math.max(lowListing - 0.01, floorDead)
+          : Math.min(floorDead, marketPrice);
+      }
+    }
+
+    if (Number.isFinite(maxDollarReduction)) {
+      listingPrice = Math.max(listingPrice, marketPrice - maxDollarReduction);
+    }
+    listingPrice = Math.max(listingPrice, minPrice);
+
+    // Protect cards > $5 from sharp drops caused by stale/glitched Market prices
+    if (maxDropPct > 0 && oldPrice > 5.00 && listingPrice < oldPrice * (1 - maxDropPct / 100)) {
+      listingPrice = oldPrice * (1 - maxDropPct / 100);
+      guardrailed = true;
+    }
   }
 
-  // 6. Enforce Max Dollar Reduction Floor
-  if (Number.isFinite(maxDollarReduction)) {
-    const reductionFloor = marketPrice - maxDollarReduction;
-    listingPrice = Math.max(listingPrice, reductionFloor);
-  }
-
-  // 7. Enforce Minimum Price Floor
-  listingPrice = Math.max(listingPrice, minPrice);
-
-  // 8. Final realized metrics
+  // Final realized metrics (use listingPrice in velocity mode for tracked-shipping threshold)
+  const isTracked = strategy === "legacy"
+    ? marketPrice > trackedThreshold
+    : listingPrice > trackedThreshold;
+  const actualOutOfPocket = isTracked ? trackedShipping : outOfPocketShipping;
+  const investment        = (marketPrice * costPct) + actualOutOfPocket;
   const finalEffShipping  = getEffectiveShipping(listingPrice);
   const priceWithShipping = listingPrice + finalEffShipping;
 
@@ -87,8 +175,7 @@ export function calculatePricingAndMetrics({
 
   const profitDollars  = netPayout - investment;
   const finalProfitPct = investment > 0 ? profitDollars / investment : 0.0;
-
-  const diffVsLow = lowPriceWithShipping > 0 ? priceWithShipping - lowPriceWithShipping : 0.0;
+  const diffVsLow      = lowPriceWithShipping > 0 ? priceWithShipping - lowPriceWithShipping : 0.0;
 
   return {
     listingPrice,
@@ -96,6 +183,8 @@ export function calculatePricingAndMetrics({
     finalProfitPct,
     profitDollars,
     diffVsLow,
+    tier,
+    guardrailed,
   };
 }
 
@@ -170,22 +259,31 @@ const EXTRA_ANALYTICS_COLUMNS = [
   "Difference vs TCG Low Price With Shipping",
   "Total Inventory Value (Market)",
   "Total Inventory Value (Adjusted)",
+  "Velocity Tier",
 ];
+
+function lookupSkuValue(mapOrObj, skuId) {
+  if (!mapOrObj) return undefined;
+  const key = String(skuId);
+  return mapOrObj instanceof Map ? mapOrObj.get(key) : mapOrObj[key];
+}
 
 /**
  * Evaluates a live TCGplayer Pricing Export CSV using the configured reprice rules.
  *
  * Returns:
  *   {
- *     processedCount, skippedCount, categoryFilteredCount,
+ *     processedCount, skippedCount, sealedSkippedCount, categoryFilteredCount,
  *     totalMarketValue, totalOldValue, totalAdjustedValue,
  *     changes: [{ sku, productLine, setName, name, number, condition, qty,
  *                 marketPrice, lowWithShip, oldPrice, newPrice, diff,
- *                 priceWithShipping, profitDollars, finalProfitPct, diffVsLow }],
+ *                 priceWithShipping, profitDollars, finalProfitPct, diffVsLow,
+ *                 tier, sold30, daysUnsold, guardrailed }],
  *     repricedCsv: string,
  *   }
  */
 export function runRepriceAnalysis(csvText, opts = {}) {
+  const strategy            = opts.strategy || REPRICE_DEFAULTS.strategy;
   const costPct             = Number(opts.cost ?? REPRICE_DEFAULTS.cost);
   const targetProfitPct     = Number(opts.profit ?? REPRICE_DEFAULTS.profit);
   const outOfPocketShipping = Number(opts.shipping ?? REPRICE_DEFAULTS.shipping);
@@ -196,6 +294,18 @@ export function runRepriceAnalysis(csvText, opts = {}) {
   const maxDollarReduction  = (maxRedRaw === "" || maxRedRaw == null || Number.isNaN(Number(maxRedRaw)))
     ? Infinity
     : Math.max(0, Number(maxRedRaw));
+  const skipSealed          = opts.skipSealed ?? REPRICE_DEFAULTS.skipSealed;
+  const maxDropPct          = Number(opts.maxDropPct ?? REPRICE_DEFAULTS.maxDropPct) || 0;
+  const trackedThreshold    = Number(opts.trackedThreshold ?? REPRICE_DEFAULTS.trackedThreshold);
+  const trackedShipping     = Number(opts.trackedShipping ?? REPRICE_DEFAULTS.trackedShipping);
+  const hotCutoff           = Number(opts.hotCutoff ?? REPRICE_DEFAULTS.hotCutoff);
+  const normalCutoff        = Number(opts.normalCutoff ?? REPRICE_DEFAULTS.normalCutoff);
+  const deadProfit          = Number(opts.deadProfit ?? REPRICE_DEFAULTS.deadProfit);
+  const sub50DiscountPct    = Number(opts.sub50DiscountPct ?? REPRICE_DEFAULTS.sub50DiscountPct);
+  const bulkAgingDays       = Number(opts.bulkAgingDays ?? REPRICE_DEFAULTS.bulkAgingDays);
+  const bulkAgingPct        = Number(opts.bulkAgingPct ?? REPRICE_DEFAULTS.bulkAgingPct);
+  const velocityBySku       = opts.velocityBySku || null;
+  const daysUnsoldBySku     = opts.daysUnsoldBySku || null;
 
   const lines = String(csvText || "").replace(/^\uFEFF/, "").trim().split(/\r?\n/);
   if (lines.length < 2) {
@@ -238,6 +348,7 @@ export function runRepriceAnalysis(csvText, opts = {}) {
 
   let processedCount        = 0;
   let skippedCount          = 0;
+  let sealedSkippedCount    = 0;
   let categoryFilteredCount = 0;
   let totalMarketValue      = 0;
   let totalOldValue         = 0;
@@ -262,29 +373,53 @@ export function runRepriceAnalysis(csvText, opts = {}) {
       continue;
     }
 
+    const rowMap = new Map();
+    headers.forEach((h, i) => rowMap.set(h, cols[i] ?? ""));
+
+    const condition = iCond >= 0 ? (cols[iCond] || "").trim() : "";
+    if (skipSealed && condition.toLowerCase() === "unopened") {
+      sealedSkippedCount++;
+      rowMap.set("Velocity Tier", "sealed_skipped");
+      outLines.push(outHeaders.map(h => escapeCsvCell(rowMap.get(h) ?? "")).join(","));
+      continue;
+    }
+
     const skuId = parseInt((cols[iId] || "").trim(), 10) || 0;
     const marketStr = (cols[iMarket] || "").trim();
     const lowStr    = (cols[iLow] || "").trim();
     const oldStr    = (cols[iOld] || "").trim();
-
-    const rowMap = new Map();
-    headers.forEach((h, i) => rowMap.set(h, cols[i] ?? ""));
 
     if (marketStr) {
       const marketPrice = parseFloat(marketStr);
       if (!Number.isNaN(marketPrice) && marketPrice > 0) {
         const lowWithShip = lowStr ? (parseFloat(lowStr) || 0) : 0;
         const oldPrice    = oldStr ? (parseFloat(oldStr) || 0) : 0;
+        const velEntry    = lookupSkuValue(velocityBySku, skuId);
+        const sold30      = velEntry?.sold30 ?? null;
+        const daysUnsold  = lookupSkuValue(daysUnsoldBySku, skuId) ?? null;
 
         const metrics = calculatePricingAndMetrics({
           marketPrice,
           lowPriceWithShipping: lowWithShip,
+          oldPrice,
+          sold30,
+          daysUnsold,
+          strategy,
           costPct,
           outOfPocketShipping,
           buyerShipping,
           targetProfitPct,
           minPrice,
           maxDollarReduction,
+          maxDropPct,
+          trackedThreshold,
+          trackedShipping,
+          hotCutoff,
+          normalCutoff,
+          deadProfit,
+          sub50DiscountPct,
+          bulkAgingDays,
+          bulkAgingPct,
         });
 
         const newPriceRounded = Math.round(metrics.listingPrice * 100) / 100;
@@ -305,6 +440,7 @@ export function runRepriceAnalysis(csvText, opts = {}) {
         rowMap.set("Difference vs TCG Low Price With Shipping", metrics.diffVsLow.toFixed(4));
         rowMap.set("Total Inventory Value (Market)",            `$${cardMarketValue.toFixed(2)}`);
         rowMap.set("Total Inventory Value (Adjusted)",          `$${cardAdjustedValue.toFixed(2)}`);
+        rowMap.set("Velocity Tier",                             metrics.tier);
 
         if (skuId > 0 && Math.abs(newPriceRounded - oldPriceRounded) >= 0.01) {
           const name = (iName >= 0 ? (cols[iName] || "").trim() : "")
@@ -315,7 +451,7 @@ export function runRepriceAnalysis(csvText, opts = {}) {
             setName:           iSet  >= 0 ? (cols[iSet]  || "").trim() : "",
             name,
             number:            iNum  >= 0 ? (cols[iNum]  || "").trim() : "",
-            condition:         iCond >= 0 ? (cols[iCond] || "").trim() : "",
+            condition,
             qty,
             marketPrice,
             lowWithShip,
@@ -326,6 +462,10 @@ export function runRepriceAnalysis(csvText, opts = {}) {
             profitDollars:     metrics.profitDollars,
             finalProfitPct:    metrics.finalProfitPct,
             diffVsLow:         metrics.diffVsLow,
+            tier:              metrics.tier,
+            sold30,
+            daysUnsold,
+            guardrailed:       metrics.guardrailed,
           });
         }
         processedCount++;
@@ -340,6 +480,7 @@ export function runRepriceAnalysis(csvText, opts = {}) {
   return {
     processedCount,
     skippedCount,
+    sealedSkippedCount,
     categoryFilteredCount,
     totalMarketValue,
     totalOldValue,

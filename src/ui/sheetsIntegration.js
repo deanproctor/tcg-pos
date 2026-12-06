@@ -116,20 +116,26 @@ async function sheetsAppend(rows, token) {
   return (await resp.json()).updates?.updatedRows ?? rows.length;
 }
 
-/** Read all data rows from the sheet (skips header). Returns array of row arrays. */
-export async function sheetsReadAll(token) {
+/** Read all data rows from any named tab (skips header). Returns array of row arrays. */
+export async function sheetsReadTab(tabName, token, { allowMissing = false } = {}) {
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
-    + encodeURIComponent(_sheetTab);
+    + encodeURIComponent(tabName);
   const resp = await fetchWithRetry(
     url,
     { headers: { "Authorization": `Bearer ${token}` } },
     { timeoutMs: 15_000, maxRetries: 1 }
   );
   if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  if (allowMissing && resp.status === 400) return [];
   if (!resp.ok) throw new Error(`Sheets API HTTP ${resp.status}`);
   const rows = (await resp.json()).values || [];
   if (rows.length && rows[0][0] === "Date") return rows.slice(1);
   return rows;
+}
+
+/** Read all data rows from the configured in-store sheet tab (skips header). */
+export async function sheetsReadAll(token) {
+  return sheetsReadTab(_sheetTab, token);
 }
 
 /**

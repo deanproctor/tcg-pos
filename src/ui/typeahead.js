@@ -9,12 +9,13 @@ const _SUPPORTED_PL_SET = new Set(SUPPORTED_PL_NAMES.map(n => n.toLowerCase()));
 const _TYPEAHEAD_SKIP_TYPES = new Set(["token", "memorabilia", "minigame"]);
 let _setTypeaheadInited      = false;
 let _cardNameTypeaheadInited = false;
+let _pcTypeaheadInited       = false;
 
 /**
  * Shared dropdown typeahead controller (eliminates duplicated keyboard/focus/pick
  * plumbing between the Set Code and Card Name inputs).
  */
-function attachTypeahead(input, { listId, getMatches, renderItem, getValue }) {
+function attachTypeahead(input, { listId, getMatches, renderItem, getValue, onPick = null }) {
   const wrap = input.closest(".field") || input.parentElement;
   wrap.style.position = "relative";
 
@@ -40,6 +41,7 @@ function attachTypeahead(input, { listId, getMatches, renderItem, getValue }) {
     picking = true;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     picking = false;
+    onPick?.(val);
   };
   const highlight = idx => {
     [...list.querySelectorAll(".set-typeahead-item")].forEach((itemEl, i) =>
@@ -58,7 +60,7 @@ function attachTypeahead(input, { listId, getMatches, renderItem, getValue }) {
     if      (e.key === "ArrowDown") { e.preventDefault(); activeIdx = Math.min(activeIdx + 1, items.length - 1); highlight(activeIdx); }
     else if (e.key === "ArrowUp")   { e.preventDefault(); activeIdx = Math.max(activeIdx - 1, 0); highlight(activeIdx); }
     else if (e.key === "Enter" && activeIdx >= 0) { e.preventDefault(); pick(getValue(items[activeIdx])); }
-    else if (e.key === "Escape")    { list.hidden = true; }
+    else if (e.key === "Escape")    { e.preventDefault(); e.stopPropagation(); list.hidden = true; }
   });
   input.addEventListener("blur", () => setTimeout(() => { list.hidden = true; }, 150));
   list.addEventListener("mousedown", e => {
@@ -128,30 +130,100 @@ function getSetTypeaheadCandidates() {
   });
 }
 
+function getSetMatches(q) {
+  if (!app.activeConfig.showSetCode) return [];
+  return getSetTypeaheadCandidates().filter(s =>
+    (s.code && s.code.toLowerCase().startsWith(q)) ||
+    s.name.toLowerCase().includes(q)
+  );
+}
+
+function renderSetItem(s, i) {
+  const badge = app.productLineId === 0 ? renderProductLineBadge({ productLineId: s.plId }) : "";
+  const val   = s.code || s.name;
+  return `<li class="set-typeahead-item" data-idx="${i}" data-code="${esc(val)}" role="option">` +
+    badge +
+    (s.code ? `<span class="sta-code">${esc(s.code)}</span>` : "") +
+    `<span class="sta-name">${esc(s.name)}</span>` +
+  `</li>`;
+}
+
 export function initSetTypeahead() {
   if (!el.manualSet || _setTypeaheadInited) return;
   _setTypeaheadInited = true;
 
   attachTypeahead(el.manualSet, {
-    listId: "set-typeahead-list",
-    getMatches: q => {
-      if (!app.activeConfig.showSetCode) return [];
-      return getSetTypeaheadCandidates().filter(s =>
-        (s.code && s.code.toLowerCase().startsWith(q)) ||
-        s.name.toLowerCase().includes(q)
-      );
-    },
-    renderItem: (s, i) => {
-      const badge = app.productLineId === 0 ? renderProductLineBadge({ productLineId: s.plId }) : "";
-      const val   = s.code || s.name;
-      return `<li class="set-typeahead-item" data-idx="${i}" data-code="${esc(val)}" role="option">` +
-        badge +
-        (s.code ? `<span class="sta-code">${esc(s.code)}</span>` : "") +
-        `<span class="sta-name">${esc(s.name)}</span>` +
-      `</li>`;
-    },
-    getValue: itemEl => itemEl.dataset.code,
+    listId:     "set-typeahead-list",
+    getMatches: getSetMatches,
+    renderItem: renderSetItem,
+    getValue:   itemEl => itemEl.dataset.code,
   });
+}
+
+function getInventoryCardNameMatches(q, {
+  setInput    = null,
+  numInput    = null,
+  condInput   = null,
+  foilInput   = null,
+  inStockOnly = false,
+} = {}) {
+  if (!app.inventory?.nameIndex) return [];
+  const plQ      = (app.activeConfig.productLineName || "").trim().toLowerCase();
+  const setCode  = (setInput?.value || "").trim().toUpperCase();
+  const setNameQ = ((app.productLineId === 1 || app.productLineId === 0) && setCode)
+    ? (app.setNameByCode.get(setCode) || "").toLowerCase()
+    : "";
+  const rawNum   = (numInput?.value || "").trim();
+  const condQ    = (inStockOnly && condInput) ? condInput.value.trim().toLowerCase() : "";
+  const foilQ    = (inStockOnly && foilInput && app.activeConfig.showFoilSelect !== false)
+    ? foilInput.value.trim().toLowerCase()
+    : "";
+
+  const prefixHits = [], wordHits = [], subHits = [];
+  for (const [nameLower, entries] of app.inventory.nameIndex) {
+    const pos = nameLower.indexOf(q);
+    if (pos < 0) continue;
+
+    const matchedEntry = entries.find(e => {
+      if (inStockOnly && e.qty <= 0) return false;
+      if (e.productLine) {
+        const ePl = e.productLine.toLowerCase();
+        if (plQ ? ePl !== plQ : !_SUPPORTED_PL_SET.has(ePl)) return false;
+      }
+      if (setCode) {
+        const codeMatch = (e._setCode && e._setCode.toUpperCase() === setCode) ||
+                          (e._tcgSetCode && e._tcgSetCode.toUpperCase() === setCode);
+        const nameMatch = setNameQ && e.setName && e.setName.toLowerCase() === setNameQ;
+        if (!codeMatch && !nameMatch) return false;
+      }
+      if (rawNum && !numMatches(e.number, rawNum)) return false;
+      if (condQ && e.condition.toLowerCase() !== condQ) return false;
+      if (foilQ && e.foilType.toLowerCase()  !== foilQ) return false;
+      return true;
+    });
+    if (!matchedEntry) continue;
+
+    const item = {
+      name:      matchedEntry.cardName,
+      badgeHtml: app.productLineId === 0 ? renderProductLineBadge(matchedEntry) : "",
+    };
+    if (pos === 0)                                 prefixHits.push(item);
+    else if (/\s|-|\/|'/.test(nameLower[pos - 1])) wordHits.push(item);
+    else                                           subHits.push(item);
+  }
+
+  const byName = (a, b) => a.name.localeCompare(b.name);
+  prefixHits.sort(byName);
+  wordHits.sort(byName);
+  subHits.sort(byName);
+  return [...prefixHits, ...wordHits, ...subHits];
+}
+
+function renderCardNameItem(item, i) {
+  return `<li class="set-typeahead-item" data-idx="${i}" data-name="${esc(item.name)}" role="option">` +
+    item.badgeHtml +
+    `<span class="sta-name" style="color:var(--text)">${esc(item.name)}</span>` +
+  `</li>`;
 }
 
 export function initCardNameTypeahead() {
@@ -160,62 +232,42 @@ export function initCardNameTypeahead() {
 
   attachTypeahead(el.manualName, {
     listId: "name-typeahead-list",
-    getMatches: q => {
-      if (!app.inventory?.nameIndex) return [];
-      const plQ       = (app.activeConfig.productLineName || "").trim().toLowerCase();
-      const inStockOn = el.btnInStockToggle.classList.contains("active");
-      const setCode   = el.manualSet.value.trim().toUpperCase();
-      const setNameQ  = ((app.productLineId === 1 || app.productLineId === 0) && setCode)
-        ? (app.setNameByCode.get(setCode) || "").toLowerCase()
-        : "";
-      const rawNum    = el.manualNum.value.trim();
-      const condQ     = inStockOn ? el.manualCond.value.trim().toLowerCase() : "";
-      const foilQ     = (inStockOn && app.activeConfig.showFoilSelect !== false) ? el.manualFoil.value.trim().toLowerCase() : "";
-
-      const prefixHits = [], wordHits = [], subHits = [];
-      for (const [nameLower, entries] of app.inventory.nameIndex) {
-        const pos = nameLower.indexOf(q);
-        if (pos < 0) continue;
-
-        const matchedEntry = entries.find(e => {
-          if (inStockOn && e.qty <= 0) return false;
-          if (e.productLine) {
-            const ePl = e.productLine.toLowerCase();
-            if (plQ ? ePl !== plQ : !_SUPPORTED_PL_SET.has(ePl)) return false;
-          }
-          if (setCode) {
-            const codeMatch = (e._setCode && e._setCode.toUpperCase() === setCode) ||
-                              (e._tcgSetCode && e._tcgSetCode.toUpperCase() === setCode);
-            const nameMatch = setNameQ && e.setName && e.setName.toLowerCase() === setNameQ;
-            if (!codeMatch && !nameMatch) return false;
-          }
-          if (rawNum && !numMatches(e.number, rawNum)) return false;
-          if (condQ && e.condition.toLowerCase() !== condQ) return false;
-          if (foilQ && e.foilType.toLowerCase()  !== foilQ) return false;
-          return true;
-        });
-        if (!matchedEntry) continue;
-
-        const item = {
-          name:      matchedEntry.cardName,
-          badgeHtml: app.productLineId === 0 ? renderProductLineBadge(matchedEntry) : "",
-        };
-        if (pos === 0)                                 prefixHits.push(item);
-        else if (/\s|-|\/|'/.test(nameLower[pos - 1])) wordHits.push(item);
-        else                                           subHits.push(item);
-      }
-
-      const byName = (a, b) => a.name.localeCompare(b.name);
-      prefixHits.sort(byName);
-      wordHits.sort(byName);
-      subHits.sort(byName);
-      return [...prefixHits, ...wordHits, ...subHits];
-    },
-    renderItem: (item, i) =>
-      `<li class="set-typeahead-item" data-idx="${i}" data-name="${esc(item.name)}" role="option">` +
-        item.badgeHtml +
-        `<span class="sta-name" style="color:var(--text)">${esc(item.name)}</span>` +
-      `</li>`,
-    getValue: itemEl => itemEl.dataset.name,
+    getMatches: q => getInventoryCardNameMatches(q, {
+      setInput:    el.manualSet,
+      numInput:    el.manualNum,
+      condInput:   el.manualCond,
+      foilInput:   el.manualFoil,
+      inStockOnly: el.btnInStockToggle.classList.contains("active"),
+    }),
+    renderItem: renderCardNameItem,
+    getValue:   itemEl => itemEl.dataset.name,
   });
+}
+
+export function initPriceCheckTypeahead({ onPickName = null } = {}) {
+  if (_pcTypeaheadInited) return;
+  if (!el.pcName && !el.pcSet) return;
+  _pcTypeaheadInited = true;
+
+  if (el.pcSet) {
+    attachTypeahead(el.pcSet, {
+      listId:     "pc-set-typeahead-list",
+      getMatches: getSetMatches,
+      renderItem: renderSetItem,
+      getValue:   itemEl => itemEl.dataset.code,
+    });
+  }
+  if (el.pcName) {
+    attachTypeahead(el.pcName, {
+      listId: "pc-name-typeahead-list",
+      getMatches: q => getInventoryCardNameMatches(q, {
+        setInput:    el.pcSet,
+        numInput:    el.pcNum,
+        inStockOnly: true,
+      }),
+      renderItem: renderCardNameItem,
+      getValue:   itemEl => itemEl.dataset.name,
+      onPick:     onPickName,
+    });
+  }
 }

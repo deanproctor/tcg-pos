@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "TCGplayer POS",
+  "name": "Magickal POS",
   "version": "0.1.1",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6aRwW4h4xHGC2e1PKAQsX+Z3x/RCsLc5TCiFCnH+tC3mr8uttNsrS5g/quwUH1NBdQJV3/HCvFwVoL6ePJ5h3ob8Gll8VwcaH1WnPmUQ9LSz7APNsTclIvRElui7xCUrGst1+KDW+bSXlD4KquKSzQMMOJ+zfC8m/cQ7/U2P86Fg9Vxx26e+63j0RIsz8qJVO+5yqrgwMA7Ft0ZbWDHdeAcjYL9OXuMMUmKseMi1oDy2bhM7gplUBEGyhVyPXK8o0MktmaILB5GjQf1CH/IvSX07tI7jxHsfIW+cJALntsKuODimkG/MtzG8jUMa6hzosztuRybGMSWxQ3iMWOq+owIDAQAB",
   "update_url": "https://github.com/deanproctor/tcg-pos/releases/latest/download/updates.xml",
@@ -24,7 +24,7 @@
   },
 
   "action": {
-    "default_title": "Open TCGplayer POS",
+    "default_title": "Open Magickal POS",
     "default_icon": {
       "16":  "public/icons/icon16.png",
       "48":  "public/icons/icon48.png",
@@ -35,6 +35,9 @@
   "web_accessible_resources": [{
     "resources": [
       "public/pos.html",
+      "public/css/base.css",
+      "public/css/modals.css",
+      "public/css/settings.css",
       "src/background.js",
       "src/ui/pos.js",
       "src/ui/posState.js",
@@ -54,6 +57,7 @@
       "src/ui/settings.js",
       "src/ui/historyModal.js",
       "src/ui/sheetsIntegration.js",
+      "src/ui/sheetsAnalytics.js",
       "src/api/tcgApi.js",
       "src/api/httpHelpers.js",
       "src/api/scryfallApi.js",

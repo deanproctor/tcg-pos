@@ -8,12 +8,15 @@
     "node": ">=18"
   },
   "scripts": {
-    "lint": "eslint 'src/**/*.js'",
-    "lint:fix": "eslint 'src/**/*.js' --fix",
+    "lint": "eslint 'src/**/*.js' 'scripts/**/*.js'",
+    "lint:fix": "eslint 'src/**/*.js' 'scripts/**/*.js' --fix",
     "test": "python3 tests/run_tests.py",
     "test:group": "python3 tests/run_tests.py --filter",
     "test:list": "python3 tests/run_tests.py --list",
-    "pack": "zip -r tcg-pos-$npm_package_version.zip manifest.json src/ public/ -x '*.DS_Store'"
+    "pack": "zip -r tcg-pos-$npm_package_version.zip manifest.json src/ public/ -x '*.DS_Store'",
+    "pack:crx": "node scripts/pack-crx.js",
+    "crx:id": "node scripts/ext-key.js",
+    "crx:keygen": "node scripts/ext-key.js --generate"
   },
   "devDependencies": {
     "@eslint/js": "^9.19.0",

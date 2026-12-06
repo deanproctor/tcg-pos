@@ -1,0 +1,105 @@
+name: Release CRX Extension
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (defaults to v<manifest.json version>)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-crx:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dev dependencies
+        run: npm install
+
+      - name: Run linter
+        run: npm run lint
+
+      - name: Resolve release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            TAG="${INPUT_TAG}"
+          else
+            VERSION="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("manifest.json","utf8")).version)')"
+            TAG="v${VERSION}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${TAG}"
+
+      - name: Validate CRX signing secret
+        env:
+          CRX_PRIVATE_KEY: ${{ secrets.CRX_PRIVATE_KEY }}
+        run: |
+          if [[ -z "${CRX_PRIVATE_KEY}" ]]; then
+            echo "::error::Missing repository secret CRX_PRIVATE_KEY. Add your RSA private .pem key under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Build and verify CRX3 package and updates.xml
+        env:
+          CRX_PRIVATE_KEY: ${{ secrets.CRX_PRIVATE_KEY }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          node scripts/pack-crx.js --tag "${{ steps.meta.outputs.tag }}" --out-dir dist
+
+      - name: Create or update GitHub Release with exact MIME types
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Ensure the GitHub Release exists for this tag
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" --generate-notes
+          fi
+
+          RELEASE_ID="$(gh api "repos/${REPO}/releases/tags/${TAG}" --jq '.id')"
+
+          # Upload each asset via the Uploads API with explicit Content-Type headers
+          # (Chrome requires application/x-chrome-extension for .crx and application/xml for updates.xml)
+          upload_asset() {
+            local file_path="$1"
+            local asset_name="$2"
+            local content_type="$3"
+
+            local existing_id
+            existing_id="$(gh api "repos/${REPO}/releases/${RELEASE_ID}/assets" \
+              --jq ".[] | select(.name == \"${asset_name}\") | .id")"
+            if [[ -n "$existing_id" ]]; then
+              gh api -X DELETE "repos/${REPO}/releases/assets/${existing_id}"
+            fi
+
+            curl --fail --silent --show-error -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "Content-Type: ${content_type}" \
+              --data-binary "@${file_path}" \
+              "https://uploads.github.com/repos/${REPO}/releases/${RELEASE_ID}/assets?name=${asset_name}" \
+              >/dev/null
+            echo "Uploaded ${asset_name} (${content_type})"
+          }
+
+          upload_asset "dist/tcg-pos.crx" "tcg-pos.crx" "application/x-chrome-extension"
+          upload_asset "dist/updates.xml" "updates.xml" "application/xml"

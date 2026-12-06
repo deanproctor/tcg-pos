@@ -191,13 +191,15 @@ The test runner injects a `__POS_TEST_MODE` flag via CDP before each run, which 
 | `productline` | Switching between MTG/PKM/ONE/RFT; set-code field visibility; price-cache invalidation |
 | `safety` | Empty-cart guard, cancel-prevents-pipeline, confirmation message content |
 
-### Packaging
+### Packaging & self-hosted auto-updates
 
 ```bash
-npm run pack
+npm run pack                                      # zip for manual upload / sideloading
+npm run pack:crx -- --key /path/to/tcg-pos.pem    # signed CRX3 + updates.xml in dist/
+npm run crx:id                                    # print Extension ID from manifest.json
 ```
 
-Creates `dist/tcg-pos-<version>.zip` containing the extension files (`manifest.json`, `background.js`, `pos.html`, `pos.js`, `tcgApi.js`, `icons/`). Upload this zip to the Chrome Web Store developer dashboard, or sideload it via `chrome://extensions → Load unpacked → dist/tcg-pos-<version>/` after unzipping.
+Push a version tag (`git tag v0.1.2 && git push --tags`) to trigger `.github/workflows/release-crx.yml`, which builds, signs, and publishes `tcg-pos.crx` and `updates.xml` to GitHub Releases. See [deploy/README.md](deploy/README.md) for Chrome Enterprise Policy setup on register PCs.
 
 ---
 

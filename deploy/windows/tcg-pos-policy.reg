@@ -1,0 +1,8 @@
+Windows Registry Editor Version 5.00
+
+; Forces Chrome to install and auto-update TCGplayer POS from GitHub Releases.
+; Note: If other policies already use value "1", run install-policy.ps1 instead
+; so existing ExtensionInstallForcelist entries are preserved.
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist]
+"1"="miekgonajioafbnknaocdpkhiaegelal;https://github.com/deanproctor/tcg-pos/releases/latest/download/updates.xml"

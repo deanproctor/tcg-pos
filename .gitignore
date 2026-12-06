@@ -10,6 +10,7 @@ yarn.lock
 pnpm-lock.yaml
 
 # ── Pack output ──────────────────────────────────────────────────────────
+dist/
 *.zip
 *.crx
 *.pem

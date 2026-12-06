@@ -33,4 +33,4 @@ if [[ -z "$NODE_BIN" ]]; then
 fi
 
 echo "→ ESLint  (node $("$NODE_BIN" --version))"
-"$NODE_BIN" node_modules/.bin/eslint 'src/**/*.js'
+"$NODE_BIN" node_modules/.bin/eslint 'src/**/*.js' 'scripts/**/*.js'

@@ -59,8 +59,20 @@ function attachTypeahead(input, { listId, getMatches, renderItem, getValue, onPi
     const items = list.querySelectorAll(".set-typeahead-item");
     if      (e.key === "ArrowDown") { e.preventDefault(); activeIdx = Math.min(activeIdx + 1, items.length - 1); highlight(activeIdx); }
     else if (e.key === "ArrowUp")   { e.preventDefault(); activeIdx = Math.max(activeIdx - 1, 0); highlight(activeIdx); }
-    else if (e.key === "Enter" && activeIdx >= 0) { e.preventDefault(); pick(getValue(items[activeIdx])); }
+    else if (e.key === "Enter") {
+      if (activeIdx >= 0 && items[activeIdx]) {
+        e.preventDefault();
+        pick(getValue(items[activeIdx]));
+      } else {
+        list.hidden = true;
+        activeIdx   = -1;
+      }
+    }
     else if (e.key === "Escape")    { e.preventDefault(); e.stopPropagation(); list.hidden = true; }
+  });
+  input.form?.addEventListener("submit", () => {
+    list.hidden = true;
+    activeIdx   = -1;
   });
   input.addEventListener("blur", () => setTimeout(() => { list.hidden = true; }, 150));
   list.addEventListener("mousedown", e => {

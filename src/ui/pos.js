@@ -505,24 +505,26 @@ window.addEventListener("keydown", e => {
   captureFrame();
 });
 
-/* ── Resize handle: search drawer ↕ cart ────────────────────────── */
+/* ── Resize handle: search workspace ↔ cart sidebar ─────────────── */
 (function initDrawerResize() {
-  const handle      = document.getElementById("drawer-resize-handle");
-  const manualBarEl = document.querySelector(".manual-bar");
-  if (!handle || !manualBarEl) return;
+  const handle     = document.getElementById("drawer-resize-handle");
+  const mainLayout = el.mainLayout || document.getElementById("main-layout");
+  const cartColEl  = el.cartCol    || document.getElementById("cart-col");
+  if (!handle || !mainLayout || !cartColEl) return;
 
-  let dragging = false, startY = 0, startH = 0;
-  const beginDrag = clientY => {
+  let dragging = false, startX = 0, startW = 0;
+  const beginDrag = clientX => {
     dragging = true;
-    startY   = clientY;
-    startH   = manualBarEl.getBoundingClientRect().height;
+    startX   = clientX;
+    startW   = cartColEl.getBoundingClientRect().width;
     document.body.style.userSelect = "none";
     handle.classList.add("dragging");
   };
-  const moveDrag = clientY => {
+  const moveDrag = clientX => {
     if (!dragging) return;
-    const newH = Math.max(72, Math.min(startH + (clientY - startY), window.innerHeight * 0.72));
-    manualBarEl.style.height = newH + "px";
+    const maxW = Math.min(640, Math.round(window.innerWidth * 0.55));
+    const newW = Math.max(340, Math.min(startW + (startX - clientX), maxW));
+    mainLayout.style.setProperty("--cart-width", `${newW}px`);
   };
   const endDrag = () => {
     if (!dragging) return;
@@ -532,13 +534,13 @@ window.addEventListener("keydown", e => {
     handle.classList.remove("dragging");
   };
 
-  handle.addEventListener("mousedown", e => { beginDrag(e.clientY); document.body.style.cursor = "ns-resize"; e.preventDefault(); });
-  document.addEventListener("mousemove", e => moveDrag(e.clientY));
+  handle.addEventListener("mousedown", e => { beginDrag(e.clientX); document.body.style.cursor = "ew-resize"; e.preventDefault(); });
+  document.addEventListener("mousemove", e => moveDrag(e.clientX));
   document.addEventListener("mouseup", endDrag);
-  handle.addEventListener("touchstart", e => { beginDrag(e.touches[0].clientY); e.preventDefault(); }, { passive: false });
-  document.addEventListener("touchmove", e => { if (dragging) { moveDrag(e.touches[0].clientY); e.preventDefault(); } }, { passive: false });
+  handle.addEventListener("touchstart", e => { beginDrag(e.touches[0].clientX); e.preventDefault(); }, { passive: false });
+  document.addEventListener("touchmove", e => { if (dragging) { moveDrag(e.touches[0].clientX); e.preventDefault(); } }, { passive: false });
   document.addEventListener("touchend", endDrag);
-  handle.addEventListener("dblclick", () => { manualBarEl.style.height = ""; });
+  handle.addEventListener("dblclick", () => { mainLayout.style.removeProperty("--cart-width"); });
 })();
 
 /* ── Wire sub-modules & bootstrap ───────────────────────────────── */

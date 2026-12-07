@@ -974,26 +974,16 @@ export function initSearchEvents() {
     }
   };
 
-  const pickTrayCard = (cardEl, keepOpen = false) => {
+  const pickTrayCard = cardEl => {
     const list = el.manualResultsGrid._results || [];
     const item = list[+cardEl.dataset.idx];
     if (!item) return;
     addCardToCartWithFlash(item, el.manualFoil.value, el.manualCond.value);
-    if (!keepOpen) {
-      el.manualTray.classList.remove("open");
-      clearManualInputs();
-      focusManualSearch();
-    }
   };
 
   el.btnInStockToggle.addEventListener("click", () => {
     el.btnInStockToggle.classList.toggle("active");
     el.btnInStockToggle.setAttribute("aria-pressed", String(el.btnInStockToggle.classList.contains("active")));
-  });
-  el.pinTrayBtn?.addEventListener("click", () => {
-    state.trayPinned = !state.trayPinned;
-    el.pinTrayBtn.classList.toggle("active", state.trayPinned);
-    el.pinTrayBtn.setAttribute("aria-pressed", String(state.trayPinned));
   });
   el.traySort?.addEventListener("change", () => {
     if ((el.manualResultsGrid._results?.length ?? 0) > 1) renderTrayResults();
@@ -1034,14 +1024,14 @@ export function initSearchEvents() {
       return;
     }
     const card = e.target.closest("[data-idx]");
-    if (card) pickTrayCard(card, e.shiftKey || state.trayPinned);
+    if (card) pickTrayCard(card);
   });
   el.manualResultsGrid.addEventListener("keydown", e => {
     const card = e.target.closest("[data-idx]");
     if (!card) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      pickTrayCard(card, e.shiftKey || state.trayPinned);
+      pickTrayCard(card);
       return;
     }
     const cards = [...el.manualResultsGrid.querySelectorAll("[data-idx]")];

@@ -112,20 +112,23 @@ class TestSearch(POSFunctionalTestBase):
                     len(str(status)) > 0 and "enter" in str(status).lower(),
                     f"status='{status}'")
 
-    def test_search__tray_closes_when_item_added(self, s, run):
-        """Clicking a result card must close the tray and add the item."""
+    def test_search__tray_stays_open_when_item_added(self, s, run):
+        """Search results must stay pinned open when clicking a result card, with no pin toggle."""
         self._clear_cart(s)
+        has_pin_btn = s.js("!!document.getElementById('pin-tray-btn')")
+        run._assert("search", "Pin toggle button removed", has_pin_btn is False, f"has_pin_btn={has_pin_btn}")
         self._do_search(s, "Lightning Bolt")
         tray_before = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
         if not tray_before:
-            run._skip("search", "Tray closes on item add", "search returned nothing")
+            run._skip("search", "Tray stays open on item add", "search returned nothing")
             return
         s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
         time.sleep(0.4)
         tray_after = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
         cart_len   = s.js("window.__posTest.state.cart.length")
-        run._assert("search", "Tray closes after adding item", not tray_after, f"tray={tray_after}")
-        run._assert("search", "Item added when tray closes",   cart_len > 0,  f"cart={cart_len}")
+        run._assert("search", "Tray stays open after adding item", tray_after, f"tray={tray_after}")
+        run._assert("search", "Item added when clicking tray card", cart_len > 0, f"cart={cart_len}")
+        s.js("document.getElementById('close-tray-btn')?.click()")
         self._clear_cart(s)
 
     def test_search__close_tray_button(self, s, run):

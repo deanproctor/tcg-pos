@@ -256,7 +256,6 @@ export const state = {
   verifyingRowId:   null,
   cart:             [],
   heldCarts:        [],
-  trayPinned:       false,
 };
 
 /** Cross-module callback registry (avoids circular imports). */
@@ -297,9 +296,9 @@ export const el = {
   plQuickTabs:          $("pl-quick-tabs"),
   cartCol:              $("cart-col"),
   cartColHeaders:       $("cart-col-headers"),
+  cartCountBadge:       $("cart-count-badge"),
   heldCartsBar:         $("held-carts-bar"),
   holdCartBtn:          $("hold-cart-btn"),
-  pinTrayBtn:           $("pin-tray-btn"),
   toolsMenuBtn:         $("tools-menu-btn"),
   toolsMenuPopover:     $("tools-menu-popover"),
   toastStack:           $("toast-stack"),

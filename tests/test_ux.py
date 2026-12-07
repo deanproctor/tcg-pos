@@ -538,3 +538,41 @@ class TestUX(POSFunctionalTestBase):
         # Close #reprice-modal
         s.js("document.getElementById('close-reprice-btn')?.click()")
         time.sleep(0.15)
+
+    def test_ux__search_main_and_cart_right_sidebar(self, s, run):
+        """Search and results must live in #search-col on the left; cart must live in #cart-col on the right."""
+        layout = s.js("""(function(){
+            const searchCol = document.getElementById('search-col');
+            const cartCol   = document.getElementById('cart-col');
+            const form      = document.getElementById('manual-add-form');
+            const tray      = document.getElementById('manual-results-tray');
+            const cartList  = document.getElementById('cart-list');
+            const footer    = document.querySelector('.cart-footer');
+            if (!searchCol || !cartCol || !form || !tray || !cartList || !footer) return null;
+            const sr = searchCol.getBoundingClientRect();
+            const cr = cartCol.getBoundingClientRect();
+            return {
+                vw: window.innerWidth,
+                searchHasForm: searchCol.contains(form),
+                searchHasTray: searchCol.contains(tray),
+                searchHasCart: searchCol.contains(cartList),
+                cartHasList:   cartCol.contains(cartList),
+                cartHasFooter: cartCol.contains(footer),
+                cartHasTray:   cartCol.contains(tray),
+                searchRight:   sr.right,
+                cartLeft:      cr.left,
+            };
+        })()""")
+        if layout is None:
+            run._skip("ux", "Search main / cart right sidebar layout", "DOM elements missing")
+            return
+        run._assert("ux", "#search-col contains search form and results tray",
+                    layout["searchHasForm"] is True and layout["searchHasTray"] is True and layout["searchHasCart"] is False,
+                    str(layout))
+        run._assert("ux", "#cart-col contains cart list and footer (without results tray)",
+                    layout["cartHasList"] is True and layout["cartHasFooter"] is True and layout["cartHasTray"] is False,
+                    str(layout))
+        if layout.get("vw", 0) > 900:
+            run._assert("ux", "#cart-col is positioned to the right of #search-col",
+                        layout["cartLeft"] >= layout["searchRight"] - 2,
+                        f"searchRight={layout['searchRight']}, cartLeft={layout['cartLeft']}")

@@ -13,7 +13,7 @@ export const TOOL_HELP_CONTENT = {
     howTo: [
       "Pick a game tab (All, MTG, PKM, ONE, RFT) or press Alt+0–Alt+4 to filter searches.",
       "Type a Card Name (/ to focus), Set Code, or Card #, then press Enter or pick an autocomplete match.",
-      "Toggle In Stock Only (Alt+I) to limit results to items on hand, and click any result (Shift+Click or Pin to keep results open) to add it to the cart.",
+      "Toggle In Stock Only (Alt+I) to limit results to items on hand, and click any result to add it to the cart (search results stay open until you search again, press Esc, or click Clear).",
       "Adjust quantity, condition, printing, or click a unit price to override it; use Hold Cart to park a customer's cart while serving someone else.",
       "Enter any Store Credit (Alt+K) and click Complete Sale & Deduct Inventory (Ctrl+Enter) to log the sale and update live stock.",
     ],

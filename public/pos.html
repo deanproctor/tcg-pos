@@ -168,16 +168,11 @@
     </div>
   </section>
 
-  <!-- Right: Cart & Manual Search -->
-  <section id="cart-col" class="cart-col cart-empty">
-    <div class="cart-toolbar">
-      <div class="cart-toolbar-left">
-        <div class="section-title section-title--with-help">
-          <span>Active Checkout Cart</span>
-          <button type="button" class="tool-help-btn" data-tool-help="checkout-cart" title="About Checkout Cart &amp; Card Search" aria-label="Help: Checkout Cart &amp; Card Search" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          </button>
-        </div>
+  <!-- Center/Left: Card Search & Results Main Content -->
+  <section id="search-col" class="search-col" aria-label="Card search and results">
+    <div class="search-toolbar">
+      <div class="search-toolbar-left">
+        <div class="section-title"><span>Card Search</span></div>
         <div class="pl-quick-tabs" id="pl-quick-tabs" role="tablist" aria-label="Quick product line filter">
           <button type="button" class="pl-quick-tab active" data-plid="0" title="All Products (Alt+0)">All</button>
           <button type="button" class="pl-quick-tab" data-plid="1" title="Magic: The Gathering (Alt+1)">MTG</button>
@@ -188,8 +183,6 @@
       </div>
       <button type="button" id="inventory-status" class="inventory-status-btn" title="Click to reload live TCGplayer inventory">Inventory loading…</button>
     </div>
-
-    <div id="held-carts-bar" class="held-carts-bar" style="display:none" aria-label="Held carts"></div>
 
     <!-- Manual Add Bar -->
     <div class="manual-bar">
@@ -229,15 +222,13 @@
         <div id="chip-container" class="chips"></div>
         <div id="manual-status" class="status-line">Enter Card Name or Set+# and press Enter.</div>
       </div>
+    </div>
 
+    <div class="search-results-stage">
       <div id="manual-results-tray" class="manual-results-tray">
         <div class="tray-header">
           <span id="tray-title">Multiple matches — click to add</span>
-          <span class="tray-hint">Shift+Click or Pin keeps tray open · Esc hides</span>
-          <button type="button" id="pin-tray-btn" class="btn-sm btn-pin-tray" aria-pressed="false" title="Keep search results open after adding cards">
-            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
-            <span>Pin</span>
-          </button>
+          <span class="tray-hint">Click any card to add · Esc hides</span>
           <select id="tray-sort" title="Sort results">
             <option value="stock">In Stock ↑</option>
             <option value="price-asc">Price ↑</option>
@@ -252,11 +243,40 @@
           <button type="button" id="tray-load-more-btn" class="btn-sm tray-load-more-btn">Load more results</button>
         </div>
       </div>
+
+      <div id="search-empty-state" class="search-empty-state">
+        <div class="search-empty-icon" aria-hidden="true">
+          <svg class="ui-icon ui-icon--lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        </div>
+        <div class="search-empty-title">Search inventory &amp; catalog</div>
+        <div class="search-empty-sub">Enter a card name, collector number, or set code above. Matching cards appear here — click any result to add it to the cart on the right.</div>
+        <div class="cart-empty-hints">
+          <span><kbd>/</kbd> Search</span>
+          <span><kbd>Alt+I</kbd> In Stock</span>
+          <span><kbd>Alt+0–4</kbd> Game</span>
+          <span><kbd>Esc</kbd> Hide Results</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div id="drawer-resize-handle" class="drawer-resize-handle"
+       title="Drag to resize cart sidebar · double-click to reset"
+       role="separator" aria-orientation="vertical" aria-label="Cart sidebar resize handle"></div>
+
+  <!-- Right: Active Checkout Cart Sidebar -->
+  <aside id="cart-col" class="cart-col cart-empty" aria-label="Active checkout cart">
+    <div class="cart-toolbar">
+      <div class="section-title section-title--with-help">
+        <span>Active Checkout Cart</span>
+        <button type="button" class="tool-help-btn" data-tool-help="checkout-cart" title="About Checkout Cart &amp; Card Search" aria-label="Help: Checkout Cart &amp; Card Search" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
+      </div>
+      <span id="cart-count-badge" class="cart-count-badge" style="display:none">0 items</span>
     </div>
 
-    <div id="drawer-resize-handle" class="drawer-resize-handle"
-         title="Drag to resize · double-click to reset"
-         role="separator" aria-label="Search panel resize handle"></div>
+    <div id="held-carts-bar" class="held-carts-bar" style="display:none" aria-label="Held carts"></div>
 
     <div id="cart-col-headers" class="cart-col-headers" style="display:none" aria-hidden="true">
       <span></span>
@@ -306,17 +326,19 @@
         </div>
       </div>
       <div class="cart-footer-actions">
-        <button id="hold-cart-btn" class="btn-sm" style="display:none" title="Park this cart and serve the next customer">
-          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
-          <span>Hold Cart</span>
-        </button>
-        <button id="clear-cart-btn" class="btn-sm btn-danger" style="display:none" title="Clear all items from cart (Alt+Backspace)">Clear Cart</button>
+        <div class="cart-footer-secondary">
+          <button id="hold-cart-btn" class="btn-sm" style="display:none" title="Park this cart and serve the next customer">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            <span>Hold Cart</span>
+          </button>
+          <button id="clear-cart-btn" class="btn-sm btn-danger" style="display:none" title="Clear all items from cart (Alt+Backspace)">Clear Cart</button>
+        </div>
         <button id="checkout-btn" class="btn-success checkout-cta" title="Complete Sale &amp; Deduct Inventory (Ctrl+Enter)" disabled>
           Complete Sale &amp; Deduct Inventory
         </button>
       </div>
     </div>
-  </section>
+  </aside>
 </main>
 
 <!-- ── Verify Flagged Card Modal ─────────────────────────────────── -->
@@ -727,10 +749,6 @@
           <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">Backspace</kbd></span>
         </div>
         <div class="help-row">
-          <span>Add card &amp; keep search results tray open</span>
-          <span class="help-keys"><kbd class="help-kbd">Shift</kbd>+<kbd class="help-kbd">Click</kbd></span>
-        </div>
-        <div class="help-row">
           <span>Move between search result cards or typeahead items</span>
           <span class="help-keys"><kbd class="help-kbd">↑</kbd><kbd class="help-kbd">↓</kbd><kbd class="help-kbd">←</kbd><kbd class="help-kbd">→</kbd></span>
         </div>
@@ -743,7 +761,7 @@
           <span class="help-keys"><kbd class="help-kbd">Click Price</kbd></span>
         </div>
         <div class="help-row">
-          <span>Reset search drawer height</span>
+          <span>Reset cart sidebar width</span>
           <span class="help-keys"><kbd class="help-kbd">Double-click Divider</kbd></span>
         </div>
       </div>

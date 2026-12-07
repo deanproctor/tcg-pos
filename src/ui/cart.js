@@ -132,6 +132,10 @@ export function updateTotals() {
   el.totalTax.textContent      = fmt(tax);
   el.totalGrand.textContent    = fmt(grand);
   el.checkoutBtn.disabled      = itemCount === 0 || app.isCheckingOut;
+  if (el.cartCountBadge) {
+    el.cartCountBadge.textContent   = `${itemCount} item${itemCount === 1 ? "" : "s"}`;
+    el.cartCountBadge.style.display = itemCount > 0 ? "" : "none";
+  }
 }
 
 export function renderHeldCartsBar() {
@@ -164,7 +168,7 @@ export function renderCart() {
     el.cartList.innerHTML = `<div class="cart-empty-state">
       <div class="cart-empty-icon">${iconSvg("shoppingCart", "ui-icon ui-icon--lg")}</div>
       <div class="cart-empty-title">Cart is empty</div>
-      <div class="cart-empty-sub">Scan cards with the webcam or search above to begin a sale.</div>
+      <div class="cart-empty-sub">Scan cards with the webcam or search on the left to begin a sale.</div>
       <div class="cart-empty-hints">
         <span><kbd>/</kbd> Search</span>
         <span><kbd>Alt+P</kbd> Price Check</span>
@@ -176,7 +180,7 @@ export function renderCart() {
     return;
   }
 
-  if (el.cartColHeaders) el.cartColHeaders.style.display = "grid";
+  if (el.cartColHeaders) el.cartColHeaders.style.display = "none";
 
   const pricedRows  = state.cart.map(item => ({ item, p: resolvePrice(item) }));
   const skuTotalQty = new Map();
@@ -263,51 +267,57 @@ export function renderCart() {
           : "";
 
     return `<div class="cart-row ${productLineColorClass(item)}${stockRowClass}${item.flash ? " flash" : ""}${orderConflict ? " cart-row--order-conflict" : ""}" data-row-id="${item.rowId}">
-      <div class="card-art">${tcgUrl
-        ? `<a href="${esc(tcgUrl)}" target="_blank" rel="noopener noreferrer" tabindex="-1" title="View on TCGplayer">
-             <img class="card-img-fallback" data-plid="${rowPlId}" src="${esc(rowImgSrc)}" />
-           </a>`
-        : `<img class="card-img-fallback" data-plid="${rowPlId}" src="${esc(rowImgSrc)}" />`}
-      </div>
-      <div class="card-info">
-        <div class="card-name" title="${esc(item.name)}">
-          ${renderProductLineBadge(item)}
-          <span class="card-name-text">${esc(item.name)}</span>
+      <div class="cart-row-top">
+        <div class="card-art">${tcgUrl
+          ? `<a href="${esc(tcgUrl)}" target="_blank" rel="noopener noreferrer" tabindex="-1" title="View on TCGplayer">
+               <img class="card-img-fallback" data-plid="${rowPlId}" src="${esc(rowImgSrc)}" />
+             </a>`
+          : `<img class="card-img-fallback" data-plid="${rowPlId}" src="${esc(rowImgSrc)}" />`}
         </div>
-        <div class="card-meta"><span>${esc(item.set)}${item.num ? ` #${esc(item.num)}` : ""}</span><span>SKU: ${p.sku > 0 ? p.sku : "—"}</span></div>
-        ${hasBadges ? `<div class="badge-row">${confBadge}${stockBadge}${conflictBadge}${fixStockBtn}</div>` : ""}
+        <div class="card-info">
+          <div class="card-name" title="${esc(item.name)}">
+            ${renderProductLineBadge(item)}
+            <span class="card-name-text">${esc(item.name)}</span>
+          </div>
+          <div class="card-meta"><span>${esc(item.set)}${item.num ? ` #${esc(item.num)}` : ""}</span><span>SKU: ${p.sku > 0 ? p.sku : "—"}</span></div>
+          ${hasBadges ? `<div class="badge-row">${confBadge}${stockBadge}${conflictBadge}${fixStockBtn}</div>` : ""}
+        </div>
+        <div class="cart-remove-col">
+          <button class="btn-remove" data-action="remove" data-id="${item.rowId}" title="Remove" aria-label="Remove ${esc(item.name)} from cart">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+                 style="pointer-events:none">
+              <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/>
+              <path d="M10 11v6"/><path d="M14 11v6"/>
+              <path d="M9 6V4h6v2"/>
+            </svg>
+          </button>
+        </div>
       </div>
-      <select data-action="condition" data-id="${item.rowId}" aria-label="Condition for ${esc(item.name)}">
-        ${Object.keys(condOpts).map(c =>
-          `<option value="${esc(c)}"${item.condition === c ? " selected" : ""}>${esc(c)}</option>`).join("")}
-      </select>
-      <select data-action="foilType" data-id="${item.rowId}" aria-label="Printing for ${esc(item.name)}">
-        ${Object.keys(foilOpts).map(f =>
-          `<option value="${esc(f)}"${item.foilType === f ? " selected" : ""}>${esc(f)}</option>`).join("")}
-      </select>
-      <div class="qty-control">
-        <button data-action="dec" data-id="${item.rowId}" aria-label="Decrease quantity">−</button>
-        <span class="qty-val">${item.qty}</span>
-        <button data-action="inc" data-id="${item.rowId}" aria-label="Increase quantity">+</button>
+      <div class="cart-row-options">
+        <select data-action="condition" data-id="${item.rowId}" aria-label="Condition for ${esc(item.name)}">
+          ${Object.keys(condOpts).map(c =>
+            `<option value="${esc(c)}"${item.condition === c ? " selected" : ""}>${esc(c)}</option>`).join("")}
+        </select>
+        <select data-action="foilType" data-id="${item.rowId}" aria-label="Printing for ${esc(item.name)}">
+          ${Object.keys(foilOpts).map(f =>
+            `<option value="${esc(f)}"${item.foilType === f ? " selected" : ""}>${esc(f)}</option>`).join("")}
+        </select>
       </div>
-      <div class="price-col">
-        ${priceDisplay}
-        ${priceBadge}
-      </div>
-      <div class="price-col">
-        <div class="price-main">${fmt(lineTotal)}</div>
-        <div class="price-sub">Line Total</div>
-      </div>
-      <div class="cart-remove-col">
-        <button class="btn-remove" data-action="remove" data-id="${item.rowId}" title="Remove" aria-label="Remove ${esc(item.name)} from cart">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
-               style="pointer-events:none">
-            <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/>
-            <path d="M10 11v6"/><path d="M14 11v6"/>
-            <path d="M9 6V4h6v2"/>
-          </svg>
-        </button>
+      <div class="cart-row-pricing">
+        <div class="qty-control">
+          <button data-action="dec" data-id="${item.rowId}" aria-label="Decrease quantity">−</button>
+          <span class="qty-val">${item.qty}</span>
+          <button data-action="inc" data-id="${item.rowId}" aria-label="Increase quantity">+</button>
+        </div>
+        <div class="price-col price-col--unit">
+          ${priceDisplay}
+          ${priceBadge}
+        </div>
+        <div class="price-col price-col--total">
+          <div class="price-main">${fmt(lineTotal)}</div>
+          <div class="price-sub">Line Total</div>
+        </div>
       </div>
     </div>`;
   }).join("");

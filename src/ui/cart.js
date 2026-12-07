@@ -9,7 +9,7 @@ import {
   productLineColorClass, renderProductLineBadge,
   buildConditionOptions, buildFoilTypes,
   invalidateRowPriceCache, persistCart, persistHeldCarts,
-  showToast, roundCents, fmt, esc,
+  showToast, roundCents, fmt, esc, iconSvg,
 } from "./posState.js";
 import { resolvePrice, computeCartTotals, hydrateRowMarketPricing } from "./pricing.js";
 import { getOrderConflict, renderConflictBadge, updateOrdersHeaderPill } from "./orderConflicts.js";
@@ -161,8 +161,16 @@ export function renderCart() {
     if (el.clearCartBtn)   el.clearCartBtn.style.display   = "none";
     if (el.holdCartBtn)    el.holdCartBtn.style.display    = "none";
     if (el.cartColHeaders) el.cartColHeaders.style.display = "none";
-    el.cartList.innerHTML = `<div style="text-align:center;color:var(--muted);padding:48px 20px;font-size:13px;">
-      Cart is empty — scan cards or use the Manual Add bar above.</div>`;
+    el.cartList.innerHTML = `<div class="cart-empty-state">
+      <div class="cart-empty-icon">${iconSvg("shoppingCart", "ui-icon ui-icon--lg")}</div>
+      <div class="cart-empty-title">Cart is empty</div>
+      <div class="cart-empty-sub">Scan cards with the webcam or search above to begin a sale.</div>
+      <div class="cart-empty-hints">
+        <span><kbd>/</kbd> Search</span>
+        <span><kbd>Alt+P</kbd> Price Check</span>
+        <span><kbd>Alt+S</kbd> Scanner</span>
+      </div>
+    </div>`;
     updateOrdersHeaderPill();
     updateTotals();
     return;
@@ -182,36 +190,35 @@ export function renderCart() {
 
     const confLevel = String(item.confidence ?? "").toLowerCase();
     const confBadge = item.lowConfidence
-      ? `<button class="badge-warn" data-action="verify" data-id="${item.rowId}">⚠ ${esc(item.confidence ?? "Low")} Confidence · Click to Verify</button>`
+      ? `<button class="badge-warn" data-action="verify" data-id="${item.rowId}">${iconSvg("alert", "ui-icon ui-icon--sm")} ${esc(item.confidence ?? "Low")} Confidence · Click to Verify</button>`
       : confLevel === "good" || confLevel === "high"
-        ? `<span class="badge-ok">✓ ${esc(item.confidence)} Confidence</span>`
+        ? `<span class="badge-ok">${iconSvg("check", "ui-icon ui-icon--sm")} ${esc(item.confidence)} Confidence</span>`
         : "";
 
-    // Reserve colored stock badges strictly for exceptions; normal stock sits quietly in card-meta
-    const stockBadge = p.stock != null
-      ? p.stock > 0
-        ? totalSkuQ > p.stock
-          ? `<span class="badge-warn">In Stock: ${p.stock} (deducting ${p.stock})</span>`
-          : ""
-        : `<span class="badge-warn">Listed · 0 in stock</span>`
-      : app.inventory.size > 0
-        ? `<span class="badge-not-listed">Not in inventory</span>`
-        : `<span class="badge-not-listed">Inventory not loaded</span>`;
+    const isInStock   = p.stock != null && p.stock > 0 && totalSkuQ <= p.stock;
+    const isStockWarn = p.stock != null && (p.stock <= 0 || totalSkuQ > p.stock);
+    const isUnlisted  = p.stock == null;
 
-    const quietStockMeta = (p.stock != null && p.stock > 0 && totalSkuQ <= p.stock)
-      ? `<span>${p.stock} in stock</span>`
-      : "";
+    const stockBadge = isInStock
+      ? `<span class="badge-ok">${iconSvg("check", "ui-icon ui-icon--sm")} In Stock: ${p.stock}</span>`
+      : isStockWarn
+        ? p.stock > 0
+          ? `<span class="badge-warn">In Stock: ${p.stock} (deducting ${p.stock})</span>`
+          : `<span class="badge-warn">Listed · 0 in stock</span>`
+        : app.inventory.size > 0
+          ? `<span class="badge-not-listed">Not in inventory</span>`
+          : `<span class="badge-not-listed">Inventory not loaded</span>`;
 
     const orderConflict = getOrderConflict(item, p);
     const conflictBadge = renderConflictBadge(orderConflict, p.stock, totalSkuQ);
     const fixStockBtn   = p.sku > 0
-      ? `<button type="button" class="badge-fix-btn" data-action="fixStock" data-id="${item.rowId}" title="Fix ghost inventory or re-condition SKU ${p.sku}">✎ Fix Stock</button>`
+      ? `<button type="button" class="badge-fix-btn" data-action="fixStock" data-id="${item.rowId}" title="Fix ghost inventory or re-condition SKU ${p.sku}">${iconSvg("edit", "ui-icon ui-icon--sm")} Fix Stock</button>`
       : "";
 
     const priceBadge = p.source === "override"
       ? `<span class="price-badge override">Override</span>`
       : p.source === "listed"
-        ? ""
+        ? `<span class="price-badge listed">Listed</span>`
         : p.priceExact
           ? `<span class="price-badge fallback">Market</span>`
           : `<span class="price-badge fallback" title="Estimated via multiplier (exact SKU market price unavailable)">Est. Market</span>`;
@@ -227,7 +234,7 @@ export function renderCart() {
                    title="Clear price override" aria-label="Clear override">×</button>
          </div>`
       : `<div class="price-main price-editable" title="Click to override price"
-              data-action="startOverride" data-id="${item.rowId}">${fmt(p.unitPrice)}<span class="price-edit-hint" aria-hidden="true">✎</span></div>`;
+              data-action="startOverride" data-id="${item.rowId}">${fmt(p.unitPrice)}<span class="price-edit-hint" aria-hidden="true">${iconSvg("edit", "ui-icon ui-icon--sm")}</span></div>`;
 
     const pid = Math.round(Number(item.tcgplayerId));
     const tcgUrl = pid > 0
@@ -247,7 +254,15 @@ export function renderCart() {
     const rowImgSrc = item.img || rowCfg?.fallback || placeholderSvgDataUri(rowCfg?.label || "TCG");
     const hasBadges = Boolean(confBadge || stockBadge || conflictBadge || fixStockBtn);
 
-    return `<div class="cart-row ${productLineColorClass(item)}${item.flash ? " flash" : ""}${orderConflict ? " cart-row--order-conflict" : ""}" data-row-id="${item.rowId}">
+    const stockRowClass = isInStock
+      ? " cart-row--in-stock"
+      : isStockWarn
+        ? " cart-row--stock-warn"
+        : isUnlisted
+          ? " cart-row--unlisted"
+          : "";
+
+    return `<div class="cart-row ${productLineColorClass(item)}${stockRowClass}${item.flash ? " flash" : ""}${orderConflict ? " cart-row--order-conflict" : ""}" data-row-id="${item.rowId}">
       <div class="card-art">${tcgUrl
         ? `<a href="${esc(tcgUrl)}" target="_blank" rel="noopener noreferrer" tabindex="-1" title="View on TCGplayer">
              <img class="card-img-fallback" data-plid="${rowPlId}" src="${esc(rowImgSrc)}" />
@@ -259,7 +274,7 @@ export function renderCart() {
           ${renderProductLineBadge(item)}
           <span class="card-name-text">${esc(item.name)}</span>
         </div>
-        <div class="card-meta"><span>${esc(item.set)}${item.num ? ` #${esc(item.num)}` : ""}</span>${quietStockMeta}<span>SKU: ${p.sku > 0 ? p.sku : "—"}</span></div>
+        <div class="card-meta"><span>${esc(item.set)}${item.num ? ` #${esc(item.num)}` : ""}</span><span>SKU: ${p.sku > 0 ? p.sku : "—"}</span></div>
         ${hasBadges ? `<div class="badge-row">${confBadge}${stockBadge}${conflictBadge}${fixStockBtn}</div>` : ""}
       </div>
       <select data-action="condition" data-id="${item.rowId}" aria-label="Condition for ${esc(item.name)}">

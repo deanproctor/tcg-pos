@@ -18,7 +18,7 @@ import {
 import {
   app, el, hooks, SETTINGS_DEFAULTS,
   renderProductLineBadge, renderConditionBadge, getRowProductLineId,
-  markSessionExpired, trapFocus, fmt, esc,
+  markSessionExpired, trapFocus, fmt, esc, iconSvg,
 } from "./posState.js";
 
 const ALERT_DISMISSED_KEY = "posAlertDismissed";
@@ -253,11 +253,11 @@ function renderSpikesTable() {
               <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:700;color:var(--accent)">${fmt(a.suggestedPrice)}</td>
               <td style="text-align:right;white-space:nowrap">
                 ${(a.suggestedPrice >= 20 || a.marketPrice >= 20)
-                  ? `<button type="button" class="result-micro-btn" data-alert-display="${a.skuId}" title="View in Card Displays">🃏</button>`
+                  ? `<button type="button" class="result-micro-btn" data-alert-display="${a.skuId}" title="View in Card Displays" aria-label="View ${esc(a.cardName)} in Card Displays">${iconSvg("layers", "ui-icon ui-icon--sm")}</button>`
                   : ""}
-                <button type="button" class="result-micro-btn" data-alert-pc="${a.skuId}" title="Quick Price Check">💲</button>
-                <button type="button" class="result-micro-btn" data-alert-sa="${a.skuId}" title="Fix Stock / Price">✎</button>
-                <button type="button" class="result-micro-btn" data-alert-dismiss="${a.skuId}" title="${a.dismissed ? "Undismiss alert" : "Dismiss alert"}">${a.dismissed ? "↺" : "✕"}</button>
+                <button type="button" class="result-micro-btn" data-alert-pc="${a.skuId}" title="Quick Price Check" aria-label="Quick Price Check for ${esc(a.cardName)}">${iconSvg("dollar", "ui-icon ui-icon--sm")}</button>
+                <button type="button" class="result-micro-btn" data-alert-sa="${a.skuId}" title="Fix Stock / Price" aria-label="Fix stock or price for ${esc(a.cardName)}">${iconSvg("edit", "ui-icon ui-icon--sm")}</button>
+                <button type="button" class="result-micro-btn" data-alert-dismiss="${a.skuId}" title="${a.dismissed ? "Undismiss alert" : "Dismiss alert"}" aria-label="${a.dismissed ? "Undismiss" : "Dismiss"} alert for ${esc(a.cardName)}">${a.dismissed ? iconSvg("rotateCcw", "ui-icon ui-icon--sm") : iconSvg("x", "ui-icon ui-icon--sm")}</button>
               </td>
             </tr>`;
         }).join("")}
@@ -357,8 +357,8 @@ function renderBanlistTable() {
               <td style="text-align:right;font-variant-numeric:tabular-nums">${fmt(it.marketPrice || it.listedPrice)}</td>
               <td><div style="display:flex;gap:4px;flex-wrap:wrap">${badges.join("")}</div></td>
               <td style="text-align:right;white-space:nowrap">
-                <button type="button" class="result-micro-btn" data-ban-pc="${it.skuId}" title="Quick Price Check">💲</button>
-                <button type="button" class="result-micro-btn" data-ban-sa="${it.skuId}" title="Fix Stock / Price">✎</button>
+                <button type="button" class="result-micro-btn" data-ban-pc="${it.skuId}" title="Quick Price Check" aria-label="Quick Price Check for ${esc(it.cardName)}">${iconSvg("dollar", "ui-icon ui-icon--sm")}</button>
+                <button type="button" class="result-micro-btn" data-ban-sa="${it.skuId}" title="Fix Stock / Price" aria-label="Fix stock or price for ${esc(it.cardName)}">${iconSvg("edit", "ui-icon ui-icon--sm")}</button>
               </td>
             </tr>`;
         }).join("")}

@@ -16,7 +16,7 @@ import {
   app, state, el, hooks, SUPPORTED_PL_NAMES,
   resolveProductLineIdFromName, getRowProductLineId, getRowProductLineConfig,
   renderProductLineBadge, normSetToken, setsCompatible, renderConditionBadge,
-  clearManualInputs, focusManualSearch, fmt, esc,
+  clearManualInputs, focusManualSearch, fmt, esc, iconSvg,
 } from "./posState.js";
 import { resolvePrice } from "./pricing.js";
 import { addCardToCartWithFlash } from "./cart.js";
@@ -609,10 +609,10 @@ export function renderTrayResults() {
     const origIdx    = results.indexOf(c);
     const p          = priceByCard.get(c);
     const inStock    = p.stock != null && p.stock > 0;
-    const badge      = `<span style="color:var(--${inStock ? "green" : "amber"});font-weight:700;">${fmt(p.unitPrice)}</span>`;
+    const badge      = `<span class="result-price${inStock ? " result-price--in-stock" : ""}">${fmt(p.unitPrice)}</span>`;
     const stockBadge = inStock
-      ? `<span style="color:var(--green);font-size:10px">✓ ${p.stock} in stock</span>`
-      : `<span style="color:var(--muted);font-size:10px">not in inventory</span>`;
+      ? `<span class="result-stock-ok">✓ ${p.stock} in stock</span>`
+      : `<span class="result-stock-none">not in inventory</span>`;
     const skuLabel   = p.sku > 0 ? `SKU ${p.sku}` : "";
     const dispCond   = c.condition || condition || "Near Mint";
     const dispFoil   = c.foilType  || foilType  || "Normal";
@@ -620,30 +620,33 @@ export function renderTrayResults() {
     const conflict   = getOrderConflict({ ...c, condition: dispCond, foilType: dispFoil }, p);
     const conflictHtml = conflict ? `<div class="result-conflict-line">${renderConflictBadge(conflict, p.stock, 0)}</div>` : "";
     const tags       = c.variantTags || [];
-    const tagHtml    = `<div class="variant-tags">${condHtml}${tags.map(t => {
-      const tl  = t.toLowerCase();
-      const cls = /foil|holo|etched/.test(tl) ? "variant-tag--foil"
-                : /showcase|borderless|extended|alternate|serial|rainbow|gold/.test(tl) ? "variant-tag--special" : "";
-      return `<span class="variant-tag ${cls}">${esc(t)}</span>`;
-    }).join("")}</div>`;
+    const tagHtml    = tags.length
+      ? `<div class="variant-tags">${tags.map(t => {
+          const tl  = t.toLowerCase();
+          const cls = /foil|holo|etched/.test(tl) ? "variant-tag--foil"
+                    : /showcase|borderless|extended|alternate|serial|rainbow|gold/.test(tl) ? "variant-tag--special" : "";
+          return `<span class="variant-tag ${cls}">${esc(t)}</span>`;
+        }).join("")}</div>`
+      : "";
     const plBadgeHtml = renderProductLineBadge(c);
     const cartQty     = getCartQtyForResult(c, p, dispCond, dispFoil);
     const inCartHtml  = cartQty > 0 ? `<span class="badge-in-cart">In cart ×${cartQty}</span>` : "";
     const fixBtnHtml  = p.sku > 0
-      ? `<span class="result-micro-actions"><button type="button" class="result-micro-btn" data-card-action="fix-stock" data-idx="${origIdx}" title="Fix ghost inventory or re-condition SKU ${p.sku}">✎ Fix</button></span>`
+      ? `<span class="result-micro-actions"><button type="button" class="result-micro-btn" data-card-action="fix-stock" data-idx="${origIdx}" title="Fix ghost inventory or re-condition SKU ${p.sku}" aria-label="Fix stock for ${esc(c.name)}">${iconSvg("edit", "ui-icon ui-icon--sm")} Fix</button></span>`
       : "";
 
     return `<div class="result-card${inStock ? " result-card--in-stock" : ""}${conflict ? " result-card--conflict" : ""}" data-idx="${origIdx}" tabindex="0" role="button">
       <img class="card-img-fallback" data-plid="${getRowProductLineId(c)}" src="${esc(c.img)}" />
       <div class="result-meta">
         <div class="result-head-row">
-          <strong>${plBadgeHtml} ${esc(c.name)}</strong>
+          <span class="result-eyebrow-badges">${plBadgeHtml}${condHtml}</span>
           ${fixBtnHtml}
         </div>
-        <span style="color:var(--muted)">${esc(c.set)}${c.num ? ` #${esc(c.num)}` : ""}${c.setName ? ` · ${esc(c.setName)}` : ""}</span>
+        <div class="result-title" title="${esc(c.name)}">${esc(c.name)}</div>
+        <span class="result-sub">${esc(c.set)}${c.num ? ` #${esc(c.num)}` : ""}${c.setName ? ` · ${esc(c.setName)}` : ""}</span>
         ${tagHtml}
         ${conflictHtml}
-        <div class="result-price-line">${badge} ${stockBadge} ${inCartHtml}${skuLabel ? ` <span style="color:var(--muted);font-size:10px">${esc(skuLabel)}</span>` : ""}</div>
+        <div class="result-price-line">${badge} ${stockBadge} ${inCartHtml}${skuLabel ? ` <span class="result-sku">${esc(skuLabel)}</span>` : ""}</div>
       </div></div>`;
   }).join("");
 }

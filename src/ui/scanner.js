@@ -71,6 +71,7 @@ export async function toggleCamera() {
     el.cardReticle.style.display    = "";
     el.toggleCamBtn.textContent = "Disable Camera";
     el.camStatus.textContent = "Live";
+    el.camStatus.classList.add("cam-status--live");
     el.scannerStatus.textContent = "Webcam active. Fit card inside the brackets, then press Space.";
   } catch {
     el.scannerStatus.textContent = "Camera denied — press Space for simulated frames.";
@@ -87,6 +88,7 @@ export function stopCamera() {
   el.cardReticle.style.display    = "none";
   el.toggleCamBtn.textContent = "Enable Camera";
   el.camStatus.textContent = "Standby";
+  el.camStatus.classList.remove("cam-status--live");
 }
 
 export function captureFrame() {

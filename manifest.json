@@ -25,6 +25,12 @@
     "type": "module"
   },
 
+  "icons": {
+    "16":  "public/icons/icon16.png",
+    "48":  "public/icons/icon48.png",
+    "128": "public/icons/icon128.png"
+  },
+
   "action": {
     "default_title": "Open Magickal POS",
     "default_icon": {
@@ -37,6 +43,7 @@
   "web_accessible_resources": [{
     "resources": [
       "public/pos.html",
+      "public/icons/logo.svg",
       "public/css/base.css",
       "public/css/modals.css",
       "public/css/settings.css",

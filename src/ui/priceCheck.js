@@ -18,7 +18,7 @@ import {
   app, el, hooks, SUPPORTED_PL_NAMES,
   resolveProductLineIdFromName, getProductLineConfigById, getRowProductLineId, getRowProductLineConfig,
   productLineColorClass, renderProductLineBadge, getConditionsForProductLine, getFoilTypesForProductLine,
-  renderConditionBadge, trapFocus, showToast, fmt, esc,
+  renderConditionBadge, trapFocus, showToast, fmt, esc, iconSvg,
 } from "./posState.js";
 import { resolvePrice, estimateMarketPrice } from "./pricing.js";
 import { addCardToCartWithFlash } from "./cart.js";
@@ -323,7 +323,7 @@ function renderPriceCheckDetail(card, { loading = false, marketInfo = null } = {
                 <td style="text-align:right">${stockHtml}${conflictHtml}</td>
                 <td style="text-align:right;white-space:nowrap">
                   <button type="button" class="btn-sm btn-primary" data-pc-add="${idx}" title="Add to active checkout cart">+ Cart</button>
-                  <button type="button" class="btn-sm" data-pc-fix="${idx}"${fixDisabled} title="Adjust or re-condition live stock">✎ Fix</button>
+                  <button type="button" class="btn-sm" data-pc-fix="${idx}"${fixDisabled} title="Adjust or re-condition live stock">${iconSvg("edit", "ui-icon ui-icon--sm")} Fix</button>
                 </td>
               </tr>`;
             }).join("")}

@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Magickal POS</title>
+  <link rel="icon" type="image/svg+xml" href="icons/logo.svg" />
+  <link rel="icon" type="image/png" sizes="48x48" href="icons/icon48.png" />
   <!-- Apply saved theme before first paint to avoid flash.
        External file required — MV3 CSP blocks inline scripts. -->
   <script src="theme-init.js"></script>
@@ -16,48 +18,64 @@
 <!-- ── Top Bar ──────────────────────────────────────────────────── -->
 <header>
   <div class="brand">
-    <span class="brand-dot"></span>
+    <img class="brand-logo" src="icons/logo.svg" alt="" width="30" height="30" aria-hidden="true" />
     <span>Magickal POS</span>
+    <span class="brand-tag">Terminal</span>
   </div>
   <div class="header-right">
     <button id="price-check-btn" class="pill" title="Quick Price Check across all conditions without affecting cart (Alt+P)">
-      <span>💲</span>
+      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="2" x2="12" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
       <span>Price Check</span>
     </button>
     <button id="toggle-scanner-btn" class="pill" title="Toggle webcam scanner sidebar (Alt+S)" aria-expanded="false" aria-controls="scanner-sidebar">
-      <span>📷</span>
+      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
       <span id="toggle-scanner-text">Scanner</span>
     </button>
     <button id="orders-pill" class="pill" title="View unshipped online TCGplayer orders (Alt+O)">
-      <span>📦</span>
+      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>
       <span id="orders-pill-text">Online Orders</span>
     </button>
     <button id="alerts-pill" class="pill" title="Price-Spike &amp; Banlist Alerts (Alt+A)">
-      <span>⚡</span>
+      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
       <span id="alerts-pill-text">Alerts</span>
     </button>
     <div id="tools-menu-wrap" class="tools-menu-wrap">
       <button type="button" id="tools-menu-btn" class="pill" aria-haspopup="menu" aria-expanded="false" aria-controls="tools-menu-popover">
-        <span>🧰</span>
-        <span>Tools ▾</span>
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        <span>Tools</span>
+        <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </button>
       <div id="tools-menu-popover" class="tools-menu-popover" role="menu" aria-label="Store tools">
         <button type="button" id="reprice-btn" class="tools-menu-item" role="menuitem" title="Preview and apply automated inventory repricing rules (Alt+R)">
-          <span>🏷️ Reprice Inventory</span>
+          <span class="tools-menu-item-label">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/></svg>
+            <span>Reprice Inventory</span>
+          </span>
           <kbd class="help-kbd">Alt+R</kbd>
         </button>
         <button type="button" id="displays-btn" class="tools-menu-item" role="menuitem" title="Card Displays — sorted most expensive to least expensive (Alt+D)">
-          <span>🃏 Card Displays</span>
+          <span class="tools-menu-item-label">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+            <span>Card Displays</span>
+          </span>
           <kbd class="help-kbd">Alt+D</kbd>
         </button>
         <button type="button" id="history-btn" class="tools-menu-item" role="menuitem" title="Search past sales (Alt+H)">
-          <span>🧾 Sales History</span>
+          <span class="tools-menu-item-label">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>
+            <span>Sales History</span>
+          </span>
           <kbd class="help-kbd">Alt+H</kbd>
         </button>
       </div>
     </div>
-    <button id="help-btn" class="btn-settings" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
-    <button id="settings-btn" class="btn-settings" title="Settings (Alt+,)" aria-label="Open settings" aria-expanded="false" aria-controls="settings-pane">⚙</button>
+    <span class="header-divider" aria-hidden="true"></span>
+    <button id="help-btn" class="btn-settings" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
+      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+    </button>
+    <button id="settings-btn" class="btn-settings" title="Settings (Alt+,)" aria-label="Open settings" aria-expanded="false" aria-controls="settings-pane">
+      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
   </div>
 </header>
 
@@ -69,13 +87,13 @@
     <div class="section-title">
       <span>Webcam Scanner</span>
       <div class="scanner-header-actions">
-        <span id="cam-status">Standby</span>
+        <span id="cam-status" class="cam-status-pill">Standby</span>
         <button type="button" id="collapse-scanner-btn" class="btn-collapse-sidebar" title="Collapse scanner sidebar (Alt+S)" aria-label="Collapse scanner sidebar">‹</button>
       </div>
     </div>
 
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-      <span style="font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.5px">Scan Game</span>
+    <div class="scanner-game-row">
+      <span class="scanner-game-label">Scan Game</span>
       <div class="pl-quick-tabs" id="scanner-pl-tabs" role="tablist" aria-label="Scanner game selector">
         <button type="button" class="pl-quick-tab active" data-scan-plid="1" title="Scan Magic: The Gathering cards">MTG</button>
         <button type="button" class="pl-quick-tab" data-scan-plid="3" title="Scan Pokémon cards">PKM</button>
@@ -90,8 +108,11 @@
     <div class="camera-stage" id="camera-stage">
       <video id="webcam" autoplay playsinline muted></video>
       <div id="cam-placeholder" class="camera-placeholder">
-        USB Webcam Standby<br/>
-        Click <strong>Enable Camera</strong> or press <strong>Space</strong> to queue a frame.
+        <div class="camera-placeholder-icon" aria-hidden="true">
+          <svg class="ui-icon ui-icon--lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+        </div>
+        <div><strong>USB Webcam Standby</strong></div>
+        <div>Click <strong>Enable Camera</strong> or press <strong>Space</strong> to queue a frame.</div>
       </div>
       <div class="card-reticle" id="card-reticle" style="display:none;">
         <div class="reticle-corner tl"></div>
@@ -188,7 +209,10 @@
         <div class="tray-header">
           <span id="tray-title">Multiple matches — click to add</span>
           <span class="tray-hint">Shift+Click or Pin keeps tray open · Esc hides</span>
-          <button type="button" id="pin-tray-btn" class="btn-sm btn-pin-tray" aria-pressed="false" title="Keep search results open after adding cards">📌 Pin</button>
+          <button type="button" id="pin-tray-btn" class="btn-sm btn-pin-tray" aria-pressed="false" title="Keep search results open after adding cards">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+            <span>Pin</span>
+          </button>
           <select id="tray-sort" title="Sort results">
             <option value="stock">In Stock ↑</option>
             <option value="price-asc">Price ↑</option>
@@ -225,8 +249,11 @@
     <div class="cart-footer">
       <div class="footer-inputs">
         <div class="toolbar-field">
-          <label for="credit-input">Credit ($)</label>
-          <input id="credit-input" type="text" inputmode="decimal" value="0.00" style="width:80px;" title="Store credit applied to sale (Alt+K)" />
+          <label for="credit-input">Store Credit</label>
+          <div class="credit-input-wrap">
+            <span class="input-prefix" aria-hidden="true">$</span>
+            <input id="credit-input" type="text" inputmode="decimal" value="0.00" title="Store credit applied to sale (Alt+K)" />
+          </div>
         </div>
       </div>
       <!-- Tax rate is set in Settings (⚙); hidden input keeps JS references working -->
@@ -253,10 +280,13 @@
           <div id="total-grand" class="val">$0.00</div>
         </div>
       </div>
-      <div style="display:flex;gap:8px;align-items:center;">
-        <button id="hold-cart-btn" class="btn-sm" style="display:none" title="Park this cart and serve the next customer">⏸ Hold Cart</button>
+      <div class="cart-footer-actions">
+        <button id="hold-cart-btn" class="btn-sm" style="display:none" title="Park this cart and serve the next customer">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+          <span>Hold Cart</span>
+        </button>
         <button id="clear-cart-btn" class="btn-sm btn-danger" style="display:none" title="Clear all items from cart (Alt+Backspace)">Clear Cart</button>
-        <button id="checkout-btn" class="btn-success" style="padding:12px 20px;font-size:14px;" title="Complete Sale &amp; Deduct Inventory (Ctrl+Enter)" disabled>
+        <button id="checkout-btn" class="btn-success checkout-cta" title="Complete Sale &amp; Deduct Inventory (Ctrl+Enter)" disabled>
           Complete Sale &amp; Deduct Inventory
         </button>
       </div>
@@ -662,7 +692,10 @@
     <div class="modal-header">
       <div style="display:flex;align-items:center;gap:10px">
         <strong id="reprice-modal-title">Inventory Repricing</strong>
-        <button type="button" id="reprice-edit-settings-btn" class="btn-sm">Edit Rules ⚙</button>
+        <button type="button" id="reprice-edit-settings-btn" class="btn-sm">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          <span>Edit Rules</span>
+        </button>
       </div>
       <button id="close-reprice-btn" class="btn-sm">Close (Esc)</button>
     </div>
@@ -682,7 +715,10 @@
       </div>
     </div>
     <div class="modal-footer">
-      <button type="button" id="reprice-velocity-btn" disabled title="Fetch 90-day market-wide sales for each in-stock SKU and download an analysis CSV (does not change any prices)">📈 Sales Velocity Analysis</button>
+      <button type="button" id="reprice-velocity-btn" disabled title="Fetch 90-day market-wide sales for each in-stock SKU and download an analysis CSV (does not change any prices)">
+        <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+        <span>Sales Velocity Analysis</span>
+      </button>
       <button type="button" id="reprice-download-btn" disabled>Download Repriced CSV</button>
       <button type="button" id="reprice-apply-btn" class="btn-success" disabled>Apply Price Changes to Live</button>
     </div>
@@ -732,7 +768,10 @@
     <div class="modal-header">
       <div style="display:flex;align-items:center;gap:10px">
         <strong id="alerts-modal-title">Price-Spike &amp; Banlist Alerts</strong>
-        <button type="button" id="alerts-edit-settings-btn" class="btn-sm">Alert Rules ⚙</button>
+        <button type="button" id="alerts-edit-settings-btn" class="btn-sm">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          <span>Alert Rules</span>
+        </button>
       </div>
       <button type="button" id="close-alerts-btn" class="btn-sm">Close (Esc)</button>
     </div>
@@ -948,12 +987,30 @@
   </div>
   <div class="settings-shell">
     <nav id="settings-nav" class="settings-nav" role="tablist" aria-label="Settings categories">
-      <button type="button" class="settings-nav-btn active" data-settings-tab="general" role="tab" aria-selected="true"><span>⚙️</span> General</button>
-      <button type="button" class="settings-nav-btn" data-settings-tab="inventory" role="tab" aria-selected="false"><span>📦</span> Inventory</button>
-      <button type="button" class="settings-nav-btn" data-settings-tab="repricing" role="tab" aria-selected="false"><span>🏷️</span> Repricing</button>
-      <button type="button" class="settings-nav-btn" data-settings-tab="alerts" role="tab" aria-selected="false"><span>🔔</span> Alerts</button>
-      <button type="button" class="settings-nav-btn" data-settings-tab="pricing" role="tab" aria-selected="false"><span>💲</span> Foil Multipliers</button>
-      <button type="button" class="settings-nav-btn" data-settings-tab="sheets" role="tab" aria-selected="false"><span>📊</span> Google Sheets</button>
+      <button type="button" class="settings-nav-btn active" data-settings-tab="general" role="tab" aria-selected="true">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        <span>General</span>
+      </button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="inventory" role="tab" aria-selected="false">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>
+        <span>Inventory</span>
+      </button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="repricing" role="tab" aria-selected="false">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/></svg>
+        <span>Repricing</span>
+      </button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="alerts" role="tab" aria-selected="false">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        <span>Alerts</span>
+      </button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="pricing" role="tab" aria-selected="false">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="2" x2="12" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+        <span>Foil Multipliers</span>
+      </button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="sheets" role="tab" aria-selected="false">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/></svg>
+        <span>Google Sheets</span>
+      </button>
     </nav>
 
     <div class="settings-body">
@@ -963,8 +1020,14 @@
         <div class="settings-card">
           <div class="settings-section-label">Appearance</div>
           <div class="theme-toggle" role="group" aria-label="Color theme">
-            <button id="theme-dark-btn" aria-pressed="false"><span>🌙</span> Dark</button>
-            <button id="theme-light-btn" class="active" aria-pressed="true"><span>☀️</span> Light</button>
+            <button id="theme-dark-btn" aria-pressed="false">
+              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+              <span>Dark</span>
+            </button>
+            <button id="theme-light-btn" class="active" aria-pressed="true">
+              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+              <span>Light</span>
+            </button>
           </div>
         </div>
 

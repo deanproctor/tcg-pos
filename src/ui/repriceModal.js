@@ -16,7 +16,7 @@ import { syncInventoryAgeFromCsv } from "./sheetsAnalytics.js";
 import {
   app, el, hooks, SETTINGS_DEFAULTS,
   renderProductLineBadge, renderConditionBadge,
-  markSessionExpired, trapFocus, fmt, esc,
+  markSessionExpired, trapFocus, fmt, esc, iconSvg,
 } from "./posState.js";
 
 let _trapCleanup      = null;
@@ -149,7 +149,7 @@ function renderTierBadge(c) {
   const chips = parts.map(label =>
     `<span class="reprice-cfg-chip" style="padding:1px 5px;font-size:10px">${esc(label)}</span>`
   );
-  if (isSpike)  chips.push(`<span class="alert-badge alert-badge--spike" style="padding:1px 5px;font-size:10px">🔥 Spike</span>`);
+  if (isSpike)  chips.push(`<span class="alert-badge alert-badge--spike" style="padding:1px 5px;font-size:10px">${iconSvg("flame", "ui-icon ui-icon--sm")} Spike</span>`);
   if (isBuyout) chips.push(`<span class="alert-badge alert-badge--buyout" style="padding:1px 5px;font-size:10px">Buyout</span>`);
   return chips.join(" ");
 }

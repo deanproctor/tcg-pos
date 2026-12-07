@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bg-grad" x1="8" y1="6" x2="120" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1e1b4b"/>
+      <stop offset="52%" stop-color="#3730a3"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <radialGradient id="star-glow" cx="64" cy="36" r="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fbbf24" stop-opacity="0.32"/>
+      <stop offset="55%" stop-color="#818cf8" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#312e81" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cover-grad" x1="18" y1="60" x2="110" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+    <linearGradient id="page-left-grad" x1="22" y1="53" x2="62" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e0e7ff"/>
+    </linearGradient>
+    <linearGradient id="page-right-grad" x1="66" y1="53" x2="106" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#dbeafe"/>
+    </linearGradient>
+    <linearGradient id="magic-star-grad" x1="48" y1="16" x2="80" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="55%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded squircle badge -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg-grad)"/>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#star-glow)"/>
+  <rect x="5.5" y="5.5" width="117" height="117" rx="26.5" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2"/>
+
+  <!-- Gold hardcover binding cradle -->
+  <path d="M18 62 Q18 57 23 58 L62 64 Q64 64.5 66 64 L105 58 Q110 57 110 62 L110 95 Q110 100 105 100 L67 104 Q64 106 61 104 L23 100 Q18 100 18 95 Z" fill="url(#cover-grad)"/>
+
+  <!-- Open ledger pages -->
+  <path d="M23 53 Q43 53 62 61 L62 96 Q43 91 23 93 Q22 93 22 91 L22 55 Q22 53 23 53 Z" fill="url(#page-left-grad)"/>
+  <path d="M105 53 Q85 53 66 61 L66 96 Q85 91 105 93 Q106 93 106 91 L106 55 Q106 53 105 53 Z" fill="url(#page-right-grad)"/>
+
+  <!-- Ruled ledger lines (left page) -->
+  <path d="M28 63 Q43 63 56 68" stroke="#4f46e5" stroke-opacity="0.45" stroke-width="3" stroke-linecap="round"/>
+  <path d="M28 73 Q43 73 56 78" stroke="#4f46e5" stroke-opacity="0.45" stroke-width="3" stroke-linecap="round"/>
+  <path d="M28 83 Q43 83 56 88" stroke="#4f46e5" stroke-opacity="0.45" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- Ruled ledger lines + amount dashes (right page) -->
+  <path d="M72 68 Q80 65 88 64" stroke="#4f46e5" stroke-opacity="0.45" stroke-width="3" stroke-linecap="round"/>
+  <path d="M93 63.5 L100 63" stroke="#4f46e5" stroke-opacity="0.65" stroke-width="3" stroke-linecap="round"/>
+
+  <path d="M72 78 Q80 75 88 74" stroke="#4f46e5" stroke-opacity="0.45" stroke-width="3" stroke-linecap="round"/>
+  <path d="M93 73.5 L100 73" stroke="#4f46e5" stroke-opacity="0.65" stroke-width="3" stroke-linecap="round"/>
+
+  <path d="M72 88 Q80 85 88 84" stroke="#4f46e5" stroke-opacity="0.45" stroke-width="3" stroke-linecap="round"/>
+  <path d="M93 83.5 L100 83" stroke="#f59e0b" stroke-width="3.2" stroke-linecap="round"/>
+
+  <!-- Radiant arcane 4-point star & companion sparkles -->
+  <path d="M64 14 Q65.2 32.8 84 34 Q65.2 35.2 64 54 Q62.8 35.2 44 34 Q62.8 32.8 64 14 Z" fill="url(#magic-star-grad)"/>
+  <path d="M34 27.5 Q34.4 33.6 40.5 34 Q34.4 34.4 34 40.5 Q33.6 34.4 27.5 34 Q33.6 33.6 34 27.5 Z" fill="#fde047"/>
+  <path d="M94 30.5 Q94.35 35.65 99.5 36 Q94.35 36.35 94 41.5 Q93.65 36.35 88.5 36 Q93.65 35.65 94 30.5 Z" fill="#fbbf24"/>
+</svg>

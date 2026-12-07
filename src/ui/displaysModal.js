@@ -18,7 +18,7 @@ import {
 import {
   app, el, hooks, PRODUCT_LINE_CONFIGS,
   renderConditionBadge, getRowProductLineId,
-  trapFocus, fmt, esc,
+  trapFocus, fmt, esc, iconSvg,
 } from "./posState.js";
 
 const COLOR_DOT_CLASSES = {
@@ -142,8 +142,8 @@ function renderDisplayTable(items, key, limit) {
         <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:700">${fmt(it.listedPrice)}</td>
         <td style="text-align:right;font-variant-numeric:tabular-nums;color:${mktDiffers ? "var(--text)" : "var(--muted)"}">${it.marketPrice > 0 ? fmt(it.marketPrice) : "—"}</td>
         <td style="text-align:right;white-space:nowrap">
-          <button type="button" class="result-micro-btn" data-disp-pc="${it.skuId}" title="Quick Price Check">💲</button>
-          <button type="button" class="result-micro-btn" data-disp-sa="${it.skuId}" title="Fix Stock / Price">✎</button>
+          <button type="button" class="result-micro-btn" data-disp-pc="${it.skuId}" title="Quick Price Check" aria-label="Quick Price Check for ${esc(it.cardName)}">${iconSvg("dollar", "ui-icon ui-icon--sm")}</button>
+          <button type="button" class="result-micro-btn" data-disp-sa="${it.skuId}" title="Fix Stock / Price" aria-label="Fix stock or price for ${esc(it.cardName)}">${iconSvg("edit", "ui-icon ui-icon--sm")}</button>
         </td>
       </tr>`;
   }).join("");

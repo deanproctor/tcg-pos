@@ -6,7 +6,7 @@
   "update_url": "https://github.com/deanproctor/tcg-pos/releases/latest/download/updates.xml",
   "description": "Full-screen POS terminal — reuses live Seller Portal session for Roca Vision scanning and automatic inventory deduction.",
 
-  "permissions": ["storage", "tabs", "scripting", "identity", "cookies"],
+  "permissions": ["storage", "tabs", "scripting", "identity", "cookies", "alarms", "unlimitedStorage"],
   "oauth2": {
     "client_id": "641022659503-24rh2t24fpi8b6mrguvpglaauuqfehtf.apps.googleusercontent.com",
     "scopes": ["https://www.googleapis.com/auth/spreadsheets"]
@@ -15,6 +15,7 @@
     "https://*.tcgplayer.com/*",
     "https://tcgplayer-ims-image-upload-bucket-prd-us-east-1.s3.us-east-1.amazonaws.com/*",
     "https://api.scryfall.com/*",
+    "https://cards.scryfall.io/*",
     "https://sheets.googleapis.com/*"
   ],
 
@@ -60,6 +61,8 @@
       "src/ui/sheetsAnalytics.js",
       "src/api/tcgApi.js",
       "src/api/httpHelpers.js",
+      "src/api/idbCache.js",
+      "src/api/thumbnailCache.js",
       "src/api/scryfallApi.js",
       "src/api/qlApi.js",
       "src/api/pricingApi.js",

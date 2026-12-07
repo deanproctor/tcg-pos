@@ -154,6 +154,9 @@ export function markSheetsConnected() {
     el.gateSheetsMsg.className   = "gate-msg";
   }
   updateGateUI();
+  try {
+    chrome.runtime?.sendMessage?.({ type: "FLUSH_SHEETS_QUEUE" })?.catch?.(() => {});
+  } catch { /* ignore */ }
 }
 
 export function enableConnectionGate() {

@@ -22,6 +22,10 @@ export async function loadAllSettings() {
     for (const key of keys) {
       if (stored[key] !== undefined) cfg[key] = stored[key];
     }
+    if (cfg.posSheetTab === "Sheet1") {
+      cfg.posSheetTab = SETTINGS_DEFAULTS.posSheetTab;
+      saveSettings({ posSheetTab: cfg.posSheetTab });
+    }
     cfg.posFoilMults   = { ...SETTINGS_DEFAULTS.posFoilMults,   ...(stored.posFoilMults   || {}) };
     cfg.posDefaultFoil = { ...SETTINGS_DEFAULTS.posDefaultFoil, ...(stored.posDefaultFoil || {}) };
     return cfg;
@@ -223,7 +227,7 @@ export function initSettingsUI() {
 
   const saveSheetConfig = () => {
     const id  = el.settingsSheetId.value.trim();
-    const tab = el.settingsSheetTab.value.trim() || "Sheet1";
+    const tab = el.settingsSheetTab.value.trim() || "In-Store Sales";
     app.settingsCfg.posSheetId  = id;
     app.settingsCfg.posSheetTab = tab;
     saveSettings({ posSheetId: id, posSheetTab: tab });
@@ -242,7 +246,7 @@ export function initSettingsUI() {
       const token = await getAuthToken(false);
       const info  = await testSheetConnection(
         el.settingsSheetId.value.trim(),
-        el.settingsSheetTab.value.trim() || "Sheet1",
+        el.settingsSheetTab.value.trim() || "In-Store Sales",
         token
       );
       if (info.tabFound) {

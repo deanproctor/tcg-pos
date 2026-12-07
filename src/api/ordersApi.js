@@ -241,6 +241,33 @@ async function fetchOrdersExportCsvText(sellerKey = "", {
 }
 
 /**
+ * Lightweight count of currently unshipped ("Ready to Ship") orders from the
+ * Seller Portal export CSV (single request, no per-order detail calls).
+ */
+export async function fetchUnshippedOrderCount(sellerKey = "", { signal = null } = {}) {
+  const exp = await fetchOrdersExportCsvText(sellerKey, {
+    searchRange: "LastThreeMonths",
+    from:        0,
+    size:        1000,
+    signal,
+  });
+  if (!exp.ok) {
+    return {
+      ok:         false,
+      count:      0,
+      authFailed: exp.authFailed,
+      reason:     exp.reason,
+    };
+  }
+  return {
+    ok:         true,
+    count:      parseOrderExportCSV(exp.csvText).length,
+    authFailed: false,
+    reason:     "",
+  };
+}
+
+/**
  * Fetches currently unshipped ("Ready to Ship") Seller Portal orders.
  * Returns: { ok, orders, items, orderCount, source, reason, authFailed }
  */

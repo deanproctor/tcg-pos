@@ -163,7 +163,7 @@ export const SETTINGS_DEFAULTS = {
   posTheme:                "light",
   posScannerCollapsed:     true,
   posSheetId:              "135zI2id5QMKjwcY_UiB9h2D7AKC960VaaLRtihCmi9w",
-  posSheetTab:             "Sheet1",
+  posSheetTab:             "In-Store Sales",
   posTaxRate:              7,
   posDefaultCond:          "",
   posDefaultFoil:          { "0": "", "1": "", "3": "", "4": "", "89": "" },

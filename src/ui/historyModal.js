@@ -1,7 +1,7 @@
 /**
  * historyModal.js
  * Sets up the sale-history modal for the TCG POS Chrome extension.
- * Reads both in-store transactions (`Sheet1`) and synced online orders
+ * Reads both in-store transactions (`In-Store Sales`) and synced online orders
  * (`Online Sales`) from Google Sheets and renders them in a searchable,
  * channel-filterable, sortable, paginated table.
  */
@@ -10,6 +10,7 @@ import {
   getAuthToken, refreshAuthToken, sheetsReadAll, sheetsReadTab, sheetsDeleteRows,
 } from "./sheetsIntegration.js";
 import { ONLINE_SALES_TAB } from "./sheetsAnalytics.js";
+import { idbGet, idbSet, idbDelete, IDB_KEYS } from "../api/idbCache.js";
 
 function fmt(n) { return "$" + (Number(n)||0).toFixed(2); }
 function esc(s) {
@@ -47,7 +48,7 @@ export function parseSortableTimestamp(ts, saleId) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-/** Maps a row from the in-store `Sheet1` tab into a normalized history line hit. */
+/** Maps a row from the `In-Store Sales` tab into a normalized history line hit. */
 export function rowToInStoreHit(row, sheetRow = 0) {
   const saleId = row[1] || "";
   return {
@@ -509,6 +510,7 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
         });
       delete expanded[txnKey];
       pendingDelete = null;
+      idbDelete(IDB_KEYS.HISTORY_CACHE).catch(() => {});
       buildTxnList(searchInput.value);
       render();
     } catch (err) {
@@ -527,15 +529,19 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
     }
   }
 
-  async function loadAll() {
+  async function loadAll({ keepCachedOnError = false } = {}) {
     setSheetsStatus("checking");
     let token;
     try { token = await getAuthToken(false); }
     catch {
-      allHits = []; txnMap = new Map(); txnList = [];
-      countSpan.textContent = "";
       setSheetsStatus("error");
-      resultsDiv.innerHTML = `<div class="history-empty">\u26a0 Not authorized \u2014 click <strong>Re-authorize</strong> in the header to connect.</div>`;
+      if (keepCachedOnError && allHits.length > 0) {
+        countSpan.textContent = countSpan.textContent.replace(" · refreshing…", " · auth needed");
+      } else {
+        allHits = []; txnMap = new Map(); txnList = [];
+        countSpan.textContent = "";
+        resultsDiv.innerHTML = `<div class="history-empty">\u26a0 Not authorized \u2014 click <strong>Re-authorize</strong> in the header to connect.</div>`;
+      }
       return false;
     }
     let inStoreRows, onlineRows;
@@ -545,20 +551,30 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
         sheetsReadTab(ONLINE_SALES_TAB, token, { allowMissing: true }),
       ]);
     } catch (err) {
-      allHits = []; txnMap = new Map(); txnList = [];
-      countSpan.textContent = "";
       setSheetsStatus("error");
       if (err.status === 401) {
         chrome.identity.removeCachedAuthToken({ token }, () => {});
-        resultsDiv.innerHTML = `<div class="history-empty">\u26a0 Session expired \u2014 click <strong>Re-authorize</strong> in the header.</div>`;
+      }
+      if (keepCachedOnError && allHits.length > 0) {
+        countSpan.textContent = countSpan.textContent.replace(
+          " · refreshing…",
+          err.status === 401 ? " · session expired" : " · cached"
+        );
       } else {
-        resultsDiv.innerHTML = `<div class="history-empty">\u26a0 Could not load sales history: ${esc(err.message)}</div>`;
+        allHits = []; txnMap = new Map(); txnList = [];
+        countSpan.textContent = "";
+        if (err.status === 401) {
+          resultsDiv.innerHTML = `<div class="history-empty">\u26a0 Session expired \u2014 click <strong>Re-authorize</strong> in the header.</div>`;
+        } else {
+          resultsDiv.innerHTML = `<div class="history-empty">\u26a0 Could not load sales history: ${esc(err.message)}</div>`;
+        }
       }
       return false;
     }
     const inStoreHits = inStoreRows.map((row, i) => rowToInStoreHit(row, i + 2));
     const onlineHits  = onlineRows.map(row => rowToOnlineHit(row));
     allHits = [...inStoreHits, ...onlineHits];
+    idbSet(IDB_KEYS.HISTORY_CACHE, { inStoreRows, onlineRows, ts: Date.now() }).catch(() => {});
     setSheetsStatus("connected");
     return true;
   }
@@ -574,10 +590,27 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
     trapCleanup = trapFocus(modal);
     if (channelFilterEl) channelFilterEl.value = "all";
     searchInput.focus();
-    resultsDiv.innerHTML = `<div class="history-empty">Loading\u2026</div>`;
-    countSpan.textContent = "";
     pendingDelete = null;
-    const ok = await loadAll();
+
+    let hadCache = false;
+    const cached = await idbGet(IDB_KEYS.HISTORY_CACHE);
+    if (Array.isArray(cached?.inStoreRows) || Array.isArray(cached?.onlineRows)) {
+      const inStoreHits = (cached.inStoreRows || []).map((row, i) => rowToInStoreHit(row, i + 2));
+      const onlineHits  = (cached.onlineRows  || []).map(row => rowToOnlineHit(row));
+      if (inStoreHits.length > 0 || onlineHits.length > 0) {
+        allHits = [...inStoreHits, ...onlineHits];
+        sortCol = "ts"; sortDir = -1;
+        applyFilter();
+        countSpan.textContent += " · refreshing…";
+        hadCache = true;
+      }
+    }
+    if (!hadCache) {
+      resultsDiv.innerHTML = `<div class="history-empty">Loading\u2026</div>`;
+      countSpan.textContent = "";
+    }
+
+    const ok = await loadAll({ keepCachedOnError: hadCache });
     if (!ok) return;
     sortCol = "ts"; sortDir = -1;
     applyFilter();

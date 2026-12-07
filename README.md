@@ -10,7 +10,7 @@ A full-screen point-of-sale terminal for TCGplayer sellers, delivered as a Chrom
 - 📷 **Collapsible webcam scanner (`Alt+S`)** — hidden until opened; captures card frames and sends batches to Roca Vision with a verification modal (`verifyModal.js`) for low-confidence matches.
 - 🛒 **Cart, checkout & inline stock fixes** — per-row condition/printing overrides, store credit and sales tax, `chrome.storage.session` cart persistence, inline "ghost inventory" quantity/re-grading corrections, and automatic 4-step Pricing Hub deduction at checkout.
 - 📦 **Online order conflict warnings** — checks unshipped ("Ready to Ship") Seller Portal orders to warn counter staff before selling stock already committed to an online buyer.
-- 📊 **Google Sheets logging & Analytics Dashboard** — logs in-store checkout sales to `Sheet1`, syncs deduplicated TCGplayer online orders (`LastThreeMonths`) plus checkpointed 2-year historical backfills (`LastTwoYears`) into an `Online Sales` tab, and maintains a live-formula `Summary` KPI + 3-chart sales-velocity dashboard.
+- 📊 **Google Sheets logging & Analytics Dashboard** — logs in-store checkout sales to `In-Store Sales`, syncs deduplicated TCGplayer online orders (`LastThreeMonths`) plus checkpointed 2-year historical backfills (`LastTwoYears`) into an `Online Sales` tab, and maintains a live-formula `Summary` KPI + 3-chart sales-velocity dashboard.
 - 🧾 **Unified Sales History** — searches, filters (`All Channels` / `In-Store` / `Online`), and sorts both in-store sales and synced online orders together with a sortable `Channel` badge column, expandable line items, and safe deletion restricted to in-store rows.
 - 🃏 **Multi-product-line & theme support** — supports unified **All Products** search plus Magic: The Gathering, Pokémon, One Piece Card Game, and Riftbound (League of Legends TCG), in high-contrast dark and light themes.
 
@@ -158,14 +158,14 @@ Click **Complete Sale & Deduct Inventory**. Confirm the summary dialog (credit, 
 1. Build the deduction CSV for matched inventory SKUs.
 2. Upload the staged import to the TCGplayer Pricing Hub.
 3. Move the staged import live.
-4. Clean up pending Roca Vision scan batches and append the transaction to Google Sheets (`Sheet1`).
+4. Clean up pending Roca Vision scan batches and append the transaction to Google Sheets (`In-Store Sales`).
 
 ### Google Sheets analytics & 2-year backfill (**Settings → Google Sheets**)
-- **Sync Online Sales & Summary**: fetches active online orders from the last 3 months (`LastThreeMonths`), deduplicates by `Order #`, appends new line items to `Online Sales`, and rebuilds KPI formulas + 3 velocity/channel charts in `Summary` without altering `Sheet1`.
+- **Sync Online Sales & Summary**: fetches active online orders from the last 3 months (`LastThreeMonths`), deduplicates by `Order #`, appends new line items to `Online Sales`, and rebuilds KPI formulas + 3 velocity/channel charts in `Summary` without altering `In-Store Sales`.
 - **Backfill 2 Years**: uses `searchRange: "LastTwoYears"` with multi-page export pagination (`1,000` orders/page) and incremental 100-order batch checkpoints to backfill full historical online sales into `Online Sales` and refresh `Summary`.
 
 ### Sales History (`Sales History` button)
-Opens the unified **Sales History** modal combining in-store sales (`Sheet1`) and synced online orders (`Online Sales`). Filter by **All Channels**, **In-Store**, or **Online**, search by card name, set, or `Order #`, sort by **Date**, **Channel**, **Txn Total**, or **Items**, and expand any row for per-card details. Deleting transactions is restricted strictly to in-store rows.
+Opens the unified **Sales History** modal combining in-store sales (`In-Store Sales`) and synced online orders (`Online Sales`). Filter by **All Channels**, **In-Store**, or **Online**, search by card name, set, or `Order #`, sort by **Date**, **Channel**, **Txn Total**, or **Items**, and expand any row for per-card details. Deleting transactions is restricted strictly to in-store rows.
 
 ---
 

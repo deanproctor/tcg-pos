@@ -2,20 +2,31 @@
  * sheetsAnalytics.js — Persists active TCGplayer online orders to the `Online Sales`
  * tab and maintains a live-formula KPI & chart dashboard in the `Summary` tab.
  *
- * Never modifies the existing in-store `Sheet1` tab.
+ * Never modifies the existing `In-Store Sales` tab.
  */
 
 import { fetchWithRetry } from "../api/httpHelpers.js";
 import { fetchOnlineOrdersForSync } from "../api/ordersApi.js";
-import { getAuthToken, refreshAuthToken, getSheetConfig } from "./sheetsIntegration.js";
+import { listInStockRows } from "../api/repriceEngine.js";
+import {
+  applyMergedCloudAgeMap, updateInventoryAgeSnapshots, getInventoryAgeMapSnapshot,
+} from "../api/salesHistoryApi.js";
+import {
+  getAuthToken, refreshAuthToken, getSheetConfig, loadSavedSheetConfig,
+} from "./sheetsIntegration.js";
 
-export const ONLINE_SALES_TAB = "Online Sales";
-export const SUMMARY_TAB      = "Summary";
+export const ONLINE_SALES_TAB   = "Online Sales";
+export const SUMMARY_TAB        = "Summary";
+export const INVENTORY_AGE_TAB  = "_InventoryAge";
 
 export const ONLINE_SALES_COLS = [
   "Date", "Order #", "Status", "Channel", "Product Line", "Card / Product",
   "Set Name", "Condition", "Printing", "Type", "Qty", "Unit Price",
   "Line Total", "SKU", "Order Shipping", "Est. TCG Fees", "Est. Net",
+];
+
+export const INVENTORY_AGE_COLS = [
+  "SKU", "FirstSeenTs", "LastQtyDropTs", "LastQty", "LastSeenTs",
 ];
 
 const SHEETS_BASE = "https://sheets.googleapis.com/v4/spreadsheets";
@@ -38,7 +49,10 @@ async function sheetsJsonFetch(url, token, fetchOpts = {}) {
   if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
   if (!resp.ok) {
     const errText = await resp.text().catch(() => "");
-    throw new Error(`Sheets API HTTP ${resp.status}${errText ? `: ${errText.slice(0, 140)}` : ""}`);
+    throw Object.assign(
+      new Error(`Sheets API HTTP ${resp.status}${errText ? `: ${errText.slice(0, 140)}` : ""}`),
+      { status: resp.status }
+    );
   }
   return resp.json();
 }
@@ -58,7 +72,7 @@ async function batchUpdateSpreadsheet(spreadsheetId, requests, token) {
   });
 }
 
-async function ensureTab(spreadsheetId, title, token, existingSheets = []) {
+async function ensureTab(spreadsheetId, title, token, existingSheets = [], { hidden = false } = {}) {
   const found = existingSheets.find(s => s.properties?.title === title);
   if (found) {
     return {
@@ -67,9 +81,10 @@ async function ensureTab(spreadsheetId, title, token, existingSheets = []) {
       created:  false,
     };
   }
+  const properties = hidden ? { title, hidden: true } : { title };
   const res = await batchUpdateSpreadsheet(
     spreadsheetId,
-    [{ addSheet: { properties: { title } } }],
+    [{ addSheet: { properties } }],
     token
   );
   const props = res.replies?.[0]?.addSheet?.properties;
@@ -132,8 +147,8 @@ function isoDateUtc(d) {
  * Builds the 44-row value matrix for the `Summary` tab using live Google Sheets
  * formulas referencing `'Online Sales'` and the configured in-store tab.
  */
-export function buildSummaryGrid(inStoreTabName = "Sheet1", now = new Date()) {
-  const inStoreRef = `'${String(inStoreTabName || "Sheet1").replace(/'/g, "''")}'`;
+export function buildSummaryGrid(inStoreTabName = "In-Store Sales", now = new Date()) {
+  const inStoreRef = `'${String(inStoreTabName || "In-Store Sales").replace(/'/g, "''")}'`;
   const onlineRef  = `'${ONLINE_SALES_TAB}'`;
 
   const grid = [
@@ -539,6 +554,7 @@ export async function syncOnlineSalesAndSummary(sellerKey, {
   signal      = null,
   interactive = true,
 } = {}) {
+  await loadSavedSheetConfig();
   const { id: spreadsheetId, tab: inStoreTab } = getSheetConfig();
 
   onProgress?.("Authorizing Google Sheets…");
@@ -620,5 +636,114 @@ export async function syncOnlineSalesAndSummary(sellerKey, {
     skippedExisting:   ordersRes.skippedExisting,
     totalActiveOrders: ordersRes.totalActiveOrders,
     sheetTitle:        meta.properties?.title || "",
+  };
+}
+
+/**
+ * Reads `posInventoryAgeMap` entries from the hidden `_InventoryAge` Google Sheets tab.
+ * Returns `{}` if the tab does not exist yet, or `null` if Google Sheets is unauthorized.
+ */
+export async function loadInventoryAgeFromSheets({ interactive = false } = {}) {
+  await loadSavedSheetConfig();
+  const { id: spreadsheetId } = getSheetConfig();
+  if (!spreadsheetId) return null;
+
+  let token;
+  try {
+    token = await getAuthToken(interactive);
+  } catch {
+    return null;
+  }
+
+  try {
+    const url = `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/`
+      + encodeURIComponent(`${INVENTORY_AGE_TAB}!A2:E`);
+    const data = await sheetsJsonFetch(url, token);
+    const out = {};
+    for (const row of data.values || []) {
+      const sku = String(row?.[0] || "").trim();
+      if (!sku) continue;
+      out[sku] = {
+        firstSeenTs:   Number(row[1]) || 0,
+        lastQtyDropTs: Number(row[2]) || 0,
+        lastQty:       Number(row[3]) || 0,
+        lastSeenTs:    Number(row[4]) || 0,
+      };
+    }
+    return out;
+  } catch (err) {
+    if (err.status === 400) return {};
+    if (err.status === 401) {
+      chrome.identity?.removeCachedAuthToken?.({ token }, () => {});
+    }
+    return null;
+  }
+}
+
+/**
+ * Persists `posInventoryAgeMap` into the hidden `_InventoryAge` Google Sheets tab
+ * so bulk-aging timestamps survive across registers and browser reinstalls.
+ */
+export async function saveInventoryAgeToSheets(ageMap, { interactive = false } = {}) {
+  await loadSavedSheetConfig();
+  const { id: spreadsheetId } = getSheetConfig();
+  if (!spreadsheetId) return { ok: false, skipped: true };
+
+  let token;
+  try {
+    token = await getAuthToken(interactive);
+  } catch {
+    return { ok: false, skipped: true };
+  }
+
+  const meta = await fetchSpreadsheetMeta(spreadsheetId, token);
+  await ensureTab(spreadsheetId, INVENTORY_AGE_TAB, token, meta.sheets || [], { hidden: true });
+
+  const clearUrl = `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/`
+    + `${encodeURIComponent(`${INVENTORY_AGE_TAB}!A:E`)}:clear`;
+  await sheetsJsonFetch(clearUrl, token, { method: "POST" });
+
+  const rows = Object.entries(ageMap || {})
+    .filter(([sku, v]) => sku && v && typeof v === "object")
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([sku, v]) => [
+      String(sku),
+      Number(v.firstSeenTs)   || 0,
+      Number(v.lastQtyDropTs) || 0,
+      Number(v.lastQty)       || 0,
+      Number(v.lastSeenTs)    || 0,
+    ]);
+
+  const values = [INVENTORY_AGE_COLS, ...rows];
+  await writeValueRange(spreadsheetId, `${INVENTORY_AGE_TAB}!A1:E${values.length}`, values, token);
+  return { ok: true, count: rows.length };
+}
+
+/**
+ * Loads cloud `_InventoryAge` data, merges with local cache, updates per-SKU
+ * timestamps from the given live Pricing CSV, and persists the snapshot back
+ * to Google Sheets silently.
+ */
+export async function syncInventoryAgeFromCsv(csv, { interactive = false, now = Date.now() } = {}) {
+  const inStockRows = listInStockRows(csv);
+  if (!inStockRows.length) {
+    return { ok: false, skipped: true, cloudSaved: false, count: 0, daysUnsoldBySku: new Map() };
+  }
+
+  const cloudAgeMap = await loadInventoryAgeFromSheets({ interactive }).catch(() => null);
+  if (cloudAgeMap) {
+    await applyMergedCloudAgeMap(cloudAgeMap);
+  }
+
+  const daysUnsoldBySku = await updateInventoryAgeSnapshots(inStockRows, now);
+  const snapshot = await getInventoryAgeMapSnapshot();
+  const saveRes = await saveInventoryAgeToSheets(snapshot, { interactive }).catch(() => ({ ok: false }));
+
+  return {
+    ok:              true,
+    skipped:         false,
+    cloudSaved:      !!saveRes?.ok,
+    count:           daysUnsoldBySku.size,
+    daysUnsoldBySku,
   };
 }

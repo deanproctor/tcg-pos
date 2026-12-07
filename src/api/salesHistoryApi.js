@@ -632,6 +632,61 @@ export async function fetchSalesVelocityForSkus(rows, {
 }
 
 /**
+ * Merges local and cloud `_InventoryAge` maps per SKU, keeping the earliest
+ * `firstSeenTs`, latest `lastQtyDropTs`, latest `lastSeenTs`, and newer `lastQty`.
+ */
+export function mergeInventoryAgeMaps(localMap = {}, cloudMap = {}) {
+  const merged = {};
+  const allKeys = new Set([
+    ...Object.keys(localMap || {}),
+    ...Object.keys(cloudMap || {}),
+  ]);
+
+  for (const sku of allKeys) {
+    const a = localMap?.[sku];
+    const b = cloudMap?.[sku];
+    if (!a && !b) continue;
+    if (!a) { merged[sku] = { ...b }; continue; }
+    if (!b) { merged[sku] = { ...a }; continue; }
+
+    const aFirst = Number(a.firstSeenTs) || Infinity;
+    const bFirst = Number(b.firstSeenTs) || Infinity;
+    const aDrop  = Number(a.lastQtyDropTs) || 0;
+    const bDrop  = Number(b.lastQtyDropTs) || 0;
+    const aLast  = Number(a.lastSeenTs) || 0;
+    const bLast  = Number(b.lastSeenTs) || 0;
+    const newer  = bLast > aLast ? b : a;
+    const minFirst = Math.min(aFirst, bFirst);
+
+    merged[sku] = {
+      firstSeenTs:   Number.isFinite(minFirst) ? minFirst : (Number(newer.lastSeenTs) || 0),
+      lastQtyDropTs: Math.max(aDrop, bDrop),
+      lastQty:       Number(newer.lastQty) || 0,
+      lastSeenTs:    Math.max(aLast, bLast),
+    };
+  }
+  return merged;
+}
+
+/** Returns a shallow snapshot of `posInventoryAgeMap` from memory or storage. */
+export async function getInventoryAgeMapSnapshot() {
+  if (!_ageCache) {
+    _ageCache = (await storageGet(INVENTORY_AGE_KEY)) || {};
+  }
+  return { ..._ageCache };
+}
+
+/** Merges a cloud `_InventoryAge` map into the local cache and persists it. */
+export async function applyMergedCloudAgeMap(cloudMap, { persist = true } = {}) {
+  if (!_ageCache) {
+    _ageCache = (persist ? await storageGet(INVENTORY_AGE_KEY) : null) || {};
+  }
+  _ageCache = mergeInventoryAgeMaps(_ageCache, cloudMap || {});
+  if (persist) await storageSet({ [INVENTORY_AGE_KEY]: _ageCache });
+  return { ..._ageCache };
+}
+
+/**
  * Updates local `posInventoryAgeMap` from the current in-stock snapshot and returns
  * `Map<string, number>` of `daysUnsold` per SKU.
  */
@@ -641,11 +696,13 @@ export async function updateInventoryAgeSnapshots(inStockRows, now = Date.now(),
     _ageCache = (persist ? await storageGet(INVENTORY_AGE_KEY) : null) || {};
   }
 
+  const seenInStockSkus = new Set();
   const daysUnsoldBySku = new Map();
   for (const r of inStockRows || []) {
     const skuKey = String(r.sku || "");
     const qty    = Number(r.qty) || 0;
     if (!skuKey || qty <= 0) continue;
+    seenInStockSkus.add(skuKey);
 
     const prev = _ageCache[skuKey];
     if (!prev) {
@@ -661,6 +718,14 @@ export async function updateInventoryAgeSnapshots(inStockRows, now = Date.now(),
         lastSeenTs:    now,
       };
       daysUnsoldBySku.set(skuKey, Math.max(0, Math.floor((now - anchorTs) / DAY)));
+    }
+  }
+
+  // Prune SKUs that sold out (reached 0 qty and no longer appear in inStockRows),
+  // guarding against accidentally empty snapshots wiping the map.
+  if (seenInStockSkus.size > 0) {
+    for (const k of Object.keys(_ageCache)) {
+      if (!seenInStockSkus.has(k)) delete _ageCache[k];
     }
   }
 

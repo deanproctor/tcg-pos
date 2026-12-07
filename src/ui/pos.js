@@ -6,6 +6,7 @@
 import {
   placeholderSvgDataUri, isPlaceholderImg, getProductIdCache,
 } from "../api/httpHelpers.js";
+import { getCachedThumbnailObjectUrl, isCacheableThumbnailUrl } from "../api/thumbnailCache.js";
 import { parseLiveExportCSV, buildDeductionCSV, buildStockAdjustmentCSV } from "../api/pricingApi.js";
 import {
   getProductLineVariants, buildBatchOptions,
@@ -51,7 +52,7 @@ import {
   initStockAdjustUI, closeStockAdjustModal,
 } from "./stockAdjust.js";
 import {
-  initRepriceUI, closeRepriceModal,
+  initRepriceUI, closeRepriceModal, closeRepriceApplyModal,
 } from "./repriceModal.js";
 
 let _plSwitchSeq     = 0;
@@ -281,9 +282,10 @@ el.plQuickTabs?.addEventListener("click", async e => {
   });
   document.addEventListener("mouseover", e => {
     const img = cardImgFromTarget(e.target);
-    if (!img || isPlaceholderImg(img.src)) { previewEl.style.display = "none"; return; }
-    previewImg.src              = getLargeSrc(img.src);
-    previewImg.dataset.fallback = getFallbackSrc(img.src);
+    const baseSrc = img ? (img.dataset.fbApplied ? img.src : (img.dataset.origSrc || img.src)) : "";
+    if (!img || isPlaceholderImg(baseSrc)) { previewEl.style.display = "none"; return; }
+    previewImg.src              = getLargeSrc(baseSrc);
+    previewImg.dataset.fallback = getFallbackSrc(baseSrc);
     previewEl.style.display     = "block";
     positionPreview(e.clientX, e.clientY);
   }, true);
@@ -293,6 +295,44 @@ el.plQuickTabs?.addEventListener("click", async e => {
   document.addEventListener("mousemove", e => {
     if (previewEl.style.display !== "none") positionPreview(e.clientX, e.clientY);
   });
+
+  const hydrateThumbnailImg = img => {
+    if (!img || img.tagName !== "IMG" || img.dataset.fbApplied) return;
+    const src = img.getAttribute("src") || "";
+    if (!isCacheableThumbnailUrl(src) || img.dataset.origSrc === src) return;
+    img.dataset.origSrc = src;
+    getCachedThumbnailObjectUrl(src).then(cachedSrc => {
+      if (!cachedSrc || cachedSrc === src) return;
+      if (img.dataset.origSrc === src && !img.dataset.fbApplied && img.getAttribute("src") === src) {
+        img.src = cachedSrc;
+      }
+    }).catch(() => {});
+  };
+
+  if (typeof MutationObserver !== "undefined" && document.body) {
+    const thumbObserver = new MutationObserver(mutations => {
+      for (const m of mutations) {
+        if (m.type === "attributes" && m.attributeName === "src") {
+          if (m.target.classList?.contains("card-img-fallback")) hydrateThumbnailImg(m.target);
+          continue;
+        }
+        for (const node of m.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.tagName === "IMG" && node.classList?.contains("card-img-fallback")) {
+            hydrateThumbnailImg(node);
+          } else if (node.querySelectorAll) {
+            node.querySelectorAll("img.card-img-fallback").forEach(hydrateThumbnailImg);
+          }
+        }
+      }
+    });
+    thumbObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["src"],
+    });
+  }
 }
 
 document.addEventListener("error", e => {
@@ -405,6 +445,7 @@ window.addEventListener("keydown", e => {
 
   if (e.key === "Escape") {
     if (el.helpModal?.classList.contains("open"))        { closeHelpModal(); return; }
+    if (el.repriceApplyModal?.classList.contains("open")) { closeRepriceApplyModal(); return; }
     if (el.repriceModal?.classList.contains("open"))     { closeRepriceModal(); return; }
     if (el.stockAdjustModal?.classList.contains("open")) { closeStockAdjustModal(); return; }
     if (el.ordersModal?.classList.contains("open"))      { closeOrdersModal(); return; }

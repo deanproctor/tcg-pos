@@ -10,6 +10,8 @@ import {
 import { downloadLiveExportCSV, parseLiveExportCSV } from "../api/pricingApi.js";
 import { searchMpCatalog, getMpSetSlug, fetchMpSellerSetSlugs, fetchMpCategorySets } from "../api/qlApi.js";
 import { fetchScryfallSets } from "../api/scryfallApi.js";
+import { idbGet, idbSet, IDB_KEYS } from "../api/idbCache.js";
+import { syncInventoryAgeFromCsv } from "./sheetsAnalytics.js";
 import {
   app, state, el, hooks, PRODUCT_LINE_CONFIGS,
   mergeProductLineMetadata, markSessionExpired, normSetToken, sleep,
@@ -133,16 +135,31 @@ export function enrichInventoryWithSetCodes() {
   }
 }
 
+const SCRYFALL_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+function applyScryfallSets(sets) {
+  app.scryfallSets = sets;
+  for (const s of sets) {
+    app.setCodeByName.set(s.name.toLowerCase(), s.code);
+    app.setNameByCode.set(s.code, s.name);
+  }
+  enrichInventoryWithSetCodes();
+  initSetTypeahead();
+}
+
 export async function loadScryfallSets() {
   try {
-    const sets = await fetchScryfallSets();
-    app.scryfallSets = sets;
-    for (const s of sets) {
-      app.setCodeByName.set(s.name.toLowerCase(), s.code);
-      app.setNameByCode.set(s.code, s.name);
+    let usedCache = false;
+    const cached = await idbGet(IDB_KEYS.SCRYFALL_SETS);
+    if (Array.isArray(cached?.sets) && cached.sets.length > 0) {
+      applyScryfallSets(cached.sets);
+      usedCache = true;
+      if (cached.ts && Date.now() - cached.ts < SCRYFALL_CACHE_TTL_MS) return;
     }
-    enrichInventoryWithSetCodes();
-    initSetTypeahead();
+    const sets = await fetchScryfallSets();
+    applyScryfallSets(sets);
+    idbSet(IDB_KEYS.SCRYFALL_SETS, { sets, ts: Date.now() }).catch(() => {});
+    if (usedCache) renderCart();
   } catch (e) {
     console.warn("[POS] Scryfall sets load failed:", e.message);
   }
@@ -542,21 +559,58 @@ function ingestInventoryMetadata(invMap) {
   }
 }
 
+function applyParsedInventory(csv, { isCached = false } = {}) {
+  app.inventory = parseLiveExportCSV(csv);
+  app.priceCache.clear();
+  enrichInventoryWithSetCodes();
+  ingestInventoryMetadata(app.inventory);
+  const cacheStats      = stampInventoryFromProductCache(app.inventory);
+  const skuCount        = app.inventory.skuCount ?? app.inventory.size;
+  const inStockSkuCount = app.inventory.inStockSkuCount ?? skuCount;
+  const totalCards      = app.inventory.totalCards ?? 0;
+  const excludedZero    = app.inventory.zeroQtyExcluded ?? 0;
+  el.inventoryStatus.textContent =
+    `Inventory: ${inStockSkuCount.toLocaleString()} SKUs · ${totalCards.toLocaleString()} cards in stock` +
+    (isCached ? " (cached · refreshing…)" : "");
+  el.inventoryStatus.title = excludedZero > 0
+    ? `${inStockSkuCount.toLocaleString()} in-stock SKUs (${excludedZero.toLocaleString()} zero-qty SKUs excluded)`
+    : `${inStockSkuCount.toLocaleString()} in-stock SKUs`;
+  initCardNameTypeahead();
+  initSetTypeahead();
+  renderCart();
+  return { cacheStats, skuCount, inStockSkuCount, totalCards };
+}
+
 export async function loadInventory() {
   if (_loadInvPromise) return _loadInvPromise;
 
   _loadInvPromise = (async () => {
+    let appliedCached = false;
     try {
       el.inventoryStatus.textContent = "Loading inventory…";
-      const [csv] = await Promise.all([
-        downloadLiveExportCSV(),
-        loadProductIdCache(),
-      ]);
-      app.inventory = parseLiveExportCSV(csv);
-      app.priceCache.clear();
-      enrichInventoryWithSetCodes();
-      ingestInventoryMetadata(app.inventory);
-      const cacheStats = stampInventoryFromProductCache(app.inventory);
+      const liveCsvPromise = downloadLiveExportCSV();
+
+      // Stale-while-revalidate on cold start: hydrate from IndexedDB immediately
+      if (app.inventory.size === 0) {
+        const [cachedSnap] = await Promise.all([
+          idbGet(IDB_KEYS.INVENTORY_CSV),
+          loadProductIdCache(),
+        ]);
+        if (cachedSnap?.csv && typeof cachedSnap.csv === "string") {
+          applyParsedInventory(cachedSnap.csv, { isCached: true });
+          appliedCached = true;
+        }
+      } else {
+        await loadProductIdCache();
+      }
+
+      const csv = await liveCsvPromise;
+      const { cacheStats, skuCount, inStockSkuCount, totalCards } = applyParsedInventory(csv, { isCached: false });
+      idbSet(IDB_KEYS.INVENTORY_CSV, { csv, ts: Date.now() }).catch(() => {});
+      if (!window.__POS_TEST_MODE) {
+        syncInventoryAgeFromCsv(csv, { interactive: false }).catch(() => {});
+      }
+
       if (cacheStats.missedInStock > 0) {
         console.warn("[POS][ImageSync] Inventory cache stamp summary:", {
           totalInStock: cacheStats.totalInStock,
@@ -570,18 +624,6 @@ export async function loadInventory() {
           sampleMisses: cacheStats.sampleMisses,
         });
       }
-      const skuCount        = app.inventory.skuCount ?? app.inventory.size;
-      const inStockSkuCount = app.inventory.inStockSkuCount ?? skuCount;
-      const totalCards      = app.inventory.totalCards ?? 0;
-      const excludedZero    = app.inventory.zeroQtyExcluded ?? 0;
-      el.inventoryStatus.textContent =
-        `Inventory: ${inStockSkuCount.toLocaleString()} SKUs · ${totalCards.toLocaleString()} cards in stock`;
-      el.inventoryStatus.title = excludedZero > 0
-        ? `${inStockSkuCount.toLocaleString()} in-stock SKUs (${excludedZero.toLocaleString()} zero-qty SKUs excluded)`
-        : `${inStockSkuCount.toLocaleString()} in-stock SKUs`;
-      initCardNameTypeahead();
-      initSetTypeahead();
-      renderCart();
 
       for (const r of state.cart) {
         if (r.tcgplayerId && !r.skuPrices && resolvePrice(r).source === "market") {
@@ -600,7 +642,7 @@ export async function loadInventory() {
         el.inventoryStatus.textContent = "Session expired — inventory not updated";
       } else {
         el.inventoryStatus.textContent = app.inventory.size > 0
-          ? `Inventory refresh failed (using ${(app.inventory.skuCount ?? app.inventory.size).toLocaleString()} cached SKUs)`
+          ? `Inventory refresh failed (using ${(app.inventory.skuCount ?? app.inventory.size).toLocaleString()} ${appliedCached ? "cached" : "loaded"} SKUs)`
           : "Inventory unavailable — Market prices used";
       }
       for (const r of state.cart) {

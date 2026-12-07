@@ -10,8 +10,9 @@
 
 import { downloadLiveExportCSV, runRepriceUploadPipeline } from "../api/pricingApi.js";
 import { runRepriceAnalysis, listInStockRows } from "../api/repriceEngine.js";
-import { fetchSalesVelocityForSkus, updateInventoryAgeSnapshots } from "../api/salesHistoryApi.js";
+import { fetchSalesVelocityForSkus } from "../api/salesHistoryApi.js";
 import { loadProductIdCache, getCachedProduct } from "../api/httpHelpers.js";
+import { syncInventoryAgeFromCsv } from "./sheetsAnalytics.js";
 import {
   app, el, hooks, SETTINGS_DEFAULTS,
   renderProductLineBadge, renderConditionBadge,
@@ -260,7 +261,7 @@ async function runPreview() {
     _lastCsv = csv;
     const cfg = getRepriceSettings();
     const inStockRows = listInStockRows(csv);
-    const daysUnsoldBySku = await updateInventoryAgeSnapshots(inStockRows);
+    const { daysUnsoldBySku } = await syncInventoryAgeFromCsv(csv, { interactive: false });
 
     let velocityBySku = null;
     if (cfg.strategy !== "legacy") {
@@ -421,6 +422,13 @@ function setRepriceStep(stepEl, mode, label) {
   if (statusEl) statusEl.textContent = label;
 }
 
+function closeRepricePreviewModal() {
+  if (!el.repriceModal) return;
+  if (_velocityAbort) _velocityAbort.abort();
+  el.repriceModal.classList.remove("open");
+  if (_trapCleanup) { _trapCleanup(); _trapCleanup = null; }
+}
+
 export function closeRepriceApplyModal() {
   if (!el.repriceApplyModal || _isApplying) return;
   el.repriceApplyModal.classList.remove("open");
@@ -470,6 +478,7 @@ function openRepriceApplyModal() {
     el.repriceApplyConfirmBtn.textContent = `Apply ${count.toLocaleString()} Prices`;
   }
 
+  closeRepricePreviewModal();
   el.repriceApplyModal?.classList.add("open");
   _applyTrapCleanup = el.repriceApplyModal ? trapFocus(el.repriceApplyModal) : null;
   el.repriceApplyConfirmBtn?.focus();
@@ -614,10 +623,7 @@ export function closeRepriceModal() {
     closeRepriceApplyModal();
     return;
   }
-  if (!el.repriceModal) return;
-  if (_velocityAbort) _velocityAbort.abort();
-  el.repriceModal.classList.remove("open");
-  if (_trapCleanup) { _trapCleanup(); _trapCleanup = null; }
+  closeRepricePreviewModal();
 }
 
 export function initRepriceUI() {

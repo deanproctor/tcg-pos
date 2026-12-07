@@ -190,6 +190,13 @@ export function updateOrdersHeaderPill() {
   } else {
     text.textContent = "Online Orders";
   }
+
+  try {
+    chrome.runtime?.sendMessage?.({
+      type:  "SET_UNSHIPPED_BADGE",
+      count: Number(store?.orderCount) || 0,
+    })?.catch?.(() => {});
+  } catch { /* ignore */ }
 }
 
 function renderOrdersModalBody() {

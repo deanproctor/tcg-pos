@@ -80,8 +80,10 @@ export function recordSaleAndClearCart() {
   if (!window.__POS_TEST_MODE) {
     appendSaleToSheets(record).then(result => {
       if (result?.noAuth || result?.needsReauth) {
-        el.scannerStatus.textContent = "Transaction complete. \u26a0 Google Sheets needs re-authorization.";
+        el.scannerStatus.textContent = "Transaction complete. \u26a0 Google Sheets needs re-authorization (sale queued for retry).";
         hooks.markSheetsDisconnected("Google Sheets authorization expired — re-authorize to record sales.");
+      } else if (result?.queued) {
+        el.scannerStatus.textContent = "Transaction complete. Sale queued for automatic Google Sheets retry.";
       }
     }).catch(err => console.warn("[POS] Sheets write error:", err));
   }

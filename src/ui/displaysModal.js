@@ -143,7 +143,7 @@ function renderDisplayTable(items, key, limit) {
         <td style="text-align:right;font-variant-numeric:tabular-nums;color:${mktDiffers ? "var(--text)" : "var(--muted)"}">${it.marketPrice > 0 ? fmt(it.marketPrice) : "—"}</td>
         <td style="text-align:right;white-space:nowrap">
           <button type="button" class="result-micro-btn" data-disp-pc="${it.skuId}" title="Quick Price Check" aria-label="Quick Price Check for ${esc(it.cardName)}">${iconSvg("dollar", "ui-icon ui-icon--sm")}</button>
-          <button type="button" class="result-micro-btn" data-disp-sa="${it.skuId}" title="Fix Stock / Price" aria-label="Fix stock or price for ${esc(it.cardName)}">${iconSvg("edit", "ui-icon ui-icon--sm")}</button>
+          <button type="button" class="result-micro-btn" data-disp-sa="${it.skuId}" title="Edit inventory" aria-label="Edit inventory for ${esc(it.cardName)}">${iconSvg("sliders", "ui-icon ui-icon--sm")}</button>
         </td>
       </tr>`;
   }).join("");

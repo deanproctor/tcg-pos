@@ -632,7 +632,7 @@ export function renderTrayResults() {
     const cartQty     = getCartQtyForResult(c, p, dispCond, dispFoil);
     const inCartHtml  = cartQty > 0 ? `<span class="badge-in-cart">In cart ×${cartQty}</span>` : "";
     const fixBtnHtml  = p.sku > 0
-      ? `<span class="result-micro-actions"><button type="button" class="result-micro-btn" data-card-action="fix-stock" data-idx="${origIdx}" title="Fix ghost inventory or re-condition SKU ${p.sku}" aria-label="Fix stock for ${esc(c.name)}">${iconSvg("edit", "ui-icon ui-icon--sm")} Fix</button></span>`
+      ? `<span class="result-micro-actions"><button type="button" class="result-micro-btn" data-card-action="fix-stock" data-idx="${origIdx}" title="Edit inventory quantity, condition, or printing (SKU ${p.sku})" aria-label="Edit inventory for ${esc(c.name)}">${iconSvg("sliders", "ui-icon ui-icon--sm")} Edit</button></span>`
       : "";
 
     return `<div class="result-card${inStock ? " result-card--in-stock" : ""}${conflict ? " result-card--conflict" : ""}" data-idx="${origIdx}" tabindex="0" role="button">

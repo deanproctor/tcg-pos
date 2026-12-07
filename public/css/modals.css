@@ -459,7 +459,7 @@ pre.csv-preview {
 .pc-ext-link { font-size: 12px; color: var(--accent); text-decoration: none; font-weight: 600; }
 .pc-ext-link:hover { text-decoration: underline; }
 
-/* ── Inline Stock Correction Modal ── */
+/* ── Edit Inventory Modal ── */
 .sa-card-summary {
   display: flex;
   gap: 12px;
@@ -514,7 +514,8 @@ pre.csv-preview {
   margin-top: 8px;
 }
 .sa-field-row label { font-size: 12.5px; color: var(--text-secondary); font-weight: 600; }
-.sa-input-group { display: flex; align-items: center; gap: 6px; }
+.sa-max-hint { font-size: 11.5px; font-weight: 500; color: var(--muted); margin-left: 4px; }
+.sa-input-group { display: flex; align-items: center; gap: 8px; }
 .sa-input-group input, .sa-input-group select {
   padding: 6px 8px;
   border-radius: 7px;
@@ -524,16 +525,85 @@ pre.csv-preview {
   font: inherit;
   font-size: 13px;
 }
+.sa-input-group select { padding-right: 26px; }
+.sa-stepper {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel-alt);
+  overflow: hidden;
+  height: 34px;
+}
+.sa-stepper button {
+  width: 32px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+.sa-stepper button:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.sa-stepper input {
+  width: 56px;
+  height: 100%;
+  border: none !important;
+  border-left: 1px solid var(--border-subtle) !important;
+  border-right: 1px solid var(--border-subtle) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  text-align: center;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+  background: transparent;
+  -moz-appearance: textfield;
+}
+.sa-stepper input::-webkit-inner-spin-button,
+.sa-stepper input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .sa-preview {
-  padding: 11px 13px;
+  padding: 12px 14px;
   border-radius: 9px;
   border: 1px solid var(--border);
   background: var(--panel-alt);
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.55;
 }
-.sa-preview-row { margin-top: 4px; font-family: inherit; }
-.sa-preview-row code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+.sa-summary-head {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.sa-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.sa-summary-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  min-width: 36px;
+}
+.sa-delta {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+.sa-delta--add { background: var(--green-soft); color: var(--green); border: 1px solid rgba(34, 197, 94, 0.35); }
+.sa-delta--rem { background: var(--red-soft); color: var(--red); border: 1px solid rgba(239, 68, 68, 0.35); }
 
 /* ── Online Orders Modal toolbar & pull-sheet check-off ── */
 .orders-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

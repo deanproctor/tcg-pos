@@ -19,6 +19,8 @@ import { saveSettings } from "./settings.js";
 export function setScannerCollapsed(collapsed, { persist = true } = {}) {
   state.scannerCollapsed = Boolean(collapsed);
   el.mainLayout?.classList.toggle("scanner-collapsed", state.scannerCollapsed);
+  el.scannerSidebar?.setAttribute("aria-hidden", String(state.scannerCollapsed));
+  if (el.scannerSidebar) el.scannerSidebar.inert = state.scannerCollapsed;
   el.toggleScannerBtn?.classList.toggle("pill-active", !state.scannerCollapsed);
   el.toggleScannerBtn?.setAttribute("aria-expanded", String(!state.scannerCollapsed));
   if (persist) {

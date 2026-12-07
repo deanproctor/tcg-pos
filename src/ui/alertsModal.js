@@ -256,7 +256,7 @@ function renderSpikesTable() {
                   ? `<button type="button" class="result-micro-btn" data-alert-display="${a.skuId}" title="View in Card Displays" aria-label="View ${esc(a.cardName)} in Card Displays">${iconSvg("layers", "ui-icon ui-icon--sm")}</button>`
                   : ""}
                 <button type="button" class="result-micro-btn" data-alert-pc="${a.skuId}" title="Quick Price Check" aria-label="Quick Price Check for ${esc(a.cardName)}">${iconSvg("dollar", "ui-icon ui-icon--sm")}</button>
-                <button type="button" class="result-micro-btn" data-alert-sa="${a.skuId}" title="Fix Stock / Price" aria-label="Fix stock or price for ${esc(a.cardName)}">${iconSvg("edit", "ui-icon ui-icon--sm")}</button>
+                <button type="button" class="result-micro-btn" data-alert-sa="${a.skuId}" title="Edit inventory" aria-label="Edit inventory for ${esc(a.cardName)}">${iconSvg("sliders", "ui-icon ui-icon--sm")}</button>
                 <button type="button" class="result-micro-btn" data-alert-dismiss="${a.skuId}" title="${a.dismissed ? "Undismiss alert" : "Dismiss alert"}" aria-label="${a.dismissed ? "Undismiss" : "Dismiss"} alert for ${esc(a.cardName)}">${a.dismissed ? iconSvg("rotateCcw", "ui-icon ui-icon--sm") : iconSvg("x", "ui-icon ui-icon--sm")}</button>
               </td>
             </tr>`;
@@ -358,7 +358,7 @@ function renderBanlistTable() {
               <td><div style="display:flex;gap:4px;flex-wrap:wrap">${badges.join("")}</div></td>
               <td style="text-align:right;white-space:nowrap">
                 <button type="button" class="result-micro-btn" data-ban-pc="${it.skuId}" title="Quick Price Check" aria-label="Quick Price Check for ${esc(it.cardName)}">${iconSvg("dollar", "ui-icon ui-icon--sm")}</button>
-                <button type="button" class="result-micro-btn" data-ban-sa="${it.skuId}" title="Fix Stock / Price" aria-label="Fix stock or price for ${esc(it.cardName)}">${iconSvg("edit", "ui-icon ui-icon--sm")}</button>
+                <button type="button" class="result-micro-btn" data-ban-sa="${it.skuId}" title="Edit inventory" aria-label="Edit inventory for ${esc(it.cardName)}">${iconSvg("sliders", "ui-icon ui-icon--sm")}</button>
               </td>
             </tr>`;
         }).join("")}

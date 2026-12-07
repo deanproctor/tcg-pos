@@ -484,7 +484,7 @@ export const el = {
   pcStatus:             $("pc-status"),
   pcResultsList:        $("pc-results-list"),
   pcDetail:             $("pc-detail"),
-  // Inline Stock Adjustment modal
+  // Edit Inventory modal
   stockAdjustModal:     $("stock-adjust-modal"),
   saCloseBtn:           $("sa-close-btn"),
   saCardSummary:        $("sa-card-summary"),
@@ -498,7 +498,11 @@ export const el = {
   saQuickInc:           $("sa-quick-inc"),
   saPrice:              $("sa-price"),
   saMoveQty:            $("sa-move-qty"),
+  saMoveDec:            $("sa-move-dec"),
+  saMoveInc:            $("sa-move-inc"),
+  saMoveMaxHint:        $("sa-move-max-hint"),
   saTargetCond:         $("sa-target-cond"),
+  saTargetFoil:         $("sa-target-foil"),
   saTargetPrice:        $("sa-target-price"),
   saTargetHint:         $("sa-target-hint"),
   saPreview:            $("sa-preview"),

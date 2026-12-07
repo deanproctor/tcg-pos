@@ -83,7 +83,7 @@
 <main id="main-layout" class="scanner-collapsed">
 
   <!-- Left: Collapsible Webcam Scanner -->
-  <section id="scanner-sidebar" class="scanner-col" aria-label="Webcam scanner">
+  <section id="scanner-sidebar" class="scanner-col" aria-label="Webcam scanner" aria-hidden="true" inert>
     <div class="section-title">
       <span>Webcam Scanner</span>
       <div class="scanner-header-actions">
@@ -454,62 +454,73 @@
   </div>
 </div>
 
-<!-- ── Inline Stock Correction ("Ghost Inventory" Fix) Modal ─────── -->
+<!-- ── Edit Inventory Modal ─────────────────────────────────────── -->
 <div id="stock-adjust-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stock-adjust-title">
   <div class="modal" style="max-width:540px">
     <div class="modal-header">
-      <strong id="stock-adjust-title">Inline Stock Correction</strong>
+      <strong id="stock-adjust-title">Edit Inventory</strong>
       <button id="sa-close-btn" class="btn-sm">Close</button>
     </div>
     <div class="modal-body">
       <div id="sa-card-summary" class="sa-card-summary"></div>
 
       <div class="sa-tabs" role="tablist">
-        <button type="button" id="sa-tab-adjust" class="sa-tab active">Adjust Quantity (Ghost Fix)</button>
-        <button type="button" id="sa-tab-recond" class="sa-tab">Re-Condition / Move Stock</button>
+        <button type="button" id="sa-tab-adjust" class="sa-tab active" role="tab" aria-selected="true">Update Quantity</button>
+        <button type="button" id="sa-tab-recond" class="sa-tab" role="tab" aria-selected="false">Change Condition / Printing</button>
       </div>
 
-      <!-- Adjust Quantity panel -->
+      <!-- Update Quantity panel -->
       <div id="sa-adjust-panel">
         <div class="sa-field-row">
-          <label for="sa-actual-qty">Actual count on shelf</label>
+          <label for="sa-actual-qty">Quantity on hand</label>
           <div class="sa-input-group">
-            <button type="button" id="sa-quick-zero" class="btn-sm btn-danger" title="Set to 0 (ghost / out of stock)">0 (Out)</button>
-            <button type="button" id="sa-quick-dec" class="btn-sm">−1</button>
-            <input id="sa-actual-qty" type="number" min="0" step="1" style="width:74px;text-align:center" />
-            <button type="button" id="sa-quick-inc" class="btn-sm">+1</button>
+            <div class="sa-stepper">
+              <button type="button" id="sa-quick-dec" aria-label="Decrease quantity">−</button>
+              <input id="sa-actual-qty" type="number" min="0" step="1" />
+              <button type="button" id="sa-quick-inc" aria-label="Increase quantity">+</button>
+            </div>
+            <button type="button" id="sa-quick-zero" class="btn-sm btn-danger" title="Set quantity to 0 (out of stock)">Set to 0</button>
+          </div>
+        </div>
+        <div class="sa-field-row" id="sa-price-row">
+          <label for="sa-price">Listed price ($)</label>
+          <div class="sa-input-group">
+            <input id="sa-price" type="number" min="0.01" step="0.01" style="width:104px;text-align:right" />
           </div>
         </div>
       </div>
 
-      <!-- Re-Condition panel -->
+      <!-- Change Condition / Printing panel -->
       <div id="sa-recond-panel" style="display:none">
         <div class="sa-field-row">
-          <label for="sa-move-qty">Quantity to move</label>
+          <label for="sa-move-qty">Copies to change <span id="sa-move-max-hint" class="sa-max-hint"></span></label>
           <div class="sa-input-group">
-            <input id="sa-move-qty" type="number" min="1" step="1" value="1" style="width:74px;text-align:center" />
+            <div class="sa-stepper">
+              <button type="button" id="sa-move-dec" aria-label="Decrease copies to change">−</button>
+              <input id="sa-move-qty" type="number" min="1" step="1" value="1" />
+              <button type="button" id="sa-move-inc" aria-label="Increase copies to change">+</button>
+            </div>
           </div>
         </div>
         <div class="sa-field-row">
-          <label for="sa-target-cond">Actual condition</label>
+          <label for="sa-target-cond">Condition</label>
           <div class="sa-input-group">
-            <select id="sa-target-cond"></select>
+            <select id="sa-target-cond" style="min-width:176px"></select>
           </div>
         </div>
         <div class="sa-field-row">
-          <label for="sa-target-price">Target listed price ($)</label>
+          <label for="sa-target-foil">Printing</label>
           <div class="sa-input-group">
-            <input id="sa-target-price" type="number" min="0.01" step="0.01" style="width:96px;text-align:right" />
+            <select id="sa-target-foil" style="min-width:176px"></select>
           </div>
         </div>
-        <div id="sa-target-hint" class="status-line" style="margin-top:4px"></div>
-      </div>
-
-      <div class="sa-field-row">
-        <label for="sa-price">Source listed price ($)</label>
-        <div class="sa-input-group">
-          <input id="sa-price" type="number" min="0.01" step="0.01" style="width:96px;text-align:right" />
+        <div class="sa-field-row">
+          <label for="sa-target-price">New listing price ($)</label>
+          <div class="sa-input-group">
+            <input id="sa-target-price" type="number" min="0.01" step="0.01" style="width:104px;text-align:right" />
+          </div>
         </div>
+        <div id="sa-target-hint" class="status-line" style="margin-top:6px"></div>
       </div>
 
       <div id="sa-preview" class="sa-preview"></div>
@@ -518,14 +529,14 @@
 
       <div id="sa-csv-wrap" style="display:none">
         <div class="section-title" style="margin-bottom:4px">
-          <span>Submitted Adjustment CSV</span>
+          <span>Audit CSV</span>
           <button type="button" id="sa-copy-csv-btn" class="btn-sm">Copy CSV</button>
         </div>
         <pre id="sa-csv-preview" class="csv-preview"></pre>
       </div>
     </div>
     <div class="modal-footer">
-      <button type="button" id="sa-submit-btn" class="btn-primary" disabled>Apply Stock Correction to TCGplayer</button>
+      <button type="button" id="sa-submit-btn" class="btn-primary" disabled>Save to TCGplayer</button>
     </div>
   </div>
 </div>

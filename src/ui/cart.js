@@ -212,7 +212,7 @@ export function renderCart() {
     const orderConflict = getOrderConflict(item, p);
     const conflictBadge = renderConflictBadge(orderConflict, p.stock, totalSkuQ);
     const fixStockBtn   = p.sku > 0
-      ? `<button type="button" class="badge-fix-btn" data-action="fixStock" data-id="${item.rowId}" title="Fix ghost inventory or re-condition SKU ${p.sku}">${iconSvg("edit", "ui-icon ui-icon--sm")} Fix Stock</button>`
+      ? `<button type="button" class="badge-fix-btn" data-action="fixStock" data-id="${item.rowId}" title="Edit inventory quantity, condition, or printing (SKU ${p.sku})">${iconSvg("sliders", "ui-icon ui-icon--sm")} Edit Stock</button>`
       : "";
 
     const priceBadge = p.source === "override"

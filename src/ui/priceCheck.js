@@ -323,7 +323,7 @@ function renderPriceCheckDetail(card, { loading = false, marketInfo = null } = {
                 <td style="text-align:right">${stockHtml}${conflictHtml}</td>
                 <td style="text-align:right;white-space:nowrap">
                   <button type="button" class="btn-sm btn-primary" data-pc-add="${idx}" title="Add to active checkout cart">+ Cart</button>
-                  <button type="button" class="btn-sm" data-pc-fix="${idx}"${fixDisabled} title="Adjust or re-condition live stock">${iconSvg("edit", "ui-icon ui-icon--sm")} Fix</button>
+                  <button type="button" class="btn-sm" data-pc-fix="${idx}"${fixDisabled} title="Edit inventory quantity, condition, or printing">${iconSvg("sliders", "ui-icon ui-icon--sm")} Edit</button>
                 </td>
               </tr>`;
             }).join("")}

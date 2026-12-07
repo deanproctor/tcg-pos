@@ -418,3 +418,123 @@ class TestUX(POSFunctionalTestBase):
 
         # Close the modal
         s.js("document.getElementById('confirm-modal').classList.remove('open')")
+
+    def test_ux__tool_help_icons_and_popover(self, s, run):
+        """Every POS tool must have a help icon button that opens the shared help popover."""
+        expected_keys = [
+            "checkout-cart", "price-check", "scanner", "orders", "alerts",
+            "reprice", "displays", "history", "stock-adjust", "verify", "settings",
+        ]
+        dom_info = s.js(f"""(function(){{
+            const keys = {json.dumps(expected_keys)};
+            const content = window.__posTest?.TOOL_HELP_CONTENT || {{}};
+            const btns = Array.from(document.querySelectorAll('.tool-help-btn'));
+            const missingBtns = keys.filter(k => !document.querySelector(`.tool-help-btn[data-tool-help="${{k}}"]`));
+            const invalidBtns = btns
+                .filter(b => {{
+                    const k = b.dataset.toolHelp;
+                    const c = content[k];
+                    return !c || !c.title || !c.summary || !Array.isArray(c.howTo) || c.howTo.length === 0;
+                }})
+                .map(b => b.dataset.toolHelp);
+            const missingAria = btns
+                .filter(b => !b.getAttribute('aria-label') || b.getAttribute('aria-expanded') !== 'false')
+                .map(b => b.dataset.toolHelp);
+            return {{
+                totalButtons: btns.length,
+                missingBtns,
+                invalidBtns,
+                missingAria,
+                hasPopover: !!document.getElementById('tool-help-popover'),
+            }};
+        }})()""")
+        run._assert("ux", "tool-help-popover exists in DOM", dom_info.get("hasPopover") is True)
+        run._assert("ux", "All 11 tools have help icon buttons",
+                    dom_info.get("missingBtns") == [], f"missing: {dom_info.get('missingBtns')}")
+        run._assert("ux", "Every tool help button maps to valid help content",
+                    dom_info.get("invalidBtns") == [], f"invalid: {dom_info.get('invalidBtns')}")
+        run._assert("ux", "Every tool help button has aria-label and aria-expanded=false",
+                    dom_info.get("missingAria") == [], f"missing aria: {dom_info.get('missingAria')}")
+
+        # Click the visible checkout-cart help icon and verify popover opens with description & steps
+        s.js("document.querySelector('.tool-help-btn[data-tool-help=\"checkout-cart\"]')?.click()")
+        time.sleep(0.15)
+        opened = s.js("""(function(){
+            const pop = document.getElementById('tool-help-popover');
+            const btn = document.querySelector('.tool-help-btn[data-tool-help="checkout-cart"]');
+            return {
+                isOpen: !!pop && !pop.hidden && pop.classList.contains('open'),
+                expanded: btn?.getAttribute('aria-expanded'),
+                title: document.getElementById('tool-help-title')?.textContent || '',
+                summaryLen: (pop?.querySelector('.tool-help-summary')?.textContent || '').trim().length,
+                stepCount: pop?.querySelectorAll('.tool-help-steps li').length || 0,
+            };
+        })()""")
+        run._assert("ux", "Clicking help icon opens #tool-help-popover", opened.get("isOpen") is True, str(opened))
+        run._assert("ux", "Opened help button sets aria-expanded=true", opened.get("expanded") == "true")
+        run._assert("ux", "Help popover displays tool title, summary, and usage steps",
+                    "Checkout Cart" in str(opened.get("title")) and opened.get("summaryLen", 0) > 20 and opened.get("stepCount", 0) >= 3,
+                    str(opened))
+
+        # Click close button and verify popover closes
+        s.js("document.getElementById('tool-help-close-btn')?.click()")
+        time.sleep(0.15)
+        closed = s.js("""(function(){
+            const pop = document.getElementById('tool-help-popover');
+            const btn = document.querySelector('.tool-help-btn[data-tool-help="checkout-cart"]');
+            return {
+                isClosed: !!pop && pop.hidden && !pop.classList.contains('open'),
+                expanded: btn?.getAttribute('aria-expanded'),
+            };
+        })()""")
+        run._assert("ux", "Close button dismisses #tool-help-popover", closed.get("isClosed") is True, str(closed))
+        run._assert("ux", "Closed help button resets aria-expanded=false", closed.get("expanded") == "false")
+
+        # Open a modal (#reprice-modal) and verify its help icon opens #tool-help-popover
+        s.js("document.getElementById('reprice-btn')?.click()")
+        time.sleep(0.2)
+        s.js("document.querySelector('#reprice-modal .tool-help-btn[data-tool-help=\"reprice\"]')?.click()")
+        time.sleep(0.15)
+        modal_opened = s.js("""(function(){
+            const modal = document.getElementById('reprice-modal');
+            const pop   = document.getElementById('tool-help-popover');
+            const btn   = document.querySelector('#reprice-modal .tool-help-btn[data-tool-help="reprice"]');
+            return {
+                modalOpen: !!modal && modal.classList.contains('open'),
+                popOpen:   !!pop && !pop.hidden && pop.classList.contains('open'),
+                expanded:  btn?.getAttribute('aria-expanded'),
+                title:     document.getElementById('tool-help-title')?.textContent || '',
+                summaryLen: (pop?.querySelector('.tool-help-summary')?.textContent || '').trim().length,
+                stepCount: pop?.querySelectorAll('.tool-help-steps li').length || 0,
+            };
+        })()""")
+        run._assert("ux", "Help icon inside #reprice-modal opens #tool-help-popover",
+                    modal_opened.get("modalOpen") is True and modal_opened.get("popOpen") is True,
+                    str(modal_opened))
+        run._assert("ux", "Modal help button sets aria-expanded=true",
+                    modal_opened.get("expanded") == "true")
+        run._assert("ux", "Modal help popover shows Repricing title, summary, and steps",
+                    "Inventory Repricing" in str(modal_opened.get("title"))
+                    and modal_opened.get("summaryLen", 0) > 20
+                    and modal_opened.get("stepCount", 0) >= 3,
+                    str(modal_opened))
+
+        # Closing #tool-help-popover via close button leaves #reprice-modal open
+        s.js("document.getElementById('tool-help-close-btn')?.click()")
+        time.sleep(0.15)
+        after_modal_help_close = s.js("""(function(){
+            const modal = document.getElementById('reprice-modal');
+            const pop   = document.getElementById('tool-help-popover');
+            return {
+                modalStillOpen: !!modal && modal.classList.contains('open'),
+                popClosed: !!pop && pop.hidden && !pop.classList.contains('open'),
+            };
+        })()""")
+        run._assert("ux", "Closing modal help popover keeps #reprice-modal open",
+                    after_modal_help_close.get("modalStillOpen") is True
+                    and after_modal_help_close.get("popClosed") is True,
+                    str(after_modal_help_close))
+
+        # Close #reprice-modal
+        s.js("document.getElementById('close-reprice-btn')?.click()")
+        time.sleep(0.15)

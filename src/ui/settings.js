@@ -12,6 +12,7 @@ import {
 } from "./posState.js";
 import { renderCart, updateTotals } from "./cart.js";
 import { loadInventory, syncMissingInventoryImages } from "./inventorySync.js";
+import { isToolHelpOpen } from "./toolHelp.js";
 
 let _settingsUIInited    = false;
 let _rebuildMultsUiFn    = null;
@@ -200,7 +201,7 @@ export function initSettingsUI() {
   el.settingsBtn.addEventListener("click", () => openSettings());
   el.closeSettingsBtn.addEventListener("click", closeSettings);
   el.settingsOverlay.addEventListener("click", closeSettings);
-  el.settingsPane.addEventListener("keydown", e => { if (e.key === "Escape") closeSettings(); });
+  el.settingsPane.addEventListener("keydown", e => { if (e.key === "Escape" && !isToolHelpOpen()) closeSettings(); });
 
   el.settingsDefaultPL.addEventListener("change", async () => {
     const newPL = Number(el.settingsDefaultPL.value);

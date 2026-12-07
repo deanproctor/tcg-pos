@@ -46,27 +46,42 @@
         <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </button>
       <div id="tools-menu-popover" class="tools-menu-popover" role="menu" aria-label="Store tools">
-        <button type="button" id="reprice-btn" class="tools-menu-item" role="menuitem" title="Preview and apply automated inventory repricing rules (Alt+R)">
-          <span class="tools-menu-item-label">
-            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/></svg>
-            <span>Reprice Inventory</span>
-          </span>
-          <kbd class="help-kbd">Alt+R</kbd>
-        </button>
-        <button type="button" id="displays-btn" class="tools-menu-item" role="menuitem" title="Card Displays — sorted most expensive to least expensive (Alt+D)">
-          <span class="tools-menu-item-label">
-            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
-            <span>Card Displays</span>
-          </span>
-          <kbd class="help-kbd">Alt+D</kbd>
-        </button>
-        <button type="button" id="history-btn" class="tools-menu-item" role="menuitem" title="Search past sales (Alt+H)">
-          <span class="tools-menu-item-label">
-            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>
-            <span>Sales History</span>
-          </span>
-          <kbd class="help-kbd">Alt+H</kbd>
-        </button>
+        <div class="tools-menu-row">
+          <button type="button" id="reprice-btn" class="tools-menu-item" role="menuitem" title="Preview and apply automated inventory repricing rules (Alt+R)">
+            <span class="tools-menu-item-label">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/></svg>
+              <span>Reprice Inventory</span>
+            </span>
+            <kbd class="help-kbd">Alt+R</kbd>
+          </button>
+          <button type="button" class="tool-help-btn tool-help-btn--sm" data-tool-help="reprice" title="About Inventory Repricing" aria-label="Help: Inventory Repricing" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </button>
+        </div>
+        <div class="tools-menu-row">
+          <button type="button" id="displays-btn" class="tools-menu-item" role="menuitem" title="Card Displays — sorted most expensive to least expensive (Alt+D)">
+            <span class="tools-menu-item-label">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+              <span>Card Displays</span>
+            </span>
+            <kbd class="help-kbd">Alt+D</kbd>
+          </button>
+          <button type="button" class="tool-help-btn tool-help-btn--sm" data-tool-help="displays" title="About Card Displays" aria-label="Help: Card Displays" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </button>
+        </div>
+        <div class="tools-menu-row">
+          <button type="button" id="history-btn" class="tools-menu-item" role="menuitem" title="Search past sales (Alt+H)">
+            <span class="tools-menu-item-label">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>
+              <span>Sales History</span>
+            </span>
+            <kbd class="help-kbd">Alt+H</kbd>
+          </button>
+          <button type="button" class="tool-help-btn tool-help-btn--sm" data-tool-help="history" title="About Sales History" aria-label="Help: Sales History" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </button>
+        </div>
       </div>
     </div>
     <span class="header-divider" aria-hidden="true"></span>
@@ -85,7 +100,12 @@
   <!-- Left: Collapsible Webcam Scanner -->
   <section id="scanner-sidebar" class="scanner-col" aria-label="Webcam scanner" aria-hidden="true" inert>
     <div class="section-title">
-      <span>Webcam Scanner</span>
+      <div class="tool-title-group">
+        <span>Webcam Scanner</span>
+        <button type="button" class="tool-help-btn" data-tool-help="scanner" title="About Webcam Scanner" aria-label="Help: Webcam Scanner" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
+      </div>
       <div class="scanner-header-actions">
         <span id="cam-status" class="cam-status-pill">Standby</span>
         <button type="button" id="collapse-scanner-btn" class="btn-collapse-sidebar" title="Collapse scanner sidebar (Alt+S)" aria-label="Collapse scanner sidebar">‹</button>
@@ -152,7 +172,12 @@
   <section id="cart-col" class="cart-col cart-empty">
     <div class="cart-toolbar">
       <div class="cart-toolbar-left">
-        <div class="section-title"><span>Active Checkout Cart</span></div>
+        <div class="section-title section-title--with-help">
+          <span>Active Checkout Cart</span>
+          <button type="button" class="tool-help-btn" data-tool-help="checkout-cart" title="About Checkout Cart &amp; Card Search" aria-label="Help: Checkout Cart &amp; Card Search" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </button>
+        </div>
         <div class="pl-quick-tabs" id="pl-quick-tabs" role="tablist" aria-label="Quick product line filter">
           <button type="button" class="pl-quick-tab active" data-plid="0" title="All Products (Alt+0)">All</button>
           <button type="button" class="pl-quick-tab" data-plid="1" title="Magic: The Gathering (Alt+1)">MTG</button>
@@ -298,7 +323,12 @@
 <div id="verify-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="verify-modal-title">
   <div class="modal">
     <div class="modal-header">
-      <strong id="verify-modal-title">Verify Flagged Card</strong>
+      <div class="tool-title-group">
+        <strong id="verify-modal-title">Verify Flagged Card</strong>
+        <button type="button" class="tool-help-btn" data-tool-help="verify" title="About Verify Flagged Card" aria-label="Help: Verify Flagged Card" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
+      </div>
       <button id="close-verify-btn" class="btn-sm">Close</button>
     </div>
     <div class="modal-body">
@@ -381,11 +411,19 @@
 <div id="history-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="history-modal-title">
   <div class="modal" style="max-width:920px">
     <div class="modal-header">
-      <strong id="history-modal-title">Sales History</strong>
-      <button id="sheets-status-pill" class="pill checking" style="display:none" title="Google Sheets connection status">
-        <span class="dot-blue" id="sheets-status-dot"></span>
-        <span id="sheets-status-text">Checking…</span>
-      </button>
+      <div class="tool-title-group">
+        <strong id="history-modal-title">Sales History</strong>
+        <button type="button" class="tool-help-btn" data-tool-help="history" title="About Sales History" aria-label="Help: Sales History" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <button id="sheets-status-pill" class="pill checking" style="display:none" title="Google Sheets connection status">
+          <span class="dot-blue" id="sheets-status-dot"></span>
+          <span id="sheets-status-text">Checking…</span>
+        </button>
+        <button type="button" id="close-history-btn" class="btn-sm">Close (Esc)</button>
+      </div>
     </div>
     <div class="modal-body">
       <div class="history-search-row">
@@ -413,6 +451,9 @@
     <div class="modal-header">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <strong id="price-check-title">Quick Price Check</strong>
+        <button type="button" class="tool-help-btn" data-tool-help="price-check" title="About Quick Price Check" aria-label="Help: Quick Price Check" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
         <span id="pc-pl-badge" class="pl-badge" style="display:none">MTG</span>
         <div class="pl-quick-tabs" id="pc-pl-tabs" role="tablist" aria-label="Price check game filter">
           <button type="button" class="pl-quick-tab active" data-pc-plid="0">All</button>
@@ -458,7 +499,12 @@
 <div id="stock-adjust-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stock-adjust-title">
   <div class="modal" style="max-width:540px">
     <div class="modal-header">
-      <strong id="stock-adjust-title">Edit Inventory</strong>
+      <div class="tool-title-group">
+        <strong id="stock-adjust-title">Edit Inventory</strong>
+        <button type="button" class="tool-help-btn" data-tool-help="stock-adjust" title="About Edit Inventory" aria-label="Help: Edit Inventory" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
+      </div>
       <button id="sa-close-btn" class="btn-sm">Close</button>
     </div>
     <div class="modal-body">
@@ -545,7 +591,12 @@
 <div id="orders-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="orders-modal-title">
   <div class="modal" style="max-width:780px">
     <div class="modal-header">
-      <strong id="orders-modal-title">Unshipped Online Orders (Conflict Guard)</strong>
+      <div class="tool-title-group">
+        <strong id="orders-modal-title">Unshipped Online Orders (Conflict Guard)</strong>
+        <button type="button" class="tool-help-btn" data-tool-help="orders" title="About Online Orders (Conflict Guard)" aria-label="Help: Online Orders (Conflict Guard)" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
+      </div>
       <button id="close-orders-btn" class="btn-sm">Close</button>
     </div>
     <div class="modal-body">
@@ -574,6 +625,9 @@
       <button id="close-help-btn" class="btn-sm">Close (Esc)</button>
     </div>
     <div class="modal-body">
+      <p class="help-tool-note">
+        Click the <strong>?</strong> icon in any tool header or in the <strong>Tools</strong> menu for a description of what that tool does and how to use it.
+      </p>
       <div class="help-section">
         <div class="help-section-title">General Navigation</div>
         <div class="help-row">
@@ -703,6 +757,9 @@
     <div class="modal-header">
       <div style="display:flex;align-items:center;gap:10px">
         <strong id="reprice-modal-title">Inventory Repricing</strong>
+        <button type="button" class="tool-help-btn" data-tool-help="reprice" title="About Inventory Repricing" aria-label="Help: Inventory Repricing" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
         <button type="button" id="reprice-edit-settings-btn" class="btn-sm">
           <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
           <span>Edit Rules</span>
@@ -779,6 +836,9 @@
     <div class="modal-header">
       <div style="display:flex;align-items:center;gap:10px">
         <strong id="alerts-modal-title">Price-Spike &amp; Banlist Alerts</strong>
+        <button type="button" class="tool-help-btn" data-tool-help="alerts" title="About Price-Spike &amp; Banlist Alerts" aria-label="Help: Price-Spike &amp; Banlist Alerts" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
         <button type="button" id="alerts-edit-settings-btn" class="btn-sm">
           <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
           <span>Alert Rules</span>
@@ -881,6 +941,9 @@
     <div class="modal-header">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <strong id="displays-modal-title">Card Displays</strong>
+        <button type="button" class="tool-help-btn" data-tool-help="displays" title="About Card Displays" aria-label="Help: Card Displays" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
         <span id="displays-summary-chip" class="reprice-cfg-chip">0 SKUs</span>
       </div>
       <button type="button" id="close-displays-btn" class="btn-sm">Close (Esc)</button>
@@ -993,7 +1056,12 @@
 <div id="settings-overlay" class="settings-overlay" aria-hidden="true"></div>
 <aside id="settings-pane" class="settings-pane" role="complementary" aria-label="Settings">
   <div class="settings-header">
-    <h2>Settings</h2>
+    <div class="tool-title-group">
+      <h2>Settings</h2>
+      <button type="button" class="tool-help-btn" data-tool-help="settings" title="About Settings" aria-label="Help: Settings" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+        <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      </button>
+    </div>
     <button id="close-settings-btn" class="btn-sm" aria-label="Close settings">Close</button>
   </div>
   <div class="settings-shell">
@@ -1301,6 +1369,7 @@
 <script type="module" src="../src/ui/pos.js"></script>
 <div id="card-preview"><img id="card-preview-img" alt="" /></div>
 <div id="displays-print-root" aria-hidden="true"></div>
+<div id="tool-help-popover" class="tool-help-popover" role="dialog" aria-labelledby="tool-help-title" hidden></div>
 <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
 </body>
 </html>

@@ -63,6 +63,9 @@ import {
 import {
   initDisplaysUI, closeDisplaysModal, refreshDisplaysIfOpen,
 } from "./displaysModal.js";
+import {
+  initToolHelp, isToolHelpOpen, openToolHelp, closeToolHelp, TOOL_HELP_CONTENT,
+} from "./toolHelp.js";
 
 let _plSwitchSeq     = 0;
 let _scanSwitchSeq   = 0;
@@ -371,10 +374,11 @@ window.addEventListener("keydown", e => {
   if (e.altKey && !e.ctrlKey && !e.metaKey) {
     const plByDigit = { Digit0: 0, Digit1: 1, Digit2: 3, Digit3: 4, Digit4: 89 };
     if (plByDigit[e.code] !== undefined) { e.preventDefault(); switchProductLine(plByDigit[e.code]); return; }
-    if (e.code === "KeyS") { e.preventDefault(); setScannerCollapsed(!state.scannerCollapsed); return; }
+    if (e.code === "KeyS") { e.preventDefault(); closeToolHelp(); setScannerCollapsed(!state.scannerCollapsed); return; }
 
     const toggleModalOrPane = (modalEl, onClose, onOpen) => {
       e.preventDefault();
+      closeToolHelp();
       if (modalEl?.classList.contains("open")) onClose?.();
       else if (!anyModalOrPaneOpen()) onOpen?.();
     };
@@ -462,6 +466,7 @@ window.addEventListener("keydown", e => {
   }
 
   if (e.key === "Escape") {
+    if (isToolHelpOpen())                                { closeToolHelp({ restoreFocus: true }); return; }
     if (el.helpModal?.classList.contains("open"))        { closeHelpModal(); return; }
     if (el.repriceApplyModal?.classList.contains("open")) { closeRepriceApplyModal(); return; }
     if (el.priceCheckModal?.classList.contains("open"))  { closePriceCheckModal(); return; }
@@ -546,22 +551,30 @@ initAlertsUI();
 initDisplaysUI();
 initCartEvents();
 initInventoryRefreshUI();
+initToolHelp();
 
 /* ── Header Tools ▾ dropdown ────────────────────────────────────── */
 {
   const closeToolsMenu = () => {
+    if (!el.toolsMenuPopover?.classList.contains("open")) return;
+    closeToolHelp({ onlyIfAnchoredIn: el.toolsMenuPopover });
     el.toolsMenuPopover?.classList.remove("open");
     el.toolsMenuBtn?.setAttribute("aria-expanded", "false");
   };
   el.toolsMenuBtn?.addEventListener("click", e => {
     e.stopPropagation();
     const opening = !el.toolsMenuPopover?.classList.contains("open");
+    if (!opening) closeToolHelp({ onlyIfAnchoredIn: el.toolsMenuPopover });
     el.toolsMenuPopover?.classList.toggle("open", opening);
     el.toolsMenuBtn?.setAttribute("aria-expanded", String(opening));
   });
-  el.toolsMenuPopover?.addEventListener("click", closeToolsMenu);
+  el.toolsMenuPopover?.addEventListener("click", e => {
+    if (e.target.closest(".tools-menu-item")) closeToolsMenu();
+  });
   document.addEventListener("click", e => {
-    if (!e.target.closest("#tools-menu-wrap")) closeToolsMenu();
+    if (!e.target.closest("#tools-menu-wrap") && !e.target.closest("#tool-help-popover")) {
+      closeToolsMenu();
+    }
   });
 }
 
@@ -725,5 +738,8 @@ if (window.__POS_TEST_MODE) {
     get buildProductDisplayList()        { return buildProductDisplayList; },
     get classifyMtgColor()               { return classifyMtgColor; },
     get findMatchingCartRow()            { return findMatchingCartRow; },
+    get TOOL_HELP_CONTENT()              { return TOOL_HELP_CONTENT; },
+    get openToolHelp()                   { return openToolHelp; },
+    get closeToolHelp()                  { return closeToolHelp; },
   };
 }

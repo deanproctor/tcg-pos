@@ -1691,6 +1691,15 @@ input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
   gap: 2px;
 }
 .tools-menu-popover.open { display: flex; animation: menuPop 0.14s ease-out; }
+.tools-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.tools-menu-row .tools-menu-item {
+  flex: 1;
+  min-width: 0;
+}
 .tools-menu-item {
   width: 100%;
   display: flex;
@@ -1709,6 +1718,183 @@ input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
 .tools-menu-item-label { display: inline-flex; align-items: center; gap: 8px; }
 .tools-menu-item:hover { background: var(--surface-hover); color: var(--accent); }
 .tools-menu-item .help-kbd { font-size: 10px; padding: 1px 5px; opacity: 0.85; }
+
+/* ── Tool Help Icons & Floating Help Popover ── */
+.tool-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.section-title--with-help { gap: 6px; }
+.tool-help-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.tool-help-btn--sm {
+  width: 24px;
+  height: 24px;
+}
+.tool-help-btn:hover:not(:disabled),
+.tool-help-btn.active,
+.tool-help-btn[aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+.tool-help-popover {
+  position: fixed;
+  z-index: 1350;
+  width: min(375px, calc(100vw - 24px));
+  max-height: min(460px, calc(100vh - 24px));
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-xl);
+  color: var(--text);
+  display: none;
+}
+.tool-help-popover[hidden] { display: none; }
+.tool-help-popover.open {
+  display: flex;
+  flex-direction: column;
+  animation: menuPop 0.14s ease-out;
+}
+.tool-help-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-alt);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.tool-help-header-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.tool-help-header-main .ui-icon { color: var(--accent); }
+.tool-help-header-main strong {
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.tool-help-close {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 6px;
+  font-size: 16px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.tool-help-close:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-hover);
+  border-color: var(--border);
+}
+.tool-help-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.tool-help-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.tool-help-section-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--muted);
+}
+.tool-help-summary {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.tool-help-steps {
+  list-style: none;
+  counter-reset: tool-help-step;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 0;
+  margin: 0;
+}
+.tool-help-steps li {
+  counter-increment: tool-help-step;
+  position: relative;
+  padding-left: 24px;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+.tool-help-steps li::before {
+  content: counter(tool-help-step);
+  position: absolute;
+  left: 0;
+  top: 1px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+.tool-help-tip {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.tool-help-tip strong { color: var(--text); }
+
+.help-tool-note {
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  border: 1px solid rgba(59, 130, 246, 0.28);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.help-tool-note strong { color: var(--text); }
 
 /* ── Global Floating Toast Stack ── */
 .toast-stack {

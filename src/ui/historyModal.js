@@ -10,6 +10,7 @@ import {
   getAuthToken, refreshAuthToken, getSheetConfig, sheetsReadAll, sheetsReadTab, sheetsDeleteRows,
 } from "./sheetsIntegration.js";
 import { idbGet, idbSet, idbDelete, IDB_KEYS } from "../api/idbCache.js";
+import { isToolHelpOpen } from "./toolHelp.js";
 
 function fmt(n) { return "$" + (Number(n)||0).toFixed(2); }
 function esc(s) {
@@ -212,6 +213,7 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
   const resultsDiv      = document.getElementById("history-results");
   const countSpan       = document.getElementById("history-count");
   const openBtn         = document.getElementById("history-btn");
+  const closeBtn        = document.getElementById("close-history-btn");
   const closeFtrBtn     = document.getElementById("close-history-footer-btn");
   const sheetsPill      = document.getElementById("sheets-status-pill");
   const sheetsStatusDot = document.getElementById("sheets-status-dot");
@@ -621,9 +623,10 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
   }
 
   openBtn.addEventListener("click", open);
+  closeBtn?.addEventListener("click", close);
   closeFtrBtn.addEventListener("click", close);
   modal.addEventListener("click", e => { if (e.target === modal) close(); });
-  modal.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+  modal.addEventListener("keydown", e => { if (e.key === "Escape" && !isToolHelpOpen()) close(); });
 
   let _debounce = null;
   searchInput.addEventListener("input", () => {

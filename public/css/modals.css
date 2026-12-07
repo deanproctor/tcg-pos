@@ -918,7 +918,7 @@ pre.csv-preview {
 #displays-print-root { display: none; }
 
 @media print {
-  header, main, .modal-backdrop, #settings-pane, #settings-overlay, #card-preview {
+  header, main, .modal-backdrop, #settings-pane, #settings-overlay, #card-preview, #tool-help-popover {
     display: none !important;
   }
   body { background: #fff !important; color: #000 !important; height: auto !important; overflow: visible !important; }

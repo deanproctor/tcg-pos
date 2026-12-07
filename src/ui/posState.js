@@ -579,6 +579,7 @@ export const el = {
   helpBtn:              $("help-btn"),
   helpModal:            $("help-modal"),
   closeHelpBtn:         $("close-help-btn"),
+  toolHelpPopover:      $("tool-help-popover"),
 };
 
 /* ── Product-line resolution & dynamic metadata merging ─────────── */

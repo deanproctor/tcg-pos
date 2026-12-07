@@ -7,8 +7,10 @@
 import { fetchWithRetry } from "../api/httpHelpers.js";
 
 /* ── Google Sheets config & write-retry queue ──────────────────────── */
-const SHEET_ID_DEFAULT        = "135zI2id5QMKjwcY_UiB9h2D7AKC960VaaLRtihCmi9w";
-const SHEET_TAB_DEFAULT       = "In-Store Sales";
+const SHEET_ID_DEFAULT          = "135zI2id5QMKjwcY_UiB9h2D7AKC960VaaLRtihCmi9w";
+const SHEET_TAB_DEFAULT         = "In-Store Sales";
+const SHEET_ONLINE_TAB_DEFAULT  = "Online Sales";
+const SHEET_SUMMARY_TAB_DEFAULT = "Summary";
 export const SHEETS_RETRY_QUEUE_KEY = "posSheetsRetryQueue";
 const SHEET_COLS = [
   "Date", "Sale ID", "Card", "Set", "Set Name", "#",
@@ -17,44 +19,66 @@ const SHEET_COLS = [
 ];
 
 // Runtime-configurable — updated from settings via setSheetConfig()
-let _sheetId  = SHEET_ID_DEFAULT;
-let _sheetTab = SHEET_TAB_DEFAULT;
+let _sheetId       = SHEET_ID_DEFAULT;
+let _sheetTab      = SHEET_TAB_DEFAULT;
+let _onlineTab     = SHEET_ONLINE_TAB_DEFAULT;
+let _summaryTab    = SHEET_SUMMARY_TAB_DEFAULT;
 let _headerEnsured = false;
 const _numericSheetIdCache = new Map();
 let _flushPromise = null;
 
-function quoteSheetTab(tabName) {
+export function quoteSheetTab(tabName) {
   return `'${String(tabName || SHEET_TAB_DEFAULT).replace(/'/g, "''")}'`;
 }
 
-/** Load persisted Spreadsheet ID and tab name from chrome.storage.local (if set). */
+/** Load persisted Spreadsheet ID and tab names from chrome.storage.local (if set). */
 export async function loadSavedSheetConfig() {
   try {
     if (typeof chrome !== "undefined" && chrome?.storage?.local) {
-      const stored = await chrome.storage.local.get(["posSheetId", "posSheetTab"]);
+      const stored = await chrome.storage.local.get([
+        "posSheetId", "posSheetTab", "posSheetOnlineTab", "posSheetSummaryTab",
+      ]);
       let tab = stored?.posSheetTab;
       if (tab === "Sheet1") {
         tab = SHEET_TAB_DEFAULT;
         chrome.storage.local.set({ posSheetTab: SHEET_TAB_DEFAULT }).catch(() => {});
       }
-      if (stored?.posSheetId || tab) {
-        setSheetConfig(stored.posSheetId || _sheetId, tab || _sheetTab);
+      if (stored?.posSheetId || tab || stored?.posSheetOnlineTab || stored?.posSheetSummaryTab) {
+        setSheetConfig(stored.posSheetId || _sheetId, tab || _sheetTab, {
+          onlineTab:  stored.posSheetOnlineTab  || _onlineTab,
+          summaryTab: stored.posSheetSummaryTab || _summaryTab,
+        });
       }
     }
   } catch { /* storage unavailable */ }
   return getSheetConfig();
 }
 
-/** Update the spreadsheet ID and tab name at runtime (called from settings). */
-export function setSheetConfig(id, tab) {
+/** Update the spreadsheet ID and tab names at runtime (called from settings). */
+export function setSheetConfig(id, tab, { onlineTab, summaryTab } = {}) {
   _sheetId  = (id  || "").trim() || SHEET_ID_DEFAULT;
   _sheetTab = (tab || "").trim() || SHEET_TAB_DEFAULT;
+  if (onlineTab !== undefined) {
+    _onlineTab = String(onlineTab || "").trim() || SHEET_ONLINE_TAB_DEFAULT;
+  }
+  if (summaryTab !== undefined) {
+    _summaryTab = String(summaryTab || "").trim() || SHEET_SUMMARY_TAB_DEFAULT;
+  }
   _headerEnsured = false;
 }
 
-/** Return the current Sheets config (id, tab, and factory defaults). */
+/** Return the current Sheets config (id, tabs, and factory defaults). */
 export function getSheetConfig() {
-  return { id: _sheetId, tab: _sheetTab, defaultId: SHEET_ID_DEFAULT, defaultTab: SHEET_TAB_DEFAULT };
+  return {
+    id:               _sheetId,
+    tab:              _sheetTab,
+    onlineTab:        _onlineTab,
+    summaryTab:       _summaryTab,
+    defaultId:        SHEET_ID_DEFAULT,
+    defaultTab:       SHEET_TAB_DEFAULT,
+    defaultOnlineTab: SHEET_ONLINE_TAB_DEFAULT,
+    defaultSummaryTab: SHEET_SUMMARY_TAB_DEFAULT,
+  };
 }
 
 /** Obtain a Google OAuth token silently; throws if not yet authorized. */
@@ -168,7 +192,7 @@ export async function sheetsReadAll(token) {
  */
 export async function testSheetConnection(id, tab, token) {
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}`
-            + `?fields=properties.title,sheets.properties(sheetId,title)`;
+            + `?fields=properties.title,sheets.properties(sheetId,title,hidden)`;
   const resp = await fetchWithRetry(
     url,
     { headers: { "Authorization": `Bearer ${token}` } },
@@ -179,7 +203,11 @@ export async function testSheetConnection(id, tab, token) {
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   const data = await resp.json();
   const sheets = data.sheets || [];
-  const tabs = sheets.map(s => s.properties?.title || "");
+  const tabs = sheets.map(s => s.properties?.title || "").filter(Boolean);
+  const visibleTabs = sheets
+    .filter(s => !s.properties?.hidden)
+    .map(s => s.properties?.title || "")
+    .filter(Boolean);
   const targetTab = tab || SHEET_TAB_DEFAULT;
   const matched = sheets.find(s => s.properties?.title === targetTab);
   if (matched?.properties?.sheetId != null) {
@@ -188,7 +216,18 @@ export async function testSheetConnection(id, tab, token) {
   return {
     title:    data.properties?.title || "Untitled",
     tabs,
+    visibleTabs,
     tabFound: tabs.includes(targetTab),
+  };
+}
+
+/** Fetches the spreadsheet title and all visible tab names. */
+export async function fetchVisibleSheetTabs(id, token) {
+  const info = await testSheetConnection(id || _sheetId, _sheetTab, token);
+  return {
+    title:       info.title,
+    visibleTabs: info.visibleTabs,
+    tabs:        info.tabs,
   };
 }
 

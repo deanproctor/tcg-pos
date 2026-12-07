@@ -5,7 +5,10 @@
 import { runDeductionPipeline } from "../api/pricingApi.js";
 import { deleteScanBatch } from "../api/qlApi.js";
 import { appendSaleToSheets } from "./sheetsIntegration.js";
-import { app, state, el, hooks, markSessionExpired, trapFocus, fmt, esc } from "./posState.js";
+import {
+  app, state, el, hooks, markSessionExpired,
+  trapFocus, focusManualSearch, showToast, fmt, esc,
+} from "./posState.js";
 import { resolvePrice, computeCartTotals, applyOptimisticInventoryDeduction } from "./pricing.js";
 import { renderCart, updateTotals } from "./cart.js";
 import { getCartOrderConflicts } from "./orderConflicts.js";
@@ -14,8 +17,19 @@ let _checkoutTrapCleanup  = null;
 let _saleRecordedForModal = false;
 let _checkoutSucceeded    = false;
 let _postCheckoutInvTimer = null;
+let _autoCloseTimer       = null;
 
-export function showConfirmModal(bodyHtml, { title = "Confirm Sale", proceedLabel = "Complete Sale" } = {}) {
+function cancelAutoCloseTimer() {
+  if (_autoCloseTimer) {
+    clearTimeout(_autoCloseTimer);
+    _autoCloseTimer = null;
+  }
+}
+
+export function showConfirmModal(
+  bodyHtml,
+  { title = "Confirm Sale", proceedLabel = "Complete Sale", danger = false, focusCancel = false } = {}
+) {
   return new Promise(resolve => {
     document.getElementById("confirm-modal-body").innerHTML    = bodyHtml;
     document.getElementById("confirm-modal-title").textContent = title;
@@ -23,8 +37,10 @@ export function showConfirmModal(bodyHtml, { title = "Confirm Sale", proceedLabe
     const proceedBtn = el.confirmProceedBtn;
     const cancelBtn  = el.confirmCancelBtn;
     proceedBtn.textContent = proceedLabel;
+    proceedBtn.className   = danger ? "btn-danger-solid" : "btn-primary";
     backdrop.classList.add("open");
     const trapCleanup = trapFocus(backdrop);
+    (focusCancel ? cancelBtn : proceedBtn)?.focus();
 
     function cleanup(result) {
       backdrop.classList.remove("open");
@@ -80,10 +96,16 @@ export function recordSaleAndClearCart() {
   if (!window.__POS_TEST_MODE) {
     appendSaleToSheets(record).then(result => {
       if (result?.noAuth || result?.needsReauth) {
-        el.scannerStatus.textContent = "Transaction complete. \u26a0 Google Sheets needs re-authorization (sale queued for retry).";
+        showToast("Google Sheets needs re-authorization (sale queued for retry).", {
+          variant:    "warn",
+          durationMs: 6500,
+        });
         hooks.markSheetsDisconnected("Google Sheets authorization expired — re-authorize to record sales.");
       } else if (result?.queued) {
-        el.scannerStatus.textContent = "Transaction complete. Sale queued for automatic Google Sheets retry.";
+        showToast("Sale queued for automatic Google Sheets retry.", {
+          variant:    "warn",
+          durationMs: 4500,
+        });
       }
     }).catch(err => console.warn("[POS] Sheets write error:", err));
   }
@@ -107,7 +129,7 @@ function schedulePostCheckoutInventoryRefresh() {
 export async function runCheckoutPipeline() {
   if (app.isCheckingOut || !state.cart.length) return;
   if (!app.sessionOk) {
-    el.scannerStatus.textContent = "Seller Portal session expired — sign in to continue.";
+    showToast("Seller Portal session expired — sign in to continue.", { variant: "error", durationMs: 5000 });
     markSessionExpired();
     return;
   }
@@ -154,10 +176,12 @@ export async function runCheckoutPipeline() {
       : "";
 
     const confirmed = await showConfirmModal(
-      conflictWarningHtml + confirmMsg.replace(/\n\n/g, "<br><br>").replace(/\n/g, "<br>")
+      conflictWarningHtml + confirmMsg.replace(/\n\n/g, "<br><br>").replace(/\n/g, "<br>"),
+      { focusCancel: orderConflicts.length > 0 }
     );
     if (!confirmed) return;
 
+    cancelAutoCloseTimer();
     _saleRecordedForModal = false;
     _checkoutSucceeded    = false;
     el.checkoutModal.classList.add("open");
@@ -241,6 +265,27 @@ export async function runCheckoutPipeline() {
             ? `Staged successfully${clampNote} — open TCGplayer Pricing Manager and click Move to Live to finish.`
             : `Sale complete & recorded${clampNote}. Live listings updated.`)
         : "Sale complete & recorded. No live listing changes needed.";
+      hooks.rerenderSearchTray?.();
+
+      const isCleanSuccess = !window.__POS_TEST_MODE && !moveToLiveFailed && clamped.length === 0;
+      if (isCleanSuccess) {
+        el.finishCheckoutBtn.textContent = "Done";
+        const toastSummary = deductItems.length > 0
+          ? `✓ Sale recorded · ${fmt(grand)} · ${deductItems.length} SKU${deductItems.length === 1 ? "" : "s"} deducted`
+          : `✓ Sale recorded · ${fmt(grand)}`;
+        _autoCloseTimer = setTimeout(() => {
+          _autoCloseTimer = null;
+          if (!el.checkoutModal.classList.contains("open")) return;
+          finishAndClear({ silentToast: true });
+          showToast(toastSummary, {
+            variant:     "success",
+            durationMs:  4200,
+            actionLabel: app.lastCsv ? "Copy CSV" : "",
+            onAction:    app.lastCsv ? copyCsvToClipboard : null,
+          });
+          focusManualSearch();
+        }, 1400);
+      }
     } catch (err) {
       _checkoutSucceeded = false;
       for (const stepEl of [el.step1, el.step2, el.step3, el.step4]) {
@@ -263,7 +308,8 @@ export async function runCheckoutPipeline() {
   }
 }
 
-export function finishAndClear() {
+export function finishAndClear({ silentToast = false } = {}) {
+  cancelAutoCloseTimer();
   if (_checkoutSucceeded && !_saleRecordedForModal && state.cart.length) {
     recordSaleAndClearCart();
   }
@@ -272,9 +318,13 @@ export function finishAndClear() {
   _checkoutSucceeded    = false;
   if (_checkoutTrapCleanup) { _checkoutTrapCleanup(); _checkoutTrapCleanup = null; }
   el.checkoutModal.classList.remove("open");
-  el.scannerStatus.textContent = wasSuccess
-    ? "Transaction complete. Cart cleared."
-    : "Checkout cancelled after error. Cart preserved.";
+  if (!silentToast) {
+    showToast(
+      wasSuccess ? "Transaction complete. Cart cleared." : "Checkout cancelled after error. Cart preserved.",
+      { variant: wasSuccess ? "success" : "warn", durationMs: 2800 }
+    );
+  }
+  if (wasSuccess) focusManualSearch();
 }
 
 function copyCsvToClipboard() {
@@ -289,6 +339,7 @@ function copyCsvToClipboard() {
 
 export function initCheckoutEvents() {
   document.getElementById("csv-disclosure")?.addEventListener("click", () => {
+    cancelAutoCloseTimer();
     const pre  = el.csvPreview;
     const disc = document.getElementById("csv-disclosure");
     const open = pre.style.display !== "none";
@@ -302,19 +353,24 @@ export function initCheckoutEvents() {
     const total = state.cart.reduce((s, r) => s + r.qty, 0);
     const ok = await showConfirmModal(
       `<span style="white-space:nowrap">Clear all <strong>${total}</strong> item(s) from the cart?</span><br><small style="color:var(--muted)">This cannot be undone.</small>`,
-      { title: "Clear Cart", proceedLabel: "Clear Cart" }
+      { title: "Clear Cart", proceedLabel: "Clear Cart", danger: true, focusCancel: true }
     );
     if (!ok) return;
     state.cart = [];
     app.priceCache.clear();
     chrome.storage.session.remove("posCart").catch(() => {});
     renderCart();
+    hooks.rerenderSearchTray?.();
   });
 
   el.checkoutBtn.addEventListener("click", runCheckoutPipeline);
-  el.copyCsvBtn.addEventListener("click", copyCsvToClipboard);
-  el.finishCheckoutBtn.addEventListener("click", finishAndClear);
+  el.copyCsvBtn.addEventListener("click", () => {
+    cancelAutoCloseTimer();
+    copyCsvToClipboard();
+  });
+  el.finishCheckoutBtn.addEventListener("click", () => finishAndClear());
   el.closeCheckoutX.addEventListener("click", () => {
+    cancelAutoCloseTimer();
     if (_checkoutTrapCleanup) { _checkoutTrapCleanup(); _checkoutTrapCleanup = null; }
     el.checkoutModal.classList.remove("open");
   });

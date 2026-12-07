@@ -95,6 +95,7 @@ export async function checkSheetsConnection() {
       app.settingsCfg.posSheetTab,
       token
     );
+    hooks.onSheetsTabsLoaded?.(app.settingsCfg.posSheetId, info.visibleTabs || info.tabs || []);
     if (!info.tabFound) {
       app.sheetsOk = false;
       if (el.gateSheetsMsg) {

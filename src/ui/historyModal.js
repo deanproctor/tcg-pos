@@ -7,9 +7,8 @@
  */
 
 import {
-  getAuthToken, refreshAuthToken, sheetsReadAll, sheetsReadTab, sheetsDeleteRows,
+  getAuthToken, refreshAuthToken, getSheetConfig, sheetsReadAll, sheetsReadTab, sheetsDeleteRows,
 } from "./sheetsIntegration.js";
-import { ONLINE_SALES_TAB } from "./sheetsAnalytics.js";
 import { idbGet, idbSet, idbDelete, IDB_KEYS } from "../api/idbCache.js";
 
 function fmt(n) { return "$" + (Number(n)||0).toFixed(2); }
@@ -548,7 +547,7 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
     try {
       [inStoreRows, onlineRows] = await Promise.all([
         sheetsReadAll(token),
-        sheetsReadTab(ONLINE_SALES_TAB, token, { allowMissing: true }),
+        sheetsReadTab(getSheetConfig().onlineTab, token, { allowMissing: true }),
       ]);
     } catch (err) {
       setSheetsStatus("error");

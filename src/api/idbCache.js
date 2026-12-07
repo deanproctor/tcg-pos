@@ -10,9 +10,12 @@ const DB_VERSION = 1;
 const STORE_NAME = "kv";
 
 export const IDB_KEYS = {
-  INVENTORY_CSV: "inventoryCsvSnapshot",
-  HISTORY_CACHE: "salesHistorySnapshot",
-  SCRYFALL_SETS: "scryfallSetsSnapshot",
+  INVENTORY_CSV:   "inventoryCsvSnapshot",
+  HISTORY_CACHE:   "salesHistorySnapshot",
+  SCRYFALL_SETS:   "scryfallSetsSnapshot",
+  MTG_CARD_META:   "mtgCardMetaSnapshot",
+  PRICE_BASELINE:  "priceBaselineSnapshot",
+  BANLIST_CHANGES: "banlistChangesSnapshot",
 };
 
 let _dbPromise = null;

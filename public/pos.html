@@ -24,22 +24,38 @@
       <span>💲</span>
       <span>Price Check</span>
     </button>
-    <button id="reprice-btn" class="pill" title="Preview and apply automated inventory repricing rules (Alt+R)">
-      <span>🏷️</span>
-      <span>Reprice</span>
+    <button id="toggle-scanner-btn" class="pill" title="Toggle webcam scanner sidebar (Alt+S)" aria-expanded="false" aria-controls="scanner-sidebar">
+      <span>📷</span>
+      <span id="toggle-scanner-text">Scanner</span>
     </button>
     <button id="orders-pill" class="pill" title="View unshipped online TCGplayer orders (Alt+O)">
       <span>📦</span>
       <span id="orders-pill-text">Online Orders</span>
     </button>
-    <button id="toggle-scanner-btn" class="pill" title="Toggle webcam scanner sidebar (Alt+S)" aria-expanded="false" aria-controls="scanner-sidebar">
-      <span>📷</span>
-      <span id="toggle-scanner-text">Scanner</span>
+    <button id="alerts-pill" class="pill" title="Price-Spike &amp; Banlist Alerts (Alt+A)">
+      <span>⚡</span>
+      <span id="alerts-pill-text">Alerts</span>
     </button>
-    <button id="history-btn" class="pill" title="Search past sales (Alt+H)">
-      <span class="dot-blue"></span>
-      <span>Sales History</span>
-    </button>
+    <div id="tools-menu-wrap" class="tools-menu-wrap">
+      <button type="button" id="tools-menu-btn" class="pill" aria-haspopup="menu" aria-expanded="false" aria-controls="tools-menu-popover">
+        <span>🧰</span>
+        <span>Tools ▾</span>
+      </button>
+      <div id="tools-menu-popover" class="tools-menu-popover" role="menu" aria-label="Store tools">
+        <button type="button" id="reprice-btn" class="tools-menu-item" role="menuitem" title="Preview and apply automated inventory repricing rules (Alt+R)">
+          <span>🏷️ Reprice Inventory</span>
+          <kbd class="help-kbd">Alt+R</kbd>
+        </button>
+        <button type="button" id="displays-btn" class="tools-menu-item" role="menuitem" title="Card Displays — sorted most expensive to least expensive (Alt+D)">
+          <span>🃏 Card Displays</span>
+          <kbd class="help-kbd">Alt+D</kbd>
+        </button>
+        <button type="button" id="history-btn" class="tools-menu-item" role="menuitem" title="Search past sales (Alt+H)">
+          <span>🧾 Sales History</span>
+          <kbd class="help-kbd">Alt+H</kbd>
+        </button>
+      </div>
+    </div>
     <button id="help-btn" class="btn-settings" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
     <button id="settings-btn" class="btn-settings" title="Settings (Alt+,)" aria-label="Open settings" aria-expanded="false" aria-controls="settings-pane">⚙</button>
   </div>
@@ -112,7 +128,7 @@
   </section>
 
   <!-- Right: Cart & Manual Search -->
-  <section class="cart-col">
+  <section id="cart-col" class="cart-col cart-empty">
     <div class="cart-toolbar">
       <div class="cart-toolbar-left">
         <div class="section-title"><span>Active Checkout Cart</span></div>
@@ -124,12 +140,18 @@
           <button type="button" class="pl-quick-tab" data-plid="89" title="Riftbound (Alt+4)">RFT</button>
         </div>
       </div>
-      <div id="inventory-status" class="inventory-status">Inventory loading…</div>
+      <button type="button" id="inventory-status" class="inventory-status-btn" title="Click to reload live TCGplayer inventory">Inventory loading…</button>
     </div>
+
+    <div id="held-carts-bar" class="held-carts-bar" style="display:none" aria-label="Held carts"></div>
 
     <!-- Manual Add Bar -->
     <div class="manual-bar">
       <form id="manual-add-form" class="manual-form-grid">
+        <div class="field" id="manual-name-wrap">
+          <label for="manual-name">Card Name</label>
+          <input id="manual-name" type="text" placeholder="Card name or query (/ to focus)" />
+        </div>
         <div class="field" id="manual-set-wrap">
           <label for="manual-set">Set Code</label>
           <input id="manual-set" type="text" placeholder="Set" maxlength="24" />
@@ -137,10 +159,6 @@
         <div class="field" id="manual-num-wrap">
           <label for="manual-num">Card #</label>
           <input id="manual-num" type="text" placeholder="0046" />
-        </div>
-        <div class="field" id="manual-name-wrap">
-          <label for="manual-name">Card Name</label>
-          <input id="manual-name" type="text" placeholder="Optional (/ to focus)" />
         </div>
         <div id="manual-foil-wrap" class="field">
           <label for="manual-foil">Printing</label>
@@ -163,13 +181,14 @@
 
       <div class="manual-meta-row">
         <div id="chip-container" class="chips"></div>
-        <div id="manual-status" class="status-line">Enter Set+# or Name and press Enter.</div>
+        <div id="manual-status" class="status-line">Enter Card Name or Set+# and press Enter.</div>
       </div>
 
       <div id="manual-results-tray" class="manual-results-tray">
         <div class="tray-header">
           <span id="tray-title">Multiple matches — click to add</span>
-          <span class="tray-hint">Shift+Click keeps tray open · Esc hides</span>
+          <span class="tray-hint">Shift+Click or Pin keeps tray open · Esc hides</span>
+          <button type="button" id="pin-tray-btn" class="btn-sm btn-pin-tray" aria-pressed="false" title="Keep search results open after adding cards">📌 Pin</button>
           <select id="tray-sort" title="Sort results">
             <option value="stock">In Stock ↑</option>
             <option value="price-asc">Price ↑</option>
@@ -180,12 +199,26 @@
           <button type="button" id="close-tray-btn" class="btn-sm" title="Clear search fields and hide results">Clear</button>
         </div>
         <div id="manual-results-grid" class="results-grid"></div>
+        <div id="tray-footer" class="tray-footer" style="display:none">
+          <button type="button" id="tray-load-more-btn" class="btn-sm tray-load-more-btn">Load more results</button>
+        </div>
       </div>
     </div>
 
     <div id="drawer-resize-handle" class="drawer-resize-handle"
          title="Drag to resize · double-click to reset"
          role="separator" aria-label="Search panel resize handle"></div>
+
+    <div id="cart-col-headers" class="cart-col-headers" style="display:none" aria-hidden="true">
+      <span></span>
+      <span>Card</span>
+      <span>Condition</span>
+      <span>Printing</span>
+      <span style="text-align:center">Qty</span>
+      <span style="text-align:right">Unit</span>
+      <span style="text-align:right">Total</span>
+      <span></span>
+    </div>
 
     <div id="cart-list" class="cart-list"></div>
 
@@ -221,6 +254,7 @@
         </div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;">
+        <button id="hold-cart-btn" class="btn-sm" style="display:none" title="Park this cart and serve the next customer">⏸ Hold Cart</button>
         <button id="clear-cart-btn" class="btn-sm btn-danger" style="display:none" title="Clear all items from cart (Alt+Backspace)">Clear Cart</button>
         <button id="checkout-btn" class="btn-success" style="padding:12px 20px;font-size:14px;" title="Complete Sale &amp; Deduct Inventory (Ctrl+Enter)" disabled>
           Complete Sale &amp; Deduct Inventory
@@ -347,10 +381,16 @@
 <div id="price-check-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="price-check-title">
   <div class="modal" style="max-width:960px">
     <div class="modal-header">
-      <div style="display:flex;align-items:center;gap:8px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <strong id="price-check-title">Quick Price Check</strong>
-        <span id="pc-pl-badge" class="pl-badge">MTG</span>
-        <span style="font-size:12px;color:var(--muted)">Inspect Market, Listed &amp; Stock without touching the cart</span>
+        <span id="pc-pl-badge" class="pl-badge" style="display:none">MTG</span>
+        <div class="pl-quick-tabs" id="pc-pl-tabs" role="tablist" aria-label="Price check game filter">
+          <button type="button" class="pl-quick-tab active" data-pc-plid="0">All</button>
+          <button type="button" class="pl-quick-tab" data-pc-plid="1">MTG</button>
+          <button type="button" class="pl-quick-tab" data-pc-plid="3">PKM</button>
+          <button type="button" class="pl-quick-tab" data-pc-plid="4">ONE</button>
+          <button type="button" class="pl-quick-tab" data-pc-plid="89">RFT</button>
+        </div>
       </div>
       <button id="close-price-check-btn" class="btn-sm">Close (Esc)</button>
     </div>
@@ -470,6 +510,12 @@
     <div class="modal-body">
       <div class="orders-toolbar">
         <button type="button" id="orders-refresh-btn" class="btn-primary btn-sm">Refresh Live Orders</button>
+        <select id="orders-sort-select" aria-label="Sort online order items" style="width:auto">
+          <option value="order">Sort: By Order</option>
+          <option value="pullsheet">Sort: Pull Sheet (Set → #)</option>
+        </select>
+        <span id="orders-pulled-count" class="orders-pulled-count"></span>
+        <button type="button" id="orders-reset-checks-btn" class="btn-sm" style="margin-left:auto">Reset Checks</button>
       </div>
       <div id="orders-modal-status" class="status-line">Checking unshipped Seller Portal orders…</div>
       <div id="orders-modal-list" style="max-height:48vh;overflow-y:auto">
@@ -540,6 +586,14 @@
         <div class="help-row">
           <span>Toggle Automated Repricing modal</span>
           <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">R</kbd></span>
+        </div>
+        <div class="help-row">
+          <span>Toggle Card Displays</span>
+          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">D</kbd></span>
+        </div>
+        <div class="help-row">
+          <span>Toggle Price-Spike &amp; Banlist Alerts</span>
+          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">A</kbd></span>
         </div>
         <div class="help-row">
           <span>Toggle Online Orders modal</span>
@@ -672,6 +726,167 @@
   </div>
 </div>
 
+<!-- ── Price-Spike & Banlist Alerts Modal (Alt+A) ──────────────── -->
+<div id="alerts-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="alerts-modal-title">
+  <div class="modal" style="max-width:1060px">
+    <div class="modal-header">
+      <div style="display:flex;align-items:center;gap:10px">
+        <strong id="alerts-modal-title">Price-Spike &amp; Banlist Alerts</strong>
+        <button type="button" id="alerts-edit-settings-btn" class="btn-sm">Alert Rules ⚙</button>
+      </div>
+      <button type="button" id="close-alerts-btn" class="btn-sm">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <div id="alerts-kpis" class="reprice-kpis"></div>
+
+      <div class="sa-tabs" role="tablist">
+        <button type="button" id="alerts-tab-spikes" class="sa-tab active" role="tab" aria-selected="true">Price Spikes &amp; Buyouts</button>
+        <button type="button" id="alerts-tab-banlist" class="sa-tab" role="tab" aria-selected="false">Banlist &amp; Watchlist</button>
+      </div>
+
+      <!-- Tab 1: Price Spikes & Buyout Risks -->
+      <div id="alerts-spikes-panel" class="alerts-panel active">
+        <div class="alerts-toolbar">
+          <input id="alerts-spike-search" type="text" placeholder="Filter by card name, set, #, or SKU…" style="flex:1;min-width:180px" />
+          <select id="alerts-spike-game" aria-label="Filter spikes by game" style="width:auto">
+            <option value="all">All Games</option>
+          </select>
+          <select id="alerts-spike-signal" aria-label="Filter by alert signal" style="width:auto">
+            <option value="all">All Signals</option>
+            <option value="underpriced">Underpriced vs Market</option>
+            <option value="buyout">Buyout Risk (Low &gt; Market)</option>
+            <option value="market_spike">Market Jump vs Baseline</option>
+          </select>
+          <label class="alerts-check-label">
+            <input id="alerts-show-dismissed" type="checkbox" />
+            <span>Show dismissed</span>
+          </label>
+          <button type="button" id="alerts-reset-baseline-btn" class="btn-sm" title="Snapshot current Market Prices as the new baseline">Reset Baseline</button>
+        </div>
+        <div id="alerts-status" class="status-line">Evaluating inventory prices…</div>
+        <div id="alerts-error" class="error-box"></div>
+        <div id="alerts-spikes-table" class="reprice-table-wrap">
+          <div class="history-empty">No price-spike alerts detected.</div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Banlist & Custom Watchlist -->
+      <div id="alerts-banlist-panel" class="alerts-panel" style="display:none">
+        <div class="alerts-toolbar">
+          <input id="alerts-ban-search" type="text" placeholder="Filter by card name, set, format, or tag…" style="flex:1;min-width:180px" />
+          <select id="alerts-ban-format" aria-label="Filter MTG format" style="width:auto">
+            <option value="all">All Formats</option>
+            <option value="standard">Standard</option>
+            <option value="pioneer">Pioneer</option>
+            <option value="modern">Modern</option>
+            <option value="legacy">Legacy</option>
+            <option value="vintage">Vintage</option>
+            <option value="commander">Commander</option>
+            <option value="pauper">Pauper</option>
+          </select>
+          <label class="alerts-check-label">
+            <input id="alerts-ban-recent-only" type="checkbox" />
+            <span>Recent changes only</span>
+          </label>
+          <button type="button" id="alerts-sync-banlist-btn" class="btn-primary btn-sm">Check MTG Banlist (Scryfall)</button>
+        </div>
+
+        <form id="alerts-watchlist-form" class="alerts-watchlist-form">
+          <input id="alerts-watch-name" type="text" placeholder="Add card to watchlist (any game)…" style="flex:1.5;min-width:160px" />
+          <select id="alerts-watch-game" aria-label="Watchlist game" style="width:auto">
+            <option value="all">All Games</option>
+            <option value="magic">MTG</option>
+            <option value="pokemon">PKM</option>
+            <option value="one piece card game">ONE</option>
+            <option value="riftbound">RFT</option>
+          </select>
+          <select id="alerts-watch-tag" aria-label="Watchlist tag" style="width:auto">
+            <option value="Banned">Banned</option>
+            <option value="Unbanned">Unbanned</option>
+            <option value="Watch">Watch</option>
+            <option value="Spike">Spike</option>
+          </select>
+          <input id="alerts-watch-note" type="text" placeholder="Note (optional)" style="flex:1;min-width:110px" />
+          <button type="submit" id="alerts-watch-add-btn" class="btn-sm">Add</button>
+        </form>
+        <div id="alerts-watchlist-chips" class="alerts-watchlist-chips"></div>
+
+        <div id="alerts-ban-status" class="status-line">Check Scryfall MTG legalities or add custom card watch rules.</div>
+        <div id="alerts-ban-error" class="error-box"></div>
+        <div id="alerts-banlist-table" class="reprice-table-wrap">
+          <div class="history-empty">No banlist or watchlist matches found in current stock.</div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" id="alerts-export-btn" disabled>Export CSV</button>
+      <button type="button" id="alerts-reprice-selected-btn" class="btn-success" disabled>Reprice Selected to Suggested</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Card Displays Modal (Alt+D) ───────────────────────────────── -->
+<div id="displays-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="displays-modal-title">
+  <div class="modal" style="max-width:1120px">
+    <div class="modal-header">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <strong id="displays-modal-title">Card Displays</strong>
+        <span id="displays-summary-chip" class="reprice-cfg-chip">0 SKUs</span>
+      </div>
+      <button type="button" id="close-displays-btn" class="btn-sm">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <div id="displays-pl-tabs" class="displays-pl-tabs" role="tablist" aria-label="Display product lines"></div>
+
+      <!-- Magic-specific color breakdown controls -->
+      <div id="displays-mtg-bar" class="displays-mtg-bar" style="display:none">
+        <div id="displays-color-pills" class="displays-color-pills" role="tablist" aria-label="Magic color filter"></div>
+        <div class="displays-mtg-actions">
+          <select id="displays-color-mode" aria-label="Magic color classification" style="width:auto">
+            <option value="color">Card Color</option>
+            <option value="identity">Color Identity</option>
+          </select>
+          <button type="button" id="displays-sync-colors-btn" class="btn-sm">Sync MTG Colors</button>
+        </div>
+      </div>
+
+      <!-- Search, sort & min-price filter toolbar -->
+      <div class="displays-toolbar">
+        <input id="displays-search" type="text" placeholder="Filter by card name, set, #, or SKU…" style="flex:1;min-width:170px" />
+        <select id="displays-sort" aria-label="Sort price field" style="width:auto">
+          <option value="listed">Listed Price ↓</option>
+          <option value="market">Market Price ↓</option>
+        </select>
+        <div id="displays-min-presets" class="displays-min-presets" role="group" aria-label="Minimum price presets">
+          <button type="button" class="btn-sm active" data-min="0">All</button>
+          <button type="button" class="btn-sm" data-min="5">$5+</button>
+          <button type="button" class="btn-sm" data-min="10">$10+</button>
+          <button type="button" class="btn-sm" data-min="20">$20+</button>
+          <button type="button" class="btn-sm" data-min="50">$50+</button>
+        </div>
+        <label class="displays-min-input-wrap">
+          <span>Min $</span>
+          <input id="displays-min-price" type="number" min="0" step="1" value="0" style="width:68px;text-align:right" />
+        </label>
+        <label class="alerts-check-label">
+          <input id="displays-exclude-sealed" type="checkbox" checked />
+          <span>Exclude sealed</span>
+        </label>
+      </div>
+
+      <div id="displays-status" class="status-line">Ordered most expensive to least expensive in live inventory.</div>
+      <div id="displays-error" class="error-box"></div>
+      <div id="displays-content" class="displays-content">
+        <div class="history-empty">Load inventory to inspect card display lists.</div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" id="displays-print-btn" disabled>Print List</button>
+      <button type="button" id="displays-export-btn" class="btn-primary" disabled>Export CSV</button>
+    </div>
+  </div>
+</div>
+
 <!-- ── Blocking Connection Gate Modal (shown only when disconnected) ── -->
 <div id="connection-gate-modal" class="modal-backdrop gate-backdrop" role="dialog" aria-modal="true" aria-labelledby="connection-gate-title">
   <div class="modal" style="max-width:540px">
@@ -736,6 +951,7 @@
       <button type="button" class="settings-nav-btn active" data-settings-tab="general" role="tab" aria-selected="true"><span>⚙️</span> General</button>
       <button type="button" class="settings-nav-btn" data-settings-tab="inventory" role="tab" aria-selected="false"><span>📦</span> Inventory</button>
       <button type="button" class="settings-nav-btn" data-settings-tab="repricing" role="tab" aria-selected="false"><span>🏷️</span> Repricing</button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="alerts" role="tab" aria-selected="false"><span>🔔</span> Alerts</button>
       <button type="button" class="settings-nav-btn" data-settings-tab="pricing" role="tab" aria-selected="false"><span>💲</span> Foil Multipliers</button>
       <button type="button" class="settings-nav-btn" data-settings-tab="sheets" role="tab" aria-selected="false"><span>📊</span> Google Sheets</button>
     </nav>
@@ -917,6 +1133,44 @@
         </div>
       </section>
 
+      <!-- ── Panel 4: Price-Spike & Banlist Alerts ────────────────── -->
+      <section class="settings-section-panel" data-settings-panel="alerts">
+        <div class="settings-card">
+          <div class="settings-section-label">Price-Spike &amp; Buyout Thresholds</div>
+          <p class="settings-panel-desc">
+            Flags in-stock cards whose Market Price or TCG Low jumped well above your listed price or last baseline snapshot.
+          </p>
+          <div class="settings-row">
+            <label for="settings-alert-min-market">Min market price ($)</label>
+            <input id="settings-alert-min-market" type="number" min="0.25" max="1000" step="0.25"
+                   class="settings-num-input" placeholder="3.00" />
+          </div>
+          <div class="settings-row">
+            <label for="settings-alert-spike-pct">Min spike (%)</label>
+            <input id="settings-alert-spike-pct" type="number" min="5" max="500" step="5"
+                   class="settings-num-input" placeholder="35" />
+          </div>
+          <div class="settings-row">
+            <label for="settings-alert-spike-dollars">Min spike ($)</label>
+            <input id="settings-alert-spike-dollars" type="number" min="0.25" max="500" step="0.25"
+                   class="settings-num-input" placeholder="2.00" />
+          </div>
+          <div class="settings-row">
+            <label for="settings-alert-buyout-ratio">Buyout ratio (Low / Market)</label>
+            <input id="settings-alert-buyout-ratio" type="number" min="1.1" max="10" step="0.05"
+                   class="settings-num-input" placeholder="1.50" />
+          </div>
+          <div class="settings-row">
+            <label for="settings-alert-skip-sealed">Skip sealed (Unopened) products</label>
+            <input id="settings-alert-skip-sealed" type="checkbox" checked />
+          </div>
+          <div class="settings-row settings-row--actions" style="margin-top:10px;justify-content:space-between">
+            <button type="button" id="settings-alert-open-btn" class="btn-primary btn-sm">Open Alerts…</button>
+            <button type="button" id="settings-alert-reset" class="btn-sm">Reset Defaults</button>
+          </div>
+        </div>
+      </section>
+
       <!-- ── Panel 4: Foil Multipliers ─────────────────────────────── -->
       <section class="settings-section-panel" data-settings-panel="pricing">
         <div class="settings-card">
@@ -937,13 +1191,21 @@
             <input id="settings-sheet-id" type="text" class="settings-input"
                    placeholder="spreadsheet ID" autocomplete="off" spellcheck="false" />
           </div>
-          <div class="settings-row settings-row--stacked" style="margin-top:6px">
-            <label for="settings-sheet-tab">Tab name</label>
-            <input id="settings-sheet-tab" type="text" class="settings-input"
-                   placeholder="In-Store Sales" autocomplete="off" />
+          <div class="settings-row" style="margin-top:6px">
+            <label for="settings-sheet-tab">In-Store Sales tab</label>
+            <select id="settings-sheet-tab" class="settings-select settings-select--wide"></select>
+          </div>
+          <div class="settings-row">
+            <label for="settings-sheet-online-tab">Online Sales tab</label>
+            <select id="settings-sheet-online-tab" class="settings-select settings-select--wide"></select>
+          </div>
+          <div class="settings-row">
+            <label for="settings-sheet-summary-tab">Summary tab</label>
+            <select id="settings-sheet-summary-tab" class="settings-select settings-select--wide"></select>
           </div>
           <div class="settings-row settings-row--actions" style="margin-top:8px">
-            <button id="settings-test-sheets" class="btn-sm">Test Connection</button>
+            <button id="settings-test-sheets" type="button" class="btn-sm">Test Connection</button>
+            <button id="settings-refresh-tabs" type="button" class="btn-sm" title="Reload visible tab names from Google Sheets">Refresh Tabs</button>
             <span id="settings-sheets-status" class="settings-status"></span>
           </div>
           <div class="settings-row settings-row--actions" style="margin-top:6px">
@@ -952,7 +1214,7 @@
             <span id="settings-online-sheets-status" class="settings-status"></span>
           </div>
           <p class="settings-panel-desc" style="margin-top:4px;margin-bottom:0">
-            Appends new TCGplayer online orders to the <strong>Online Sales</strong> tab (deduplicated by Order #) and refreshes KPI formulas &amp; 3 velocity charts in the <strong>Summary</strong> tab without touching In-Store Sales. Use <strong>Backfill 2 Years</strong> for historical orders (<code>LastTwoYears</code>).
+            Appends new TCGplayer online orders to the assigned <strong>Online Sales</strong> tab (deduplicated by Order #) and refreshes KPI formulas &amp; 3 velocity charts in the assigned <strong>Summary</strong> tab without touching In-Store Sales. Use <strong>Backfill 2 Years</strong> for historical orders (<code>LastTwoYears</code>).
           </p>
         </div>
       </section>
@@ -964,5 +1226,7 @@
 <!-- ── Script ────────────────────────────────────────────────────── -->
 <script type="module" src="../src/ui/pos.js"></script>
 <div id="card-preview"><img id="card-preview-img" alt="" /></div>
+<div id="displays-print-root" aria-hidden="true"></div>
+<div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
 </body>
 </html>

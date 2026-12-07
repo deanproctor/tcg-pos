@@ -15,11 +15,35 @@ import {
 } from "./posState.js";
 import { resolvePrice } from "./pricing.js";
 
-const POLL_INTERVAL_MS  = 5 * 60 * 1000; // 5 minutes
+const POLL_INTERVAL_MS    = 5 * 60 * 1000; // 5 minutes
+const PULLED_STORAGE_KEY  = "posPulledOrderItems";
 
-let _pollTimer          = null;
-let _syncInFlight       = false;
-let _modalTrapCleanup   = null;
+let _pollTimer            = null;
+let _syncInFlight         = false;
+let _modalTrapCleanup     = null;
+let _pulledOrderKeys      = new Set();
+let _pulledLoaded         = false;
+
+function orderItemPullKey(it) {
+  return `${it.orderNumber || ""}|${it.skuId || 0}|${(it.cardName || it.rawProductName || "").toLowerCase()}`;
+}
+
+async function ensurePulledKeysLoaded() {
+  if (_pulledLoaded) return;
+  _pulledLoaded = true;
+  try {
+    const saved = await chrome.storage.session.get(PULLED_STORAGE_KEY);
+    if (Array.isArray(saved?.[PULLED_STORAGE_KEY])) {
+      _pulledOrderKeys = new Set(saved[PULLED_STORAGE_KEY]);
+    }
+  } catch { /* ignore */ }
+}
+
+function savePulledKeys() {
+  try {
+    chrome.storage.session.set({ [PULLED_STORAGE_KEY]: [..._pulledOrderKeys] }).catch(() => {});
+  } catch { /* ignore */ }
+}
 
 /* ── Index builders & O(1) conflict lookup ───────────────────────────────── */
 
@@ -253,10 +277,36 @@ function renderOrdersModalBody() {
     return;
   }
 
+  if (el.ordersPulledCount) {
+    const totalCount  = store?.items?.length || 0;
+    const pulledCount = (store?.items || []).filter(it => _pulledOrderKeys.has(orderItemPullKey(it))).length;
+    el.ordersPulledCount.textContent = totalCount > 0 ? `Pulled: ${pulledCount} / ${totalCount}` : "";
+  }
+
+  const sortMode = el.ordersSortSelect?.value || "order";
+  const sortedItems = sortMode === "pullsheet"
+    ? [...store.items].sort((a, b) => {
+        const invA = a.skuId ? app.inventory.get(String(a.skuId)) : null;
+        const invB = b.skuId ? app.inventory.get(String(b.skuId)) : null;
+        const plA = (invA?.productLine || a.productLine || "").toLowerCase();
+        const plB = (invB?.productLine || b.productLine || "").toLowerCase();
+        if (plA !== plB) return plA.localeCompare(plB);
+        const setA = (invA?.setName || a.setName || "").toLowerCase();
+        const setB = (invB?.setName || b.setName || "").toLowerCase();
+        if (setA !== setB) return setA.localeCompare(setB);
+        const numA = invA?.number || a.number || "";
+        const numB = invB?.number || b.number || "";
+        const numCmp = numA.localeCompare(numB, undefined, { numeric: true });
+        if (numCmp !== 0) return numCmp;
+        return (invA?.cardName || a.cardName || "").localeCompare(invB?.cardName || b.cardName || "");
+      })
+    : store.items;
+
   body.innerHTML = `
     <table class="pc-table">
       <thead>
         <tr>
+          <th style="width:28px">Pull</th>
           <th>Card</th>
           <th>Set / #</th>
           <th>Cond / Print</th>
@@ -265,16 +315,19 @@ function renderOrdersModalBody() {
         </tr>
       </thead>
       <tbody>
-        ${store.items.map(it => {
+        ${sortedItems.map(it => {
           const invMatch = it.skuId ? app.inventory.get(String(it.skuId)) : null;
           const displayName = invMatch?.cardName || it.cardName || it.rawProductName;
           const displaySet  = invMatch?.setName  || it.setName  || "—";
           const displayNum  = invMatch?.number   || it.number   || "";
+          const pullKey     = orderItemPullKey(it);
+          const isPulled    = _pulledOrderKeys.has(pullKey);
           const orderCell   = it.orderNumber
             ? `<a class="pc-ext-link" href="https://sellerportal.tcgplayer.com/orders/${esc(encodeURIComponent(it.orderNumber))}" target="_blank" rel="noopener noreferrer">${esc(it.orderNumber)} ↗</a>`
             : "—";
           return `
-          <tr>
+          <tr class="${isPulled ? "orders-row--pulled" : ""}">
+            <td><input type="checkbox" class="orders-pull-chk" data-pull-key="${esc(pullKey)}" ${isPulled ? "checked" : ""} aria-label="Mark ${esc(displayName)} pulled" /></td>
             <td><strong>${esc(displayName)}</strong>${it.skuId ? `<div style="font-size:10px;color:var(--muted)">SKU ${it.skuId}</div>` : ""}</td>
             <td style="color:var(--muted)">${esc(displaySet)}${displayNum ? ` #${esc(displayNum)}` : ""}</td>
             <td>${renderConditionBadge(it.condition)} <span style="font-size:11px;color:var(--muted)">${esc(it.foilType || "Normal")}</span></td>
@@ -286,8 +339,9 @@ function renderOrdersModalBody() {
     </table>`;
 }
 
-export function openOrdersModal() {
+export async function openOrdersModal() {
   if (!el.ordersModal) return;
+  await ensurePulledKeysLoaded();
   renderOrdersModalBody();
   el.ordersModal.classList.add("open");
   _modalTrapCleanup = trapFocus(el.ordersModal);
@@ -376,5 +430,24 @@ export function initOrderConflictsUI() {
 
   el.ordersRefreshBtn?.addEventListener("click", () => {
     refreshUnshippedOrders();
+  });
+
+  el.ordersSortSelect?.addEventListener("change", renderOrdersModalBody);
+
+  el.ordersResetChecksBtn?.addEventListener("click", () => {
+    _pulledOrderKeys.clear();
+    savePulledKeys();
+    renderOrdersModalBody();
+  });
+
+  el.ordersModalList?.addEventListener("change", e => {
+    const chk = e.target?.closest(".orders-pull-chk");
+    if (!chk) return;
+    const key = chk.dataset.pullKey;
+    if (!key) return;
+    if (chk.checked) _pulledOrderKeys.add(key);
+    else _pulledOrderKeys.delete(key);
+    savePulledKeys();
+    renderOrdersModalBody();
   });
 }

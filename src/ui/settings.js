@@ -2,7 +2,9 @@
  * settings.js — persisted POS settings, theme switcher, foil multiplier
  * editor, Sheets connection test, and manual inventory/image sync triggers.
  */
-import { setSheetConfig, testSheetConnection, getAuthToken } from "./sheetsIntegration.js";
+import {
+  setSheetConfig, testSheetConnection, fetchVisibleSheetTabs, getAuthToken,
+} from "./sheetsIntegration.js";
 import { syncOnlineSalesAndSummary } from "./sheetsAnalytics.js";
 import {
   app, el, hooks, PRODUCT_LINE_CONFIGS, SETTINGS_DEFAULTS,
@@ -70,7 +72,6 @@ export function initSettingsUI() {
   const cfg = app.settingsCfg;
 
   el.settingsSheetId.value      = cfg.posSheetId;
-  el.settingsSheetTab.value     = cfg.posSheetTab;
   el.settingsTaxRate.value      = (Number(cfg.posTaxRate) || 0).toFixed(1);
   el.settingsDefaultPL.value    = String(cfg.posDefaultPL);
   el.settingsHistPageSize.value = String(cfg.posHistPageSize || 10);
@@ -152,6 +153,12 @@ export function initSettingsUI() {
 
   const openSettings = (tabName = null) => {
     if (tabName) selectSettingsTab(tabName);
+    else if (el.settingsPane?.querySelector('[data-settings-panel="sheets"]')?.classList.contains("active")) {
+      const sheetId = el.settingsSheetId?.value.trim() || app.settingsCfg.posSheetId;
+      if (sheetId && _loadedSheetTabsId !== sheetId) {
+        loadVisibleSheetTabs({ interactive: false }).catch(() => {});
+      }
+    }
     el.settingsPane.classList.add("open");
     el.settingsOverlay.classList.add("open");
     el.settingsPane.removeAttribute("aria-hidden");
@@ -175,6 +182,12 @@ export function initSettingsUI() {
     el.settingsPane?.querySelectorAll("[data-settings-panel]").forEach(panel => {
       panel.classList.toggle("active", panel.dataset.settingsPanel === tabName);
     });
+    if (tabName === "sheets") {
+      const sheetId = el.settingsSheetId?.value.trim() || app.settingsCfg.posSheetId;
+      if (sheetId && _loadedSheetTabsId !== sheetId) {
+        loadVisibleSheetTabs({ interactive: false }).catch(() => {});
+      }
+    }
   }
 
   hooks.openSettingsTab = tabName => openSettings(tabName);
@@ -225,17 +238,133 @@ export function initSettingsUI() {
     updateTotals();
   });
 
+  let _loadedSheetTabsId = "";
+  let _knownVisibleTabs  = [];
+
+  const checkSheetTabCollision = () => {
+    const inStore = el.settingsSheetTab?.value || "";
+    const online  = el.settingsSheetOnlineTab?.value || "";
+    const summary = el.settingsSheetSummaryTab?.value || "";
+    if (!inStore || !online || !summary) return;
+    if (summary === inStore || summary === online || inStore === online) {
+      el.settingsSheetsStatus.textContent = "Each role should use a distinct tab.";
+      el.settingsSheetsStatus.className   = "settings-status settings-status--err";
+    } else if (el.settingsSheetsStatus?.textContent === "Each role should use a distinct tab.") {
+      el.settingsSheetsStatus.textContent = "";
+      el.settingsSheetsStatus.className   = "settings-status";
+    }
+  };
+
+  const populateSelectWithTabs = (selectEl, visibleTabs, currentValue, missingNote) => {
+    if (!selectEl) return;
+    const list = [...new Set((visibleTabs || []).filter(Boolean))];
+    selectEl.innerHTML = "";
+    for (const tabName of list) {
+      const opt = document.createElement("option");
+      opt.value = tabName;
+      opt.textContent = tabName;
+      selectEl.appendChild(opt);
+    }
+    if (currentValue && !list.includes(currentValue)) {
+      const opt = document.createElement("option");
+      opt.value = currentValue;
+      opt.textContent = list.length ? `${currentValue} (${missingNote})` : currentValue;
+      selectEl.appendChild(opt);
+    }
+    if (currentValue) selectEl.value = currentValue;
+  };
+
+  const populateSheetTabSelects = visibleTabs => {
+    if (Array.isArray(visibleTabs) && visibleTabs.length) {
+      _knownVisibleTabs = visibleTabs;
+    }
+    const tabsToUse  = Array.isArray(visibleTabs) && visibleTabs.length ? visibleTabs : _knownVisibleTabs;
+    const inStoreVal = el.settingsSheetTab?.value || app.settingsCfg.posSheetTab || SETTINGS_DEFAULTS.posSheetTab;
+    const onlineVal  = el.settingsSheetOnlineTab?.value || app.settingsCfg.posSheetOnlineTab || SETTINGS_DEFAULTS.posSheetOnlineTab;
+    const summaryVal = el.settingsSheetSummaryTab?.value || app.settingsCfg.posSheetSummaryTab || SETTINGS_DEFAULTS.posSheetSummaryTab;
+
+    populateSelectWithTabs(el.settingsSheetTab,        tabsToUse, inStoreVal, "not in sheet");
+    populateSelectWithTabs(el.settingsSheetOnlineTab,  tabsToUse, onlineVal,  "will be created");
+    populateSelectWithTabs(el.settingsSheetSummaryTab, tabsToUse, summaryVal, "will be created");
+    checkSheetTabCollision();
+  };
+
+  populateSheetTabSelects([]);
+
+  hooks.onSheetsTabsLoaded = (sheetId, visibleTabs) => {
+    if (sheetId && sheetId !== (el.settingsSheetId?.value.trim() || app.settingsCfg.posSheetId)) return;
+    _loadedSheetTabsId = sheetId || el.settingsSheetId?.value.trim() || "";
+    populateSheetTabSelects(visibleTabs);
+  };
+
+  async function loadVisibleSheetTabs({ interactive = false, updateStatus = false } = {}) {
+    const id = el.settingsSheetId?.value.trim() || app.settingsCfg.posSheetId;
+    if (!id) return;
+    if (updateStatus) {
+      el.settingsSheetsStatus.textContent = "Loading tabs…";
+      el.settingsSheetsStatus.className   = "settings-status";
+    }
+    if (el.settingsRefreshTabs) el.settingsRefreshTabs.disabled = true;
+    try {
+      const token = await getAuthToken(interactive);
+      const info  = await fetchVisibleSheetTabs(id, token);
+      _loadedSheetTabsId = id;
+      populateSheetTabSelects(info.visibleTabs);
+      if (updateStatus) {
+        el.settingsSheetsStatus.textContent = `✓ ${info.visibleTabs.length} visible tab${info.visibleTabs.length === 1 ? "" : "s"}`;
+        el.settingsSheetsStatus.className   = "settings-status settings-status--ok";
+        checkSheetTabCollision();
+      }
+    } catch (err) {
+      if (updateStatus) {
+        el.settingsSheetsStatus.textContent = err.status === 404 ? "Spreadsheet not found"
+                                            : err.status === 401 ? "Not authorized"
+                                            : `Error: ${err.message}`;
+        el.settingsSheetsStatus.className   = "settings-status settings-status--err";
+      }
+    } finally {
+      if (el.settingsRefreshTabs) el.settingsRefreshTabs.disabled = false;
+    }
+  }
+
   const saveSheetConfig = () => {
-    const id  = el.settingsSheetId.value.trim();
-    const tab = el.settingsSheetTab.value.trim() || "In-Store Sales";
-    app.settingsCfg.posSheetId  = id;
-    app.settingsCfg.posSheetTab = tab;
-    saveSettings({ posSheetId: id, posSheetTab: tab });
-    setSheetConfig(id, tab);
+    const id         = el.settingsSheetId.value.trim();
+    const tab        = el.settingsSheetTab?.value || SETTINGS_DEFAULTS.posSheetTab;
+    const onlineTab  = el.settingsSheetOnlineTab?.value || SETTINGS_DEFAULTS.posSheetOnlineTab;
+    const summaryTab = el.settingsSheetSummaryTab?.value || SETTINGS_DEFAULTS.posSheetSummaryTab;
+
+    app.settingsCfg.posSheetId         = id;
+    app.settingsCfg.posSheetTab        = tab;
+    app.settingsCfg.posSheetOnlineTab  = onlineTab;
+    app.settingsCfg.posSheetSummaryTab = summaryTab;
+    saveSettings({
+      posSheetId:         id,
+      posSheetTab:        tab,
+      posSheetOnlineTab:  onlineTab,
+      posSheetSummaryTab: summaryTab,
+    });
+    setSheetConfig(id, tab, { onlineTab, summaryTab });
+    checkSheetTabCollision();
     if (!app.sheetsOk) hooks.checkSheetsConnection();
   };
-  el.settingsSheetId.addEventListener("blur",  saveSheetConfig);
-  el.settingsSheetTab.addEventListener("blur", saveSheetConfig);
+
+  el.settingsSheetId.addEventListener("blur", () => {
+    const prevId = app.settingsCfg.posSheetId;
+    saveSheetConfig();
+    const nextId = el.settingsSheetId.value.trim();
+    if (nextId && nextId !== prevId) {
+      _loadedSheetTabsId = "";
+      loadVisibleSheetTabs({ interactive: false }).catch(() => {});
+    }
+  });
+  el.settingsSheetTab?.addEventListener("change", saveSheetConfig);
+  el.settingsSheetOnlineTab?.addEventListener("change", saveSheetConfig);
+  el.settingsSheetSummaryTab?.addEventListener("change", saveSheetConfig);
+
+  el.settingsRefreshTabs?.addEventListener("click", () => {
+    saveSheetConfig();
+    loadVisibleSheetTabs({ interactive: true, updateStatus: true });
+  });
 
   el.settingsTestSheets.addEventListener("click", async () => {
     saveSheetConfig();
@@ -246,15 +375,18 @@ export function initSettingsUI() {
       const token = await getAuthToken(false);
       const info  = await testSheetConnection(
         el.settingsSheetId.value.trim(),
-        el.settingsSheetTab.value.trim() || "In-Store Sales",
+        el.settingsSheetTab?.value || SETTINGS_DEFAULTS.posSheetTab,
         token
       );
+      _loadedSheetTabsId = el.settingsSheetId.value.trim();
+      populateSheetTabSelects(info.visibleTabs || info.tabs);
       if (info.tabFound) {
-        el.settingsSheetsStatus.textContent = `✓ "${info.title}"`;
+        el.settingsSheetsStatus.textContent = `✓ "${info.title}" (${(info.visibleTabs || info.tabs).length} tabs)`;
         el.settingsSheetsStatus.className   = "settings-status settings-status--ok";
+        checkSheetTabCollision();
         hooks.markSheetsConnected();
       } else {
-        const tabs = info.tabs.slice(0, 3).join(", ");
+        const tabs = (info.visibleTabs || info.tabs).slice(0, 3).join(", ");
         el.settingsSheetsStatus.textContent = `Sheet found but tab not in [${tabs}]`;
         el.settingsSheetsStatus.className   = "settings-status settings-status--err";
       }
@@ -298,10 +430,14 @@ export function initSettingsUI() {
           el.settingsOnlineSheetsStatus.textContent = msg;
         },
       });
+      if (Array.isArray(res.visibleTabs) && res.visibleTabs.length) {
+        _loadedSheetTabsId = el.settingsSheetId?.value.trim() || app.settingsCfg.posSheetId;
+        populateSheetTabSelects(res.visibleTabs);
+      }
       el.settingsOnlineSheetsStatus.className = "settings-status settings-status--ok";
       el.settingsOnlineSheetsStatus.textContent =
         `✓ +${res.newOrdersCount.toLocaleString()} orders (${res.newRowsCount.toLocaleString()} rows); ` +
-        `${res.skippedExisting.toLocaleString()} already synced · Summary updated`;
+        `${res.skippedExisting.toLocaleString()} already synced · ${app.settingsCfg.posSheetSummaryTab || "Summary"} updated`;
     } catch (err) {
       el.settingsOnlineSheetsStatus.className   = "settings-status settings-status--err";
       el.settingsOnlineSheetsStatus.textContent = `Error: ${err.message}`;
@@ -495,5 +631,54 @@ export function initSettingsUI() {
   el.settingsRepriceOpenBtn?.addEventListener("click", () => {
     closeSettings();
     hooks.openRepriceModal?.({ autoRun: true });
+  });
+
+  /* ── Price-Spike & Banlist Alert settings ──────────────────────── */
+  function syncAlertInputs() {
+    const c = app.settingsCfg;
+    if (el.settingsAlertMinMarket)    el.settingsAlertMinMarket.value    = Number(c.posAlertMinMarket ?? SETTINGS_DEFAULTS.posAlertMinMarket).toFixed(2);
+    if (el.settingsAlertSpikePct)     el.settingsAlertSpikePct.value     = String(c.posAlertSpikePct ?? SETTINGS_DEFAULTS.posAlertSpikePct);
+    if (el.settingsAlertSpikeDollars) el.settingsAlertSpikeDollars.value = Number(c.posAlertSpikeDollars ?? SETTINGS_DEFAULTS.posAlertSpikeDollars).toFixed(2);
+    if (el.settingsAlertBuyoutRatio)  el.settingsAlertBuyoutRatio.value  = Number(c.posAlertBuyoutRatio ?? SETTINGS_DEFAULTS.posAlertBuyoutRatio).toFixed(2);
+    if (el.settingsAlertSkipSealed)   el.settingsAlertSkipSealed.checked = Boolean(c.posAlertSkipSealed ?? SETTINGS_DEFAULTS.posAlertSkipSealed);
+  }
+  syncAlertInputs();
+
+  const bindAlertNum = (inputEl, key, opts) => {
+    bindNumSetting(inputEl, key, opts);
+    inputEl?.addEventListener("change", () => {
+      hooks.onInventoryLoaded?.({ isCached: true });
+    });
+  };
+
+  bindAlertNum(el.settingsAlertMinMarket,    "posAlertMinMarket",    { min: 0.25, max: 1000, decimals: 2 });
+  bindAlertNum(el.settingsAlertSpikePct,     "posAlertSpikePct",     { min: 5, max: 500, decimals: 0 });
+  bindAlertNum(el.settingsAlertSpikeDollars, "posAlertSpikeDollars", { min: 0.25, max: 500, decimals: 2 });
+  bindAlertNum(el.settingsAlertBuyoutRatio,  "posAlertBuyoutRatio",  { min: 1.1, max: 10, decimals: 2 });
+
+  el.settingsAlertSkipSealed?.addEventListener("change", () => {
+    const v = Boolean(el.settingsAlertSkipSealed.checked);
+    app.settingsCfg.posAlertSkipSealed = v;
+    saveSettings({ posAlertSkipSealed: v });
+    hooks.onInventoryLoaded?.({ isCached: true });
+  });
+
+  el.settingsAlertReset?.addEventListener("click", () => {
+    const patch = {
+      posAlertMinMarket:    SETTINGS_DEFAULTS.posAlertMinMarket,
+      posAlertSpikePct:     SETTINGS_DEFAULTS.posAlertSpikePct,
+      posAlertSpikeDollars: SETTINGS_DEFAULTS.posAlertSpikeDollars,
+      posAlertBuyoutRatio:  SETTINGS_DEFAULTS.posAlertBuyoutRatio,
+      posAlertSkipSealed:   SETTINGS_DEFAULTS.posAlertSkipSealed,
+    };
+    Object.assign(app.settingsCfg, patch);
+    saveSettings(patch);
+    syncAlertInputs();
+    hooks.onInventoryLoaded?.({ isCached: true });
+  });
+
+  el.settingsAlertOpenBtn?.addEventListener("click", () => {
+    closeSettings();
+    hooks.openAlertsModal?.();
   });
 }

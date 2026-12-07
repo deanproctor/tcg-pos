@@ -10,6 +10,7 @@ import {
 import { downloadLiveExportCSV, parseLiveExportCSV } from "../api/pricingApi.js";
 import { searchMpCatalog, getMpSetSlug, fetchMpSellerSetSlugs, fetchMpCategorySets } from "../api/qlApi.js";
 import { fetchScryfallSets } from "../api/scryfallApi.js";
+import { recordTcgProductColors } from "../api/mtgMetaCache.js";
 import { idbGet, idbSet, IDB_KEYS } from "../api/idbCache.js";
 import { syncInventoryAgeFromCsv } from "./sheetsAnalytics.js";
 import {
@@ -20,8 +21,47 @@ import { resolvePrice, hydrateRowMarketPricing } from "./pricing.js";
 import { renderCart } from "./cart.js";
 import { initSetTypeahead, initCardNameTypeahead } from "./typeahead.js";
 
-let _imageSyncPromise = null;
-let _loadInvPromise   = null;
+let _imageSyncPromise     = null;
+let _loadInvPromise       = null;
+let _freshnessTimer       = null;
+
+function formatInventoryAgeSuffix(isCached = false) {
+  if (isCached) return " (cached · refreshing…)";
+  if (!app.inventoryLoadedAt) return "";
+  const mins = Math.floor((Date.now() - app.inventoryLoadedAt) / 60_000);
+  if (mins < 1) return " · just now ⟳";
+  if (mins < 60) return ` · ${mins}m ago ⟳`;
+  const hrs = Math.floor(mins / 60);
+  return ` · ${hrs}h ago ⟳`;
+}
+
+export function renderInventoryStatusText({ isCached = false } = {}) {
+  if (!el.inventoryStatus || app.inventory.size === 0) return;
+  const inStockSkuCount = app.inventory.inStockSkuCount ?? app.inventory.skuCount ?? app.inventory.size;
+  const totalCards      = app.inventory.totalCards ?? 0;
+  el.inventoryStatus.textContent =
+    `Inventory: ${inStockSkuCount.toLocaleString()} SKUs · ${totalCards.toLocaleString()} cards` +
+    formatInventoryAgeSuffix(isCached);
+}
+
+export function initInventoryRefreshUI() {
+  el.inventoryStatus?.addEventListener("click", async () => {
+    if (_loadInvPromise) return;
+    el.inventoryStatus.disabled = true;
+    try {
+      await loadInventory();
+    } finally {
+      if (el.inventoryStatus) el.inventoryStatus.disabled = false;
+    }
+  });
+  if (!window.__POS_TEST_MODE && !_freshnessTimer) {
+    _freshnessTimer = setInterval(() => {
+      if (app.inventoryLoadedAt > 0 && !_loadInvPromise) {
+        renderInventoryStatusText({ isCached: false });
+      }
+    }, 60_000);
+  }
+}
 
 const SYNC_COOLDOWN_KEY = "posImageSyncCooldown";
 const SYNC_COOLDOWN_MS  = 24 * 60 * 60 * 1000; // 24 h cooldown for unmatchable items on background sync
@@ -482,6 +522,12 @@ export async function syncMissingInventoryImages({ background = false, onProgres
       }
 
       if (toCache.length) putCachedProducts(toCache);
+      if (task.plSlug === "magic" && fetchedProducts.length) {
+        const colorPairs = fetchedProducts
+          .filter(p => p.tcgplayerId && Array.isArray(p.colors))
+          .map(p => ({ productId: p.tcgplayerId, colors: p.colors }));
+        if (colorPairs.length) recordTcgProductColors(colorPairs);
+      }
       setsDone++;
       if (setsDone % 5 === 0) await flushProductIdCache();
       onProgress?.({ phase: "syncing", setsDone, setsTotal: tasks.length, synced, totalMisses });
@@ -561,6 +607,7 @@ function ingestInventoryMetadata(invMap) {
 
 function applyParsedInventory(csv, { isCached = false } = {}) {
   app.inventory = parseLiveExportCSV(csv);
+  if (!isCached) app.inventoryLoadedAt = Date.now();
   app.priceCache.clear();
   enrichInventoryWithSetCodes();
   ingestInventoryMetadata(app.inventory);
@@ -569,15 +616,14 @@ function applyParsedInventory(csv, { isCached = false } = {}) {
   const inStockSkuCount = app.inventory.inStockSkuCount ?? skuCount;
   const totalCards      = app.inventory.totalCards ?? 0;
   const excludedZero    = app.inventory.zeroQtyExcluded ?? 0;
-  el.inventoryStatus.textContent =
-    `Inventory: ${inStockSkuCount.toLocaleString()} SKUs · ${totalCards.toLocaleString()} cards in stock` +
-    (isCached ? " (cached · refreshing…)" : "");
-  el.inventoryStatus.title = excludedZero > 0
+  renderInventoryStatusText({ isCached });
+  el.inventoryStatus.title = (excludedZero > 0
     ? `${inStockSkuCount.toLocaleString()} in-stock SKUs (${excludedZero.toLocaleString()} zero-qty SKUs excluded)`
-    : `${inStockSkuCount.toLocaleString()} in-stock SKUs`;
+    : `${inStockSkuCount.toLocaleString()} in-stock SKUs`) + " · Click to reload live inventory";
   initCardNameTypeahead();
   initSetTypeahead();
   renderCart();
+  hooks.onInventoryLoaded?.({ isCached });
   return { cacheStats, skuCount, inStockSkuCount, totalCards };
 }
 

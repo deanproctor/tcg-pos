@@ -310,6 +310,50 @@ function _extractProductSkuMeta(d) {
  * mappings, and live per-SKU TCGplayer market prices for a single productId.
  * Memoised per productId so changing condition/printing in the cart is instant.
  */
+const TCG_COLOR_TO_CODE = {
+  black: "B",
+  white: "W",
+  blue:  "U",
+  green: "G",
+  red:   "R",
+};
+
+/**
+ * Normalizes TCGplayer `customAttributes.color` (e.g. `["Green", "White"]` or `["Colorless"]`)
+ * into single-letter MTG color codes (`["G", "W"]` or `[]`). Returns `null` when absent.
+ */
+export function normalizeTcgColors(rawColors) {
+  if (!Array.isArray(rawColors)) return null;
+  const out = [];
+  for (const c of rawColors) {
+    const code = TCG_COLOR_TO_CODE[String(c || "").trim().toLowerCase()];
+    if (code && !out.includes(code)) out.push(code);
+  }
+  return out;
+}
+
+/**
+ * Fetches TCGplayer's own `customAttributes.color` for a single productId via
+ * mp-search-api `/v2/product/{pid}/details`. Useful for tokens & promos not tagged
+ * with a `tcgplayer_id` on Scryfall.
+ */
+export async function fetchMpProductColors(productId, { signal = null } = {}) {
+  const pid = Math.round(Number(productId));
+  if (!(pid > 0)) return null;
+  try {
+    const r = await fetchWithRetry(
+      `${MP_SEARCH_BASE}/v2/product/${pid}/details?mpfev=5762`,
+      { credentials: "omit", headers: { Accept: "application/json" } },
+      { timeoutMs: 12_000, maxRetries: 1, signal, limiter: mpSearchLimiter }
+    );
+    if (!r.ok) return null;
+    const d = await r.json();
+    return normalizeTcgColors(d?.customAttributes?.color);
+  } catch {
+    return null;
+  }
+}
+
 export function fetchProductMarketPricing(productId, { signal = null } = {}) {
   const pid = Math.round(Number(productId));
   if (!pid) return Promise.resolve(null);
@@ -416,7 +460,7 @@ export function tcgplayerVariantTags(productName) {
 export async function searchMpCatalog(
   query, productLineSlug = "", cardNum = "", cardName = "", limit = 24,
   setNameSlug = "", includeOutOfStock = false, sellerKey = "",
-  startFrom = 0, setCodeFilter = "", { signal = null, cardsOnly = true } = {}
+  startFrom = 0, setCodeFilter = "", { signal = null, cardsOnly = true, withMeta = false } = {}
 ) {
   const url = `${MP_SEARCH_BASE}/v1/search/request?q=${encodeURIComponent(query)}&isList=false&mpfev=5800`;
 
@@ -438,9 +482,11 @@ export async function searchMpCatalog(
   if (sellerKey) listingTerm.sellerKey = [sellerKey];
 
   let data;
+  let pageSize = 0;
+  const emptyMeta = () => ({ items: [], totalResults: null, rawCount: 0, pageSize: 0, nextFrom: startFrom });
   try {
     const needsClientFilter = Boolean(cardNum.trim() || cardName.trim());
-    const pageSize = needsClientFilter ? 50 : Math.min(limit, 50);
+    pageSize = needsClientFilter ? 50 : Math.min(limit, 50);
 
     const r = await fetchWithRetry(
       url,
@@ -480,17 +526,19 @@ export async function searchMpCatalog(
     );
     if (!r.ok) {
       console.warn("[searchMpCatalog] HTTP", r.status, "for", url);
-      return [];
+      return withMeta ? emptyMeta() : [];
     }
     data = await r.json();
   } catch (e) {
     if (e?.name !== "AbortError") {
       console.warn("[searchMpCatalog] fetch failed:", e.message);
     }
-    return [];
+    return withMeta ? emptyMeta() : [];
   }
 
   const outerResults = Array.isArray(data?.results) ? data.results : [];
+  const rawTotal     = outerResults[0]?.totalResults;
+  const totalResults = (rawTotal != null && Number.isFinite(Number(rawTotal))) ? Number(rawTotal) : null;
   _cacheFromAggregations(data);
 
   const rawProds = outerResults[0]?.results ?? outerResults[0]?.products ?? [];
@@ -564,6 +612,7 @@ export async function searchMpCatalog(
       marketPrice:        p.marketPrice || p.lowestSalePrice || p.lowestListingPrice ||
                           p.lowestPrice || p.price || 0,
       img:                imgUrl,
+      colors:             normalizeTcgColors(p.customAttributes?.color),
       fromInventory:      false,
       variantTags:        tcgplayerVariantTags(rawName),
     };
@@ -584,5 +633,14 @@ export async function searchMpCatalog(
     );
   }
 
+  if (withMeta) {
+    return {
+      items: results,
+      totalResults,
+      rawCount: products.length,
+      pageSize,
+      nextFrom: startFrom + products.length,
+    };
+  }
   return results;
 }

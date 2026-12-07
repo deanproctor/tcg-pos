@@ -164,6 +164,8 @@ export const SETTINGS_DEFAULTS = {
   posScannerCollapsed:     true,
   posSheetId:              "135zI2id5QMKjwcY_UiB9h2D7AKC960VaaLRtihCmi9w",
   posSheetTab:             "In-Store Sales",
+  posSheetOnlineTab:       "Online Sales",
+  posSheetSummaryTab:      "Summary",
   posTaxRate:              7,
   posDefaultCond:          "",
   posDefaultFoil:          { "0": "", "1": "", "3": "", "4": "", "89": "" },
@@ -189,6 +191,11 @@ export const SETTINGS_DEFAULTS = {
   posRepriceMaxDropPct:         25,
   posRepriceTrackedThreshold:   50,
   posRepriceTrackedShipping:    6.00,
+  posAlertMinMarket:            3.00,
+  posAlertSpikePct:             35,
+  posAlertSpikeDollars:         2.00,
+  posAlertBuyoutRatio:          1.50,
+  posAlertSkipSealed:           true,
   posFoilMults: {
     "1":  { "Foil": 1.38, "Nontraditional Foil": 1.38, "Etched Foil": 1.38 },
     "3":  { "Reverse Holofoil": 1.50, "Holofoil": 1.75 },
@@ -237,6 +244,7 @@ export const app = {
   catalogSetCodeByName: new Map(),
   settingsCfg:          { ...SETTINGS_DEFAULTS },
   unshippedOrders:   null,
+  inventoryLoadedAt: 0,
 };
 
 export const state = {
@@ -247,6 +255,8 @@ export const state = {
   isScanningBatch:  false,
   verifyingRowId:   null,
   cart:             [],
+  heldCarts:        [],
+  trayPinned:       false,
 };
 
 /** Cross-module callback registry (avoids circular imports). */
@@ -268,6 +278,10 @@ export const hooks = {
   openStockAdjustModal:   () => {},
   openSettingsTab:        () => {},
   openRepriceModal:       () => {},
+  onInventoryLoaded:      () => {},
+  onSheetsTabsLoaded:     () => {},
+  openAlertsModal:        () => {},
+  openDisplaysModal:      () => {},
 };
 
 /* ── DOM references ─────────────────────────────────────────────── */
@@ -281,6 +295,18 @@ export const el = {
   scannerUnsupported:   $("scanner-unsupported-banner"),
   scannerPlTabs:        $("scanner-pl-tabs"),
   plQuickTabs:          $("pl-quick-tabs"),
+  cartCol:              $("cart-col"),
+  cartColHeaders:       $("cart-col-headers"),
+  heldCartsBar:         $("held-carts-bar"),
+  holdCartBtn:          $("hold-cart-btn"),
+  pinTrayBtn:           $("pin-tray-btn"),
+  toolsMenuBtn:         $("tools-menu-btn"),
+  toolsMenuPopover:     $("tools-menu-popover"),
+  toastStack:           $("toast-stack"),
+  pcPlTabs:             $("pc-pl-tabs"),
+  ordersSortSelect:     $("orders-sort-select"),
+  ordersPulledCount:    $("orders-pulled-count"),
+  ordersResetChecksBtn: $("orders-reset-checks-btn"),
   connectionGateModal:  $("connection-gate-modal"),
   gateTcgpCard:         $("gate-tcgp-card"),
   gateTcgpBadge:        $("gate-tcgp-badge"),
@@ -322,6 +348,8 @@ export const el = {
   traySort:             $("tray-sort"),
   closeTrayBtn:         $("close-tray-btn"),
   manualResultsGrid:    $("manual-results-grid"),
+  trayFooter:           $("tray-footer"),
+  trayLoadMoreBtn:      $("tray-load-more-btn"),
   cartList:             $("cart-list"),
   totalItems:           $("total-items"),
   totalSubtotal:        $("total-subtotal"),
@@ -369,9 +397,12 @@ export const el = {
   settingsDefaultCond:  $("settings-default-cond"),
   settingsDefaultFoil:  $("settings-default-foil"),
   settingsTaxRate:      $("settings-tax-rate"),
-  settingsSheetId:      $("settings-sheet-id"),
-  settingsSheetTab:     $("settings-sheet-tab"),
-  settingsTestSheets:           $("settings-test-sheets"),
+  settingsSheetId:         $("settings-sheet-id"),
+  settingsSheetTab:        $("settings-sheet-tab"),
+  settingsSheetOnlineTab:  $("settings-sheet-online-tab"),
+  settingsSheetSummaryTab: $("settings-sheet-summary-tab"),
+  settingsTestSheets:      $("settings-test-sheets"),
+  settingsRefreshTabs:     $("settings-refresh-tabs"),
   settingsSheetsStatus:         $("settings-sheets-status"),
   settingsSyncOnlineSheets:     $("settings-sync-online-sheets"),
   settingsBackfillOnlineSheets: $("settings-backfill-online-sheets"),
@@ -477,6 +508,69 @@ export const el = {
   saCsvPreview:         $("sa-csv-preview"),
   saCopyCsvBtn:         $("sa-copy-csv-btn"),
   saSubmitBtn:          $("sa-submit-btn"),
+  // Alert settings inputs
+  settingsAlertMinMarket:       $("settings-alert-min-market"),
+  settingsAlertSpikePct:        $("settings-alert-spike-pct"),
+  settingsAlertSpikeDollars:    $("settings-alert-spike-dollars"),
+  settingsAlertBuyoutRatio:     $("settings-alert-buyout-ratio"),
+  settingsAlertSkipSealed:      $("settings-alert-skip-sealed"),
+  settingsAlertOpenBtn:         $("settings-alert-open-btn"),
+  settingsAlertReset:           $("settings-alert-reset"),
+  // Alerts modal & header pill
+  alertsPill:                   $("alerts-pill"),
+  alertsPillText:               $("alerts-pill-text"),
+  alertsModal:                  $("alerts-modal"),
+  alertsEditSettingsBtn:        $("alerts-edit-settings-btn"),
+  closeAlertsBtn:               $("close-alerts-btn"),
+  alertsKpis:                   $("alerts-kpis"),
+  alertsTabSpikes:              $("alerts-tab-spikes"),
+  alertsTabBanlist:             $("alerts-tab-banlist"),
+  alertsSpikesPanel:            $("alerts-spikes-panel"),
+  alertsBanlistPanel:           $("alerts-banlist-panel"),
+  alertsSpikeSearch:            $("alerts-spike-search"),
+  alertsSpikeGame:              $("alerts-spike-game"),
+  alertsSpikeSignal:            $("alerts-spike-signal"),
+  alertsShowDismissed:          $("alerts-show-dismissed"),
+  alertsResetBaselineBtn:       $("alerts-reset-baseline-btn"),
+  alertsStatus:                 $("alerts-status"),
+  alertsError:                  $("alerts-error"),
+  alertsSpikesTable:            $("alerts-spikes-table"),
+  alertsBanSearch:              $("alerts-ban-search"),
+  alertsBanFormat:              $("alerts-ban-format"),
+  alertsBanRecentOnly:          $("alerts-ban-recent-only"),
+  alertsSyncBanlistBtn:         $("alerts-sync-banlist-btn"),
+  alertsWatchlistForm:          $("alerts-watchlist-form"),
+  alertsWatchName:              $("alerts-watch-name"),
+  alertsWatchGame:              $("alerts-watch-game"),
+  alertsWatchTag:               $("alerts-watch-tag"),
+  alertsWatchNote:              $("alerts-watch-note"),
+  alertsWatchlistChips:         $("alerts-watchlist-chips"),
+  alertsBanStatus:              $("alerts-ban-status"),
+  alertsBanError:               $("alerts-ban-error"),
+  alertsBanlistTable:           $("alerts-banlist-table"),
+  alertsExportBtn:              $("alerts-export-btn"),
+  alertsRepriceSelectedBtn:     $("alerts-reprice-selected-btn"),
+  // Card Displays modal & header button
+  displaysBtn:                  $("displays-btn"),
+  displaysModal:                $("displays-modal"),
+  displaysSummaryChip:          $("displays-summary-chip"),
+  closeDisplaysBtn:             $("close-displays-btn"),
+  displaysPlTabs:               $("displays-pl-tabs"),
+  displaysMtgBar:               $("displays-mtg-bar"),
+  displaysColorPills:           $("displays-color-pills"),
+  displaysColorMode:            $("displays-color-mode"),
+  displaysSyncColorsBtn:        $("displays-sync-colors-btn"),
+  displaysSearch:               $("displays-search"),
+  displaysSort:                 $("displays-sort"),
+  displaysMinPresets:           $("displays-min-presets"),
+  displaysMinPrice:             $("displays-min-price"),
+  displaysExcludeSealed:        $("displays-exclude-sealed"),
+  displaysStatus:               $("displays-status"),
+  displaysError:                $("displays-error"),
+  displaysContent:              $("displays-content"),
+  displaysPrintBtn:             $("displays-print-btn"),
+  displaysExportBtn:            $("displays-export-btn"),
+  displaysPrintRoot:            $("displays-print-root"),
   // Keyboard Shortcuts Help modal
   helpBtn:              $("help-btn"),
   helpModal:            $("help-modal"),
@@ -691,6 +785,71 @@ export function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 export function persistCart() {
   const toSave = state.cart.map(({ _pricingLoading, ...r }) => ({ ...r, flash: false }));
   chrome.storage.session.set({ posCart: toSave }).catch(() => {});
+}
+
+export function persistHeldCarts() {
+  chrome.storage.session.set({ posHeldCarts: state.heldCarts }).catch(() => {});
+}
+
+/**
+ * Displays a floating non-blocking toast in `#toast-stack` with optional action button.
+ */
+export function showToast(
+  message,
+  {
+    variant     = "info",
+    durationMs  = 4000,
+    actionLabel = "",
+    actionClass = "",
+    onAction    = null,
+    extraClass  = "",
+    isHtml      = false,
+  } = {}
+) {
+  const host = el.toastStack || document.getElementById("toast-stack") || document.body;
+  if (!host) return { el: null, dismiss: () => {} };
+
+  const toast = document.createElement("div");
+  toast.className = `pos-toast pos-toast--${variant}${extraClass ? ` ${extraClass}` : ""}`;
+  toast.setAttribute("role", variant === "error" ? "alert" : "status");
+
+  const msgEl = document.createElement("span");
+  msgEl.className = "pos-toast-msg";
+  if (isHtml) msgEl.innerHTML = message;
+  else msgEl.textContent = String(message ?? "");
+  toast.appendChild(msgEl);
+
+  let timer = null;
+  const dismiss = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    toast.remove();
+  };
+
+  if (actionLabel && typeof onAction === "function") {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = actionClass || "pos-toast-action";
+    btn.textContent = actionLabel;
+    btn.addEventListener("click", () => {
+      dismiss();
+      onAction();
+    });
+    toast.appendChild(btn);
+  }
+
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "pos-toast-close";
+  closeBtn.setAttribute("aria-label", "Dismiss notification");
+  closeBtn.textContent = "×";
+  closeBtn.addEventListener("click", dismiss);
+  toast.appendChild(closeBtn);
+
+  host.appendChild(toast);
+  if (durationMs > 0) {
+    timer = setTimeout(dismiss, durationMs);
+  }
+  return { el: toast, dismiss };
 }
 
 export function invalidateRowPriceCache(rowId) {

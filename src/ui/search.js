@@ -13,7 +13,7 @@ import {
   scryfallCollectionLookup, scryfallImageUrl,
 } from "../api/scryfallApi.js";
 import {
-  app, el, hooks, SUPPORTED_PL_NAMES,
+  app, state, el, hooks, SUPPORTED_PL_NAMES,
   resolveProductLineIdFromName, getRowProductLineId, getRowProductLineConfig,
   renderProductLineBadge, normSetToken, setsCompatible, renderConditionBadge,
   clearManualInputs, focusManualSearch, fmt, esc,
@@ -108,17 +108,26 @@ function mergeCatalogById(lists) {
   return [...seen.values()];
 }
 
+const CATALOG_PAGE_SIZE = 50;
+
+function computeStreamHasMore(meta) {
+  return Boolean(
+    meta && meta.rawCount > 0 &&
+    (meta.totalResults != null ? meta.nextFrom < meta.totalResults : meta.rawCount >= meta.pageSize)
+  );
+}
+
 /**
- * Catalog router for manual search (all product lines use mp-search-api).
+ * Catalog router with pagination metadata for manual search (all product lines use mp-search-api).
  */
-export async function fetchCatalogResults(ctx) {
+export async function fetchCatalogResultsWithPager(ctx) {
   const {
     setCode, cardNum, searchName, sfSetName,
     inStockOnly, mpSlug, sellerKey, mySeq, signal = null,
   } = ctx;
 
   if (inStockOnly && app.inventory.size > 0) {
-    return [];
+    return { items: [], pager: null };
   }
 
   const effectiveSellerKey = inStockOnly ? sellerKey : "";
@@ -153,10 +162,13 @@ export async function fetchCatalogResults(ctx) {
     };
 
     const byCode = await paginateSet({ useCode: upperSet });
-    if (byCode.length > 0 || app.searchSeq !== mySeq || signal?.aborted) return byCode;
+    if (byCode.length > 0 || app.searchSeq !== mySeq || signal?.aborted) {
+      return { items: byCode, pager: null };
+    }
 
     const slug = sfSetName ? getMpSetSlug(sfSetName) : "";
-    return slug ? paginateSet({ useSlug: slug }) : [];
+    const bySlug = slug ? await paginateSet({ useSlug: slug }) : [];
+    return { items: bySlug, pager: null };
   }
 
   // 2a. Number-only query: probe raw, stripped, 3-digit (PKM/ONE/RFT) & 4-digit (MTG) forms.
@@ -194,14 +206,18 @@ export async function fetchCatalogResults(ctx) {
 
       if (upperSet) {
         const byCode = await runPerGame("", upperSet);
-        if (byCode.length || app.searchSeq !== mySeq || signal?.aborted) return byCode;
+        if (byCode.length || app.searchSeq !== mySeq || signal?.aborted) {
+          return { items: byCode, pager: null };
+        }
         const slug = sfSetName ? getMpSetSlug(sfSetName) : "";
         if (slug) {
           const bySlug = await runPerGame(slug, "");
-          if (bySlug.length || app.searchSeq !== mySeq || signal?.aborted) return bySlug;
+          if (bySlug.length || app.searchSeq !== mySeq || signal?.aborted) {
+            return { items: bySlug, pager: null };
+          }
         }
       }
-      return runPerGame("", "");
+      return { items: await runPerGame("", ""), pager: null };
     }
 
     const queryForms = [...new Set([cardNum, stripped, pad3, pad4].filter(Boolean))];
@@ -213,13 +229,17 @@ export async function fetchCatalogResults(ctx) {
       ).then(mergeCatalogById);
 
       const byCode = await runForms("", upperSet);
-      if (byCode.length || !upperSet || app.searchSeq !== mySeq || signal?.aborted) return byCode;
+      if (byCode.length || !upperSet || app.searchSeq !== mySeq || signal?.aborted) {
+        return { items: byCode, pager: null };
+      }
       const slug = sfSetName ? getMpSetSlug(sfSetName) : "";
       if (slug) {
         const bySlug = await runForms(slug, "");
-        if (bySlug.length || app.searchSeq !== mySeq || signal?.aborted) return bySlug;
+        if (bySlug.length || app.searchSeq !== mySeq || signal?.aborted) {
+          return { items: bySlug, pager: null };
+        }
       }
-      return runForms("", "");
+      return { items: await runForms("", ""), pager: null };
     }
   }
 
@@ -234,46 +254,95 @@ export async function fetchCatalogResults(ctx) {
 
   const runQuery = async (q, { useCode = "", useSlug = "" } = {}) => {
     if (Array.isArray(mpSlug) && mpSlug.length > 1 && !useCode && !useSlug) {
-      const perGameLimit = Math.max(8, Math.ceil(catalogLimit / mpSlug.length));
-      const lists = await Promise.all(
+      const metaList = await Promise.all(
         mpSlug.map(slug =>
           searchMpCatalog(
-            q, slug, cardNum, searchName, perGameLimit,
-            "", includeOutOfStock, effectiveSellerKey, 0, "", reqOpts
+            q, slug, cardNum, searchName, CATALOG_PAGE_SIZE,
+            "", includeOutOfStock, effectiveSellerKey, 0, "", { signal, withMeta: true }
           )
         )
       );
-      return mergeCatalogById(lists);
+      return {
+        items: mergeCatalogById(metaList.map(m => m.items)),
+        streams: mpSlug.map((slug, i) => ({
+          slug,
+          nextFrom: metaList[i].nextFrom,
+          totalResults: metaList[i].totalResults,
+          hasMore: computeStreamHasMore(metaList[i]),
+        })),
+      };
     }
-    return searchMpCatalog(
-      q, mpSlug, cardNum, searchName, catalogLimit,
-      useSlug, includeOutOfStock, effectiveSellerKey, 0, useCode, reqOpts
+    const meta = await searchMpCatalog(
+      q, mpSlug, cardNum, searchName, CATALOG_PAGE_SIZE,
+      useSlug, includeOutOfStock, effectiveSellerKey, 0, useCode, { signal, withMeta: true }
     );
+    return {
+      items: meta.items,
+      streams: [{
+        slug: mpSlug,
+        nextFrom: meta.nextFrom,
+        totalResults: meta.totalResults,
+        hasMore: computeStreamHasMore(meta),
+      }],
+    };
+  };
+
+  const toPagedResult = (res, queryUsed, scope) => {
+    if (app.searchSeq !== mySeq || signal?.aborted) return { items: [], pager: null };
+    const pager = res.streams.some(s => s.hasMore)
+      ? {
+          query: queryUsed,
+          cardNum,
+          searchName,
+          setCode,
+          sfSetName,
+          useCode: scope.useCode || "",
+          useSlug: scope.useSlug || "",
+          includeOutOfStock,
+          sellerKey: effectiveSellerKey,
+          searchPlId: app.productLineId,
+          mySeq,
+          streams: res.streams,
+          loading: false,
+        }
+      : null;
+    return { items: res.items, pager };
   };
 
   const runWithFallbacks = async (scope) => {
-    let hits = await runQuery(combinedQuery, scope);
-    if (!hits.length && altQuery && altQuery !== combinedQuery && app.searchSeq === mySeq && !signal?.aborted) {
-      hits = await runQuery(altQuery, scope);
+    let queryUsed = combinedQuery;
+    let res = await runQuery(queryUsed, scope);
+    if (!res.items.length && altQuery && altQuery !== combinedQuery && app.searchSeq === mySeq && !signal?.aborted) {
+      queryUsed = altQuery;
+      res = await runQuery(queryUsed, scope);
     }
-    if (!hits.length && baseQuery !== combinedQuery && baseQuery !== altQuery && app.searchSeq === mySeq && !signal?.aborted) {
-      hits = await runQuery(baseQuery, scope);
+    if (!res.items.length && baseQuery !== combinedQuery && baseQuery !== altQuery && app.searchSeq === mySeq && !signal?.aborted) {
+      queryUsed = baseQuery;
+      res = await runQuery(queryUsed, scope);
     }
-    return hits;
+    return toPagedResult(res, queryUsed, scope);
   };
 
   if (upperSet && app.activeConfig.showSetCode) {
     const byCode = await runWithFallbacks({ useCode: upperSet });
-    if (byCode.length > 0 || app.searchSeq !== mySeq || signal?.aborted) return byCode;
+    if (byCode.items.length > 0 || app.searchSeq !== mySeq || signal?.aborted) return byCode;
 
     const slug = sfSetName ? getMpSetSlug(sfSetName) : "";
     if (slug) {
       const bySlug = await runWithFallbacks({ useSlug: slug });
-      if (bySlug.length > 0 || app.searchSeq !== mySeq || signal?.aborted) return bySlug;
+      if (bySlug.items.length > 0 || app.searchSeq !== mySeq || signal?.aborted) return bySlug;
     }
   }
 
   return runWithFallbacks({});
+}
+
+/**
+ * Catalog router for manual search (all product lines use mp-search-api).
+ */
+export async function fetchCatalogResults(ctx) {
+  const { items } = await fetchCatalogResultsWithPager(ctx);
+  return items;
 }
 
 async function enrichItemsWithImages(items, { mpSlug, mySeq, signal = null }) {
@@ -455,11 +524,47 @@ async function backfillTrayImages(results, { mpSlug, mySeq, signal, resolvedName
   }
 }
 
+function getCartQtyForResult(c, p, dispCond, dispFoil) {
+  if (!state.cart?.length) return 0;
+  const cPid  = Math.round(Number(c?.tcgplayerId)) || 0;
+  const cPlId = c?.productLineId != null ? Number(c.productLineId) : getRowProductLineId(c);
+  const cName = String(c?.name || "").trim().toLowerCase();
+  const cSet  = String(c?.set || c?.setName || "").trim().toLowerCase();
+  const cNum  = String(c?.num || "").trim().toLowerCase();
+  let total = 0;
+
+  for (const r of state.cart) {
+    if ((r.condition || "Near Mint") !== dispCond) continue;
+    if ((r.foilType || "Normal") !== dispFoil) continue;
+    if (p?.sku > 0 && resolvePrice(r).sku === p.sku) {
+      total += r.qty;
+      continue;
+    }
+    const rPid = Math.round(Number(r.tcgplayerId)) || 0;
+    if (cPid > 0 && rPid > 0 && cPid === rPid) {
+      total += r.qty;
+      continue;
+    }
+    if (
+      cName &&
+      String(r.name || "").trim().toLowerCase() === cName &&
+      Number(r.productLineId) === cPlId &&
+      String(r.set || r.setName || "").trim().toLowerCase() === cSet &&
+      String(r.num || "").trim().toLowerCase() === cNum
+    ) {
+      total += r.qty;
+    }
+  }
+  return total;
+}
+
 export function renderTrayResults() {
   const results   = el.manualResultsGrid._results   || [];
   const foilType  = el.manualResultsGrid._foilType  || "";
   const condition = el.manualResultsGrid._condition || "";
   const sortKey   = el.traySort ? el.traySort.value : "stock";
+  const pager     = el.manualResultsGrid._catalogPager;
+  const hasMore   = Boolean(pager && pager.streams.some(s => s.hasMore));
 
   const priceByCard = new Map();
   for (const c of results) {
@@ -493,7 +598,13 @@ export function renderTrayResults() {
     return (pb.stock ?? 0) - (pa.stock ?? 0);
   });
 
-  el.trayTitle.textContent = `${results.length} match${results.length === 1 ? "" : "es"} — click to add`;
+  el.trayTitle.textContent =
+    `${results.length}${hasMore ? "+" : ""} match${results.length === 1 && !hasMore ? "" : "es"} — click to add`;
+  if (el.trayFooter) el.trayFooter.style.display = hasMore ? "flex" : "none";
+  if (el.trayLoadMoreBtn) {
+    el.trayLoadMoreBtn.disabled    = Boolean(pager?.loading);
+    el.trayLoadMoreBtn.textContent = pager?.loading ? "Loading…" : "Load more results";
+  }
   el.manualResultsGrid.innerHTML = sorted.map(c => {
     const origIdx    = results.indexOf(c);
     const p          = priceByCard.get(c);
@@ -516,6 +627,8 @@ export function renderTrayResults() {
       return `<span class="variant-tag ${cls}">${esc(t)}</span>`;
     }).join("")}</div>`;
     const plBadgeHtml = renderProductLineBadge(c);
+    const cartQty     = getCartQtyForResult(c, p, dispCond, dispFoil);
+    const inCartHtml  = cartQty > 0 ? `<span class="badge-in-cart">In cart ×${cartQty}</span>` : "";
     const fixBtnHtml  = p.sku > 0
       ? `<span class="result-micro-actions"><button type="button" class="result-micro-btn" data-card-action="fix-stock" data-idx="${origIdx}" title="Fix ghost inventory or re-condition SKU ${p.sku}">✎ Fix</button></span>`
       : "";
@@ -530,7 +643,7 @@ export function renderTrayResults() {
         <span style="color:var(--muted)">${esc(c.set)}${c.num ? ` #${esc(c.num)}` : ""}${c.setName ? ` · ${esc(c.setName)}` : ""}</span>
         ${tagHtml}
         ${conflictHtml}
-        <div class="result-price-line">${badge} ${stockBadge}${skuLabel ? ` <span style="color:var(--muted);font-size:10px">${esc(skuLabel)}</span>` : ""}</div>
+        <div class="result-price-line">${badge} ${stockBadge} ${inCartHtml}${skuLabel ? ` <span style="color:var(--muted);font-size:10px">${esc(skuLabel)}</span>` : ""}</div>
       </div></div>`;
   }).join("");
 }
@@ -555,9 +668,12 @@ export async function handleManualSubmit(e) {
 
   const mySeq      = ++app.searchSeq;
   const searchPlId = app.productLineId;
+  el.manualResultsGrid._catalogPager = null;
+  if (el.trayFooter) el.trayFooter.style.display = "none";
   let sfCard       = null;
   let resolvedName = "";
   let results;
+  let catalogPager = null;
 
   try {
     el.manualStatus.textContent = "Searching…";
@@ -603,7 +719,7 @@ export async function handleManualSubmit(e) {
     const mpSlug    = app.activeConfig.mpProductLineSlug || "";
     const sellerKey = app.settingsCfg.posSellerKey       || "";
 
-    const catalogPromise = fetchCatalogResults({
+    const catalogPromise = fetchCatalogResultsWithPager({
       setCode, cardNum, searchName, sfSetName,
       inStockOnly, mpSlug, sellerKey, mySeq, signal,
     });
@@ -620,8 +736,9 @@ export async function handleManualSubmit(e) {
           ))
         : Promise.resolve([]);
 
-    const [catalogRaw, invRaw] = await Promise.all([catalogPromise, invPromise]);
+    const [{ items: catalogRaw, pager: nextPager }, invRaw] = await Promise.all([catalogPromise, invPromise]);
     if (app.searchSeq !== mySeq || signal.aborted) return;
+    catalogPager = inStockOnly ? null : nextPager;
 
     const findCatalogMatch = createCatalogMatcher(catalogRaw);
     const newlyCached      = [];
@@ -717,6 +834,8 @@ export async function handleManualSubmit(e) {
   }
 
   if (!results.length) {
+    el.manualResultsGrid._catalogPager = null;
+    if (el.trayFooter) el.trayFooter.style.display = "none";
     el.manualTray.classList.remove("open");
     if (inStockOnly) {
       el.manualStatus.innerHTML =
@@ -732,7 +851,10 @@ export async function handleManualSubmit(e) {
     return;
   }
 
-  if (results.length === 1) {
+  const hasMore = Boolean(catalogPager && catalogPager.streams.some(s => s.hasMore));
+  if (results.length === 1 && !hasMore) {
+    el.manualResultsGrid._catalogPager = null;
+    if (el.trayFooter) el.trayFooter.style.display = "none";
     el.manualTray.classList.remove("open");
     addCardToCartWithFlash(results[0], foilType, condition);
     clearManualInputs();
@@ -740,17 +862,106 @@ export async function handleManualSubmit(e) {
     return;
   }
 
-  el.manualResultsGrid._results   = results;
-  el.manualResultsGrid._foilType  = foilType;
-  el.manualResultsGrid._condition = condition;
+  el.manualResultsGrid._results      = results;
+  el.manualResultsGrid._foilType     = foilType;
+  el.manualResultsGrid._condition    = condition;
+  el.manualResultsGrid._catalogPager = catalogPager;
   renderTrayResults();
   el.manualTray.classList.add("open");
-  el.manualStatus.textContent = `${results.length} matches found.`;
+  el.manualStatus.textContent =
+    `${results.length} match${results.length === 1 ? "" : "es"} found${hasMore ? " (more available)" : ""}.`;
 
   const mpSlug = app.activeConfig.mpProductLineSlug || "";
   backfillTrayImages(results, {
     mpSlug, mySeq, signal, resolvedName,
   }).catch(() => {});
+}
+
+async function handleLoadMore() {
+  const pager = el.manualResultsGrid._catalogPager;
+  if (!pager || pager.loading || app.searchSeq !== pager.mySeq) return;
+  const activeStreams = pager.streams.filter(s => s.hasMore);
+  if (!activeStreams.length) return;
+
+  pager.loading = true;
+  if (el.trayLoadMoreBtn) {
+    el.trayLoadMoreBtn.disabled    = true;
+    el.trayLoadMoreBtn.textContent = "Loading…";
+  }
+
+  const signal = _searchAbortCtrl?.signal || null;
+  const fetched = [];
+  try {
+    const streamResults = await Promise.all(
+      activeStreams.map(async s => {
+        const meta = await searchMpCatalog(
+          pager.query, s.slug, pager.cardNum, pager.searchName,
+          CATALOG_PAGE_SIZE, pager.useSlug, pager.includeOutOfStock, pager.sellerKey,
+          s.nextFrom, pager.useCode, { signal, withMeta: true }
+        );
+        return { stream: s, meta };
+      })
+    );
+    if (app.searchSeq !== pager.mySeq || signal?.aborted) return;
+
+    for (const { stream, meta } of streamResults) {
+      stream.nextFrom = meta.nextFrom;
+      if (meta.totalResults != null) stream.totalResults = meta.totalResults;
+      stream.hasMore = computeStreamHasMore(meta);
+      fetched.push(...meta.items);
+    }
+  } catch (err) {
+    if (err?.name === "AbortError") return;
+    el.manualStatus.textContent = `Lookup error: ${err.message}`;
+    return;
+  } finally {
+    if (el.manualResultsGrid._catalogPager === pager) pager.loading = false;
+  }
+
+  if (app.searchSeq !== pager.mySeq || signal?.aborted) return;
+
+  const results      = el.manualResultsGrid._results || [];
+  const existingIds  = new Set(results.filter(r => r.tcgplayerId != null).map(r => `id:${r.tcgplayerId}`));
+  const existingKeys = new Set(results.map(itemDedupKey));
+  const existingBare = new Set(results.map(baseNameKey));
+  const setFilterTarget = (pager.setCode || pager.sfSetName)
+    ? { set: pager.setCode, setName: pager.sfSetName } : null;
+
+  const newItems = [];
+  for (const c of fetched) {
+    const idKey = c.tcgplayerId != null ? `id:${c.tcgplayerId}` : null;
+    const ek    = itemDedupKey(c);
+    const bk    = baseNameKey(c);
+    if ((idKey && existingIds.has(idKey)) || existingKeys.has(ek) || existingBare.has(bk)) continue;
+    if (setFilterTarget && !setsCompatible(setFilterTarget, c)) continue;
+    const resolvedPlId = getRowProductLineId(c);
+    if (resolvedPlId > 0) c.productLineId = resolvedPlId;
+    else if (c.productLineId == null && pager.searchPlId > 0) c.productLineId = pager.searchPlId;
+    if (idKey) existingIds.add(idKey);
+    existingKeys.add(ek);
+    existingBare.add(bk);
+    newItems.push(c);
+  }
+
+  if (newItems.length === 0) {
+    for (const s of pager.streams) s.hasMore = false;
+  } else {
+    results.push(...newItems);
+  }
+
+  const stillHasMore = pager.streams.some(s => s.hasMore);
+  const prevScroll   = el.manualTray.scrollTop;
+  renderTrayResults();
+  el.manualTray.scrollTop = prevScroll;
+  el.manualStatus.textContent =
+    `${results.length} match${results.length === 1 ? "" : "es"} found${stillHasMore ? " (more available)" : ""}.`;
+
+  if (newItems.length > 0) {
+    const mpSlug = app.activeConfig.mpProductLineSlug || "";
+    backfillTrayImages(results, {
+      mpSlug, mySeq: pager.mySeq, signal, resolvedName: pager.searchName,
+    }).catch(() => {});
+  }
 }
 
 export function initSearchEvents() {
@@ -776,14 +987,22 @@ export function initSearchEvents() {
     el.btnInStockToggle.classList.toggle("active");
     el.btnInStockToggle.setAttribute("aria-pressed", String(el.btnInStockToggle.classList.contains("active")));
   });
+  el.pinTrayBtn?.addEventListener("click", () => {
+    state.trayPinned = !state.trayPinned;
+    el.pinTrayBtn.classList.toggle("active", state.trayPinned);
+    el.pinTrayBtn.setAttribute("aria-pressed", String(state.trayPinned));
+  });
   el.traySort?.addEventListener("change", () => {
     if ((el.manualResultsGrid._results?.length ?? 0) > 1) renderTrayResults();
   });
   el.manualForm.addEventListener("submit", handleManualSubmit);
+  el.trayLoadMoreBtn?.addEventListener("click", handleLoadMore);
   el.closeTrayBtn.addEventListener("click", () => {
     _searchAbortCtrl?.abort();
     el.manualTray.classList.remove("open");
-    el.manualResultsGrid._results = [];
+    el.manualResultsGrid._results      = [];
+    el.manualResultsGrid._catalogPager = null;
+    if (el.trayFooter) el.trayFooter.style.display = "none";
     el.manualResultsGrid.innerHTML = "";
     clearManualInputs();
     el.manualFoil.value = "";
@@ -812,14 +1031,14 @@ export function initSearchEvents() {
       return;
     }
     const card = e.target.closest("[data-idx]");
-    if (card) pickTrayCard(card, e.shiftKey);
+    if (card) pickTrayCard(card, e.shiftKey || state.trayPinned);
   });
   el.manualResultsGrid.addEventListener("keydown", e => {
     const card = e.target.closest("[data-idx]");
     if (!card) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      pickTrayCard(card, e.shiftKey);
+      pickTrayCard(card, e.shiftKey || state.trayPinned);
       return;
     }
     const cards = [...el.manualResultsGrid.querySelectorAll("[data-idx]")];

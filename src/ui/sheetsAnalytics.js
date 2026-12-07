@@ -12,7 +12,7 @@ import {
   applyMergedCloudAgeMap, updateInventoryAgeSnapshots, getInventoryAgeMapSnapshot,
 } from "../api/salesHistoryApi.js";
 import {
-  getAuthToken, refreshAuthToken, getSheetConfig, loadSavedSheetConfig,
+  getAuthToken, refreshAuthToken, getSheetConfig, loadSavedSheetConfig, quoteSheetTab,
 } from "./sheetsIntegration.js";
 
 export const ONLINE_SALES_TAB   = "Online Sales";
@@ -120,9 +120,9 @@ async function writeValueRange(spreadsheetId, rangeA1, values, token) {
   });
 }
 
-async function readExistingOnlineOrderNumbers(spreadsheetId, token) {
+async function readExistingOnlineOrderNumbers(spreadsheetId, onlineTab, token) {
   const url = `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/`
-    + `${encodeURIComponent(`${ONLINE_SALES_TAB}!B2:B`)}`;
+    + `${encodeURIComponent(`${quoteSheetTab(onlineTab)}!B2:B`)}`;
   try {
     const data = await sheetsJsonFetch(url, token);
     const set = new Set();
@@ -147,9 +147,13 @@ function isoDateUtc(d) {
  * Builds the 44-row value matrix for the `Summary` tab using live Google Sheets
  * formulas referencing `'Online Sales'` and the configured in-store tab.
  */
-export function buildSummaryGrid(inStoreTabName = "In-Store Sales", now = new Date()) {
-  const inStoreRef = `'${String(inStoreTabName || "In-Store Sales").replace(/'/g, "''")}'`;
-  const onlineRef  = `'${ONLINE_SALES_TAB}'`;
+export function buildSummaryGrid(
+  inStoreTabName = "In-Store Sales",
+  now = new Date(),
+  onlineTabName = ONLINE_SALES_TAB
+) {
+  const inStoreRef = quoteSheetTab(inStoreTabName || "In-Store Sales");
+  const onlineRef  = quoteSheetTab(onlineTabName || ONLINE_SALES_TAB);
 
   const grid = [
     ["Magickal POS — Store Sales & Velocity Dashboard", "", "", "Last Refreshed:", "=NOW()", "", ""],
@@ -555,7 +559,16 @@ export async function syncOnlineSalesAndSummary(sellerKey, {
   interactive = true,
 } = {}) {
   await loadSavedSheetConfig();
-  const { id: spreadsheetId, tab: inStoreTab } = getSheetConfig();
+  const {
+    id: spreadsheetId,
+    tab: inStoreTab,
+    onlineTab = ONLINE_SALES_TAB,
+    summaryTab = SUMMARY_TAB,
+  } = getSheetConfig();
+
+  if (summaryTab === inStoreTab || summaryTab === onlineTab) {
+    throw new Error(`Summary tab ("${summaryTab}") must be different from In-Store Sales and Online Sales tabs.`);
+  }
 
   onProgress?.("Authorizing Google Sheets…");
   let token = await obtainTokenWithRetry(interactive);
@@ -573,21 +586,23 @@ export async function syncOnlineSalesAndSummary(sellerKey, {
   }
 
   const existingSheets = meta.sheets || [];
-  const onlineTabInfo  = await ensureTab(spreadsheetId, ONLINE_SALES_TAB, token, existingSheets);
-  const summaryTabInfo = await ensureTab(spreadsheetId, SUMMARY_TAB, token, existingSheets);
+  const onlineTabInfo  = await ensureTab(spreadsheetId, onlineTab, token, existingSheets);
+  const summaryTabInfo = await ensureTab(spreadsheetId, summaryTab, token, existingSheets);
+  const quotedOnlineTab  = quoteSheetTab(onlineTab);
+  const quotedSummaryTab = quoteSheetTab(summaryTab);
 
   // Ensure Online Sales header exists
   const a1Res = await sheetsJsonFetch(
-    `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`${ONLINE_SALES_TAB}!A1`)}`,
+    `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`${quotedOnlineTab}!A1`)}`,
     token
   );
   const hasHeader = ((a1Res.values?.[0]?.[0] || "").toString().trim()) === "Date";
   if (!hasHeader) {
-    await appendChunkedRows(spreadsheetId, ONLINE_SALES_TAB, [ONLINE_SALES_COLS], token);
+    await appendChunkedRows(spreadsheetId, quotedOnlineTab, [ONLINE_SALES_COLS], token);
   }
 
   onProgress?.("Checking already-synced online orders…");
-  const existingOrderNumbers = await readExistingOnlineOrderNumbers(spreadsheetId, token);
+  const existingOrderNumbers = await readExistingOnlineOrderNumbers(spreadsheetId, onlineTab, token);
 
   const rangeLabel = searchRange === "LastTwoYears" ? "2-year history" : "last 3 months";
   onProgress?.(`Fetching online orders (${rangeLabel}) from Seller Portal…`);
@@ -609,7 +624,7 @@ export async function syncOnlineSalesAndSummary(sellerKey, {
     },
     onBatch: async (chunkRows, { ordersDone, totalOrders }) => {
       onProgress?.(`Saving batch (${ordersDone.toLocaleString()} / ${totalOrders.toLocaleString()} orders, +${chunkRows.length.toLocaleString()} rows)…`);
-      await appendChunkedRows(spreadsheetId, ONLINE_SALES_TAB, chunkRows, token);
+      await appendChunkedRows(spreadsheetId, quotedOnlineTab, chunkRows, token);
       totalRowsWritten += chunkRows.length;
     },
   });
@@ -617,9 +632,9 @@ export async function syncOnlineSalesAndSummary(sellerKey, {
     throw new Error(ordersRes.reason || "Failed to fetch online orders");
   }
 
-  onProgress?.("Updating Summary KPIs and charts…");
-  const summaryValues = buildSummaryGrid(inStoreTab);
-  await writeValueRange(spreadsheetId, `${SUMMARY_TAB}!A1:G${summaryValues.length}`, summaryValues, token);
+  onProgress?.(`Updating ${summaryTab} KPIs and charts…`);
+  const summaryValues = buildSummaryGrid(inStoreTab, new Date(), onlineTab);
+  await writeValueRange(spreadsheetId, `${quotedSummaryTab}!A1:G${summaryValues.length}`, summaryValues, token);
 
   const batchReqs = buildSummaryFormattingAndCharts(
     summaryTabInfo.sheetId,
@@ -627,6 +642,13 @@ export async function syncOnlineSalesAndSummary(sellerKey, {
     summaryTabInfo.chartIds
   );
   await batchUpdateSpreadsheet(spreadsheetId, batchReqs, token);
+
+  const visibleTabs = existingSheets
+    .filter(s => !s.properties?.hidden)
+    .map(s => s.properties?.title || "")
+    .filter(Boolean);
+  if (!visibleTabs.includes(onlineTab)) visibleTabs.push(onlineTab);
+  if (!visibleTabs.includes(summaryTab)) visibleTabs.push(summaryTab);
 
   return {
     ok:                true,
@@ -636,6 +658,7 @@ export async function syncOnlineSalesAndSummary(sellerKey, {
     skippedExisting:   ordersRes.skippedExisting,
     totalActiveOrders: ordersRes.totalActiveOrders,
     sheetTitle:        meta.properties?.title || "",
+    visibleTabs,
   };
 }
 

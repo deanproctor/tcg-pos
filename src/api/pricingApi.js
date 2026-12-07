@@ -161,6 +161,14 @@ export function parseLiveExportCSV(csvText) {
   const iNumber      = headers.indexOf("Number");
   const iCondition   = headers.indexOf("Condition");
   const iProductLine = headers.indexOf("Product Line");
+  const iMarket      = headers.indexOf("TCG Market Price") >= 0
+    ? headers.indexOf("TCG Market Price")
+    : headers.indexOf("TCG Market");
+  const iLowWithShip = headers.indexOf("TCG Low Price With Shipping");
+  const iLowPrice    = headers.indexOf("TCG Low Price") >= 0
+    ? headers.indexOf("TCG Low Price")
+    : headers.indexOf("TCG Low");
+  const iRarity      = headers.indexOf("Rarity");
 
   if (iId === -1) {
     console.warn("[POS] Live Export CSV header not recognised:", headers.slice(0, 5));
@@ -221,8 +229,15 @@ export function parseLiveExportCSV(csvText) {
     const number       = iNumber      >= 0 ? (cols[iNumber]      ?? "").trim() : "";
     const conditionRaw = iCondition   >= 0 ? (cols[iCondition]   ?? "").trim() : "";
     const productLine  = iProductLine >= 0 ? (cols[iProductLine] ?? "").trim() : "";
+    const marketPrice  = iMarket      >= 0 ? (parseFloat(cols[iMarket])      || 0) : 0;
+    const lowWithShip  = iLowWithShip >= 0 ? (parseFloat(cols[iLowWithShip]) || 0) : 0;
+    const lowPrice     = iLowPrice    >= 0 ? (parseFloat(cols[iLowPrice])    || 0) : 0;
+    const rarity       = iRarity      >= 0 ? (cols[iRarity]      ?? "").trim() : "";
 
-    let entry = { qty, price, skuId: parseInt(id, 10) };
+    let entry = {
+      qty, price, skuId: parseInt(id, 10),
+      marketPrice, lowWithShip, lowPrice, rarity,
+    };
 
     // Index both numbered cards AND numberless items (vintage pre-Exodus MTG, promos, sealed)
     if (productName && conditionRaw) {
@@ -231,6 +246,7 @@ export function parseLiveExportCSV(csvText) {
 
       entry = {
         qty, price, skuId: parseInt(id, 10),
+        marketPrice, lowWithShip, lowPrice, rarity,
         cardName, rawProductName: productName,
         number, condition, foilType, setName, productLine,
       };
@@ -291,6 +307,21 @@ export function parseLiveExportCSV(csvText) {
   map.printingsByProductLine  = printingsByProductLine;
   map.setsByProductLine       = setsByProductLine;
   return map;
+}
+
+/**
+ * Returns deduplicated SKU entries from an inventory Map produced by `parseLiveExportCSV()`.
+ * Filters out secondary `name|num|cond|foil` keys so each numeric SKU appears once.
+ */
+export function getUniqueInventoryEntries(invMap, { inStockOnly = true } = {}) {
+  if (!invMap || typeof invMap.entries !== "function") return [];
+  const out = [];
+  for (const [key, entry] of invMap.entries()) {
+    if (!/^\d+$/.test(String(key))) continue;
+    if (inStockOnly && !(entry?.qty > 0)) continue;
+    out.push(entry);
+  }
+  return out;
 }
 
 /**

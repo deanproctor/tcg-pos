@@ -16,9 +16,9 @@ import {
 } from "../api/scryfallApi.js";
 import {
   app, el, hooks, SUPPORTED_PL_NAMES,
-  resolveProductLineIdFromName, getRowProductLineId, getRowProductLineConfig,
+  resolveProductLineIdFromName, getProductLineConfigById, getRowProductLineId, getRowProductLineConfig,
   productLineColorClass, renderProductLineBadge, getConditionsForProductLine, getFoilTypesForProductLine,
-  renderConditionBadge, trapFocus, fmt, esc,
+  renderConditionBadge, trapFocus, showToast, fmt, esc,
 } from "./posState.js";
 import { resolvePrice, estimateMarketPrice } from "./pricing.js";
 import { addCardToCartWithFlash } from "./cart.js";
@@ -27,11 +27,12 @@ import { getOrderConflict, renderConflictBadge } from "./orderConflicts.js";
 import { initPriceCheckTypeahead } from "./typeahead.js";
 
 let _pcAbortCtrl    = null;
-let _pcSeq          = 0;
-let _pcTrapCleanup  = null;
-let _pcResults      = [];
-let _pcSelectedCard = null;
-let _pcMatrixRows   = [];
+let _pcSeq            = 0;
+let _pcTrapCleanup    = null;
+let _pcResults        = [];
+let _pcSelectedCard   = null;
+let _pcMatrixRows     = [];
+let _pcProductLineId  = 0;
 
 /* ── Search & deduplication (card-level, collapsing condition duplicates) ── */
 
@@ -50,8 +51,8 @@ async function runPriceCheckSearch(e) {
   _pcAbortCtrl = new AbortController();
   const signal = _pcAbortCtrl.signal;
   const mySeq  = ++_pcSeq;
-  const plId   = app.productLineId;
-  const cfg    = app.activeConfig;
+  const plId   = _pcProductLineId;
+  const cfg    = getProductLineConfigById(plId);
 
   el.pcStatus.textContent = "Looking up prices…";
   el.pcResultsList.innerHTML = "";
@@ -250,11 +251,28 @@ function buildMatrixRows(card, marketInfo) {
   return rows;
 }
 
-function renderPriceCheckDetail(card, { loading = false, marketInfo = null } = {}) {
-  const plId = getRowProductLineId(card);
+function buildPriceCheckTcgUrl(card, { condition = "", foilType = "" } = {}) {
+  const pid = Math.round(Number(card?.tcgplayerId));
+  if (pid > 0) {
+    if (condition || foilType) {
+      const params = new URLSearchParams({ Language: "English" });
+      if (condition) params.set("Condition", condition);
+      params.set("page", "1");
+      if (foilType) params.set("Printing", toTcgVariant(foilType));
+      return `https://www.tcgplayer.com/product/${pid}?${params}`;
+    }
+    return `https://www.tcgplayer.com/product/${pid}`;
+  }
   const cfg  = getRowProductLineConfig(card);
-  const pid  = Math.round(Number(card.tcgplayerId));
-  const tcgUrl = pid > 0 ? `https://www.tcgplayer.com/product/${pid}` : null;
+  const slug = typeof cfg?.mpProductLineSlug === "string" ? cfg.mpProductLineSlug : "all";
+  const q    = [card?.name, card?.setName].filter(Boolean).join(" ");
+  return `https://www.tcgplayer.com/search/${slug}/product?q=${encodeURIComponent(q)}&view=grid`;
+}
+
+function renderPriceCheckDetail(card, { loading = false, marketInfo = null } = {}) {
+  const plId   = getRowProductLineId(card);
+  const cfg    = getRowProductLineConfig(card);
+  const tcgUrl = buildPriceCheckTcgUrl(card);
   const imgSrc = card.img || cfg?.fallback || placeholderSvgDataUri(cfg?.label || "TCG");
 
   _pcMatrixRows = loading ? [] : buildMatrixRows(card, marketInfo);
@@ -287,8 +305,16 @@ function renderPriceCheckDetail(card, { loading = false, marketInfo = null } = {
                 ? fmt(r.marketPrice)
                 : `<span title="Estimated from base market price">${fmt(r.marketPrice)} <small style="color:var(--muted)">est</small></span>`;
               const fixDisabled = !(r.sku > 0) ? " disabled title=\"No TCGplayer SKU ID available\"" : "";
+              const rowTcgUrl = buildPriceCheckTcgUrl(card, {
+                condition: r.condition,
+                foilType:  r.foilType,
+              });
               return `<tr class="${hasStock ? "pc-row-instock" : ""}">
-                <td>${renderConditionBadge(r.condition)} <span style="font-size:11px">${esc(r.condition)}</span></td>
+                <td>
+                  <a class="display-card-link" href="${esc(rowTcgUrl)}" target="_blank" rel="noopener noreferrer" title="View ${esc(r.condition)} (${esc(r.foilType)}) on TCGplayer">
+                    ${renderConditionBadge(r.condition)} <span style="font-size:11px">${esc(r.condition)}</span>
+                  </a>
+                </td>
                 <td style="font-size:12px">${esc(r.foilType)}</td>
                 <td style="text-align:right;font-variant-numeric:tabular-nums">${mktLabel}</td>
                 <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:${r.listedPrice != null ? "700" : "400"};color:var(--${r.listedPrice != null ? "green" : "muted"})">
@@ -307,11 +333,15 @@ function renderPriceCheckDetail(card, { loading = false, marketInfo = null } = {
 
   el.pcDetail.innerHTML = `
     <div class="pc-card-header">
-      <img class="pc-card-art card-img-fallback" data-plid="${plId}" src="${esc(imgSrc)}" />
+      <a class="display-card-link" href="${esc(tcgUrl)}" target="_blank" rel="noopener noreferrer" tabindex="-1" title="View on TCGplayer">
+        <img class="pc-card-art card-img-fallback" data-plid="${plId}" src="${esc(imgSrc)}" />
+      </a>
       <div class="pc-card-meta">
         <div class="pc-card-title">
           ${renderProductLineBadge(card)}
-          <strong>${esc(card.name)}</strong>
+          <a class="display-card-link" href="${esc(tcgUrl)}" target="_blank" rel="noopener noreferrer" title="View on TCGplayer">
+            <strong>${esc(card.name)}</strong> <span class="display-link-arrow" aria-hidden="true">↗</span>
+          </a>
         </div>
         <div class="pc-card-sub">
           ${esc(card.set || "")}${card.num ? ` #${esc(card.num)}` : ""}${card.setName ? ` · ${esc(card.setName)}` : ""}
@@ -320,7 +350,7 @@ function renderPriceCheckDetail(card, { loading = false, marketInfo = null } = {
           ${loading ? "" : (totalInStock > 0
             ? `<span class="badge-ok">Total In Stock: ${totalInStock}</span>`
             : `<span class="badge-not-listed">Not in inventory</span>`)}
-          ${tcgUrl ? `<a class="pc-ext-link" href="${esc(tcgUrl)}" target="_blank" rel="noopener noreferrer">View on TCGplayer ↗</a>` : ""}
+          <a class="pc-ext-link" href="${esc(tcgUrl)}" target="_blank" rel="noopener noreferrer">View on TCGplayer ↗</a>
         </div>
       </div>
     </div>
@@ -373,17 +403,30 @@ export function refreshOpenPriceCheck() {
 
 /* ── Open / close & event wiring ─────────────────────────────────────────── */
 
-export function openPriceCheckModal(prefillCard = null) {
-  if (!el.priceCheckModal) return;
-
-  const cfg = app.activeConfig;
+function syncPriceCheckPlUI(plId) {
+  _pcProductLineId = Number(plId) || 0;
+  const cfg = getProductLineConfigById(_pcProductLineId);
   if (el.pcPlBadge) {
     el.pcPlBadge.textContent = cfg.label;
-    el.pcPlBadge.className   = `pl-badge ${productLineColorClass(app.productLineId)}`;
+    el.pcPlBadge.className   = `pl-badge ${productLineColorClass(_pcProductLineId)}`;
   }
+  el.pcPlTabs?.querySelectorAll("[data-pc-plid]").forEach(btn => {
+    const active = Number(btn.dataset.pcPlid) === _pcProductLineId;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
   if (el.pcSetWrap) el.pcSetWrap.style.display = cfg.showSetCode ? "" : "none";
   if (el.pcSet) el.pcSet.placeholder = cfg.setPlaceholder || "SET";
   if (el.pcNum) el.pcNum.placeholder = cfg.numPlaceholder || "#";
+}
+
+export function openPriceCheckModal(prefillCard = null) {
+  if (!el.priceCheckModal) return;
+
+  const initPlId = prefillCard
+    ? (getRowProductLineId(prefillCard) || app.productLineId)
+    : app.productLineId;
+  syncPriceCheckPlUI(initPlId);
 
   el.priceCheckModal.classList.add("open");
   _pcTrapCleanup = trapFocus(el.priceCheckModal);
@@ -417,6 +460,17 @@ export function initPriceCheckUI() {
   el.closePriceCheckBtn?.addEventListener("click", closePriceCheckModal);
   el.priceCheckModal?.addEventListener("click", e => {
     if (e.target === el.priceCheckModal) closePriceCheckModal();
+  });
+
+  el.pcPlTabs?.addEventListener("click", e => {
+    const tab = e.target.closest("[data-pc-plid]");
+    if (!tab) return;
+    const nextPl = Number(tab.dataset.pcPlid);
+    if (nextPl === _pcProductLineId) return;
+    syncPriceCheckPlUI(nextPl);
+    if (el.pcName?.value.trim() || el.pcSet?.value.trim() || el.pcNum?.value.trim()) {
+      runPriceCheckSearch();
+    }
   });
 
   el.pcForm?.addEventListener("submit", runPriceCheckSearch);
@@ -463,15 +517,22 @@ export function initPriceCheckUI() {
         availableVariants:   row.availableVariants,
         availableConditions: row.availableConditions,
       };
-      addCardToCartWithFlash(cardForCart, row.foilType, row.condition);
-      addBtn.textContent = "Added ✓";
+      const addedRow = addCardToCartWithFlash(cardForCart, row.foilType, row.condition);
+      const qtyInCart = addedRow?.qty || 1;
+      addBtn.textContent = `✓ Added (×${qtyInCart})`;
+      addBtn.classList.add("pc-add-btn--added");
       addBtn.disabled = true;
+      showToast(`Added ${row.card.name} (${row.condition}) to cart`, {
+        variant:    "success",
+        durationMs: 2200,
+      });
       setTimeout(() => {
         if (addBtn.isConnected) {
           addBtn.textContent = "+ Cart";
+          addBtn.classList.remove("pc-add-btn--added");
           addBtn.disabled = false;
         }
-      }, 1100);
+      }, 1200);
       return;
     }
 

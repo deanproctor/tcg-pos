@@ -16,6 +16,7 @@
     "https://tcgplayer-ims-image-upload-bucket-prd-us-east-1.s3.us-east-1.amazonaws.com/*",
     "https://api.scryfall.com/*",
     "https://cards.scryfall.io/*",
+    "https://data.scryfall.io/*",
     "https://sheets.googleapis.com/*"
   ],
 
@@ -47,6 +48,8 @@
       "src/ui/priceCheck.js",
       "src/ui/stockAdjust.js",
       "src/ui/repriceModal.js",
+      "src/ui/alertsModal.js",
+      "src/ui/displaysModal.js",
       "src/ui/pricing.js",
       "src/ui/cart.js",
       "src/ui/search.js",
@@ -68,7 +71,10 @@
       "src/api/pricingApi.js",
       "src/api/ordersApi.js",
       "src/api/repriceEngine.js",
-      "src/api/salesHistoryApi.js"
+      "src/api/salesHistoryApi.js",
+      "src/api/mtgMetaCache.js",
+      "src/api/alertsEngine.js",
+      "src/api/displaysEngine.js"
     ],
     "matches": ["chrome-extension://*/*"]
   }]

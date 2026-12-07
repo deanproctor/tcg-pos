@@ -7,7 +7,10 @@ import {
   placeholderSvgDataUri, isPlaceholderImg, getProductIdCache,
 } from "../api/httpHelpers.js";
 import { getCachedThumbnailObjectUrl, isCacheableThumbnailUrl } from "../api/thumbnailCache.js";
-import { parseLiveExportCSV, buildDeductionCSV, buildStockAdjustmentCSV } from "../api/pricingApi.js";
+import { parseLiveExportCSV, buildDeductionCSV, buildStockAdjustmentCSV, getUniqueInventoryEntries } from "../api/pricingApi.js";
+import { classifyMtgColor } from "../api/mtgMetaCache.js";
+import { analyzeInventorySpikes, analyzeInventoryBanlist } from "../api/alertsEngine.js";
+import { buildProductDisplayList } from "../api/displaysEngine.js";
 import {
   getProductLineVariants, buildBatchOptions,
   MTG_DEFAULT_OPTIONS, fetchMpProductLineFacets,
@@ -19,14 +22,14 @@ import {
   getProductLineConfigById, conditionsByPl,
   getConditionsForProductLine, getFoilTypesForProductLine,
   mergeProductLineMetadata, persistCart,
-  focusManualSearch, trapFocus, esc,
+  focusManualSearch, trapFocus, showToast, esc,
 } from "./posState.js";
 import {
   checkSession, checkSheetsConnection, enableConnectionGate,
   markSheetsDisconnected, markSheetsConnected, initConnectionGate,
 } from "./connectionGate.js";
 import { computeSku, resolvePrice, computeCartTotals, hydrateRowMarketPricing } from "./pricing.js";
-import { renderCart, updateTotals, initCartEvents } from "./cart.js";
+import { renderCart, renderHeldCartsBar, updateTotals, initCartEvents, findMatchingCartRow } from "./cart.js";
 import { fetchCatalogResults, initSearchEvents } from "./search.js";
 import {
   setScannerCollapsed, updateScannerAvailability, captureFrame,
@@ -36,7 +39,7 @@ import { closeVerifyModal, initVerifyModal } from "./verifyModal.js";
 import { finishAndClear, initCheckoutEvents } from "./checkout.js";
 import {
   loadInventory, loadScryfallSets, loadCatalogSets,
-  stampInventoryFromProductCache, syncMissingInventoryImages,
+  stampInventoryFromProductCache, syncMissingInventoryImages, initInventoryRefreshUI,
 } from "./inventorySync.js";
 import {
   loadAllSettings, saveSettings, applyFoilMults, initSettingsUI, refreshSettingsMetadataUI,
@@ -54,6 +57,12 @@ import {
 import {
   initRepriceUI, closeRepriceModal, closeRepriceApplyModal,
 } from "./repriceModal.js";
+import {
+  initAlertsUI, closeAlertsModal, refreshAlerts,
+} from "./alertsModal.js";
+import {
+  initDisplaysUI, closeDisplaysModal, refreshDisplaysIfOpen,
+} from "./displaysModal.js";
 
 let _plSwitchSeq     = 0;
 let _scanSwitchSeq   = 0;
@@ -351,6 +360,7 @@ function anyModalOrPaneOpen() {
     "connection-gate-modal", "verify-modal", "checkout-modal", "confirm-modal",
     "history-modal", "settings-pane", "price-check-modal", "stock-adjust-modal",
     "orders-modal", "help-modal", "reprice-modal", "reprice-apply-modal",
+    "alerts-modal", "displays-modal",
   ].some(id => document.getElementById(id)?.classList.contains("open"));
 }
 
@@ -375,6 +385,14 @@ window.addEventListener("keydown", e => {
     }
     if (e.code === "KeyR") {
       toggleModalOrPane(el.repriceModal, closeRepriceModal, () => el.repriceBtn?.click());
+      return;
+    }
+    if (e.code === "KeyD") {
+      toggleModalOrPane(el.displaysModal, closeDisplaysModal, () => el.displaysBtn?.click());
+      return;
+    }
+    if (e.code === "KeyA") {
+      toggleModalOrPane(el.alertsModal, closeAlertsModal, () => el.alertsPill?.click());
       return;
     }
     if (e.code === "KeyO") {
@@ -446,10 +464,12 @@ window.addEventListener("keydown", e => {
   if (e.key === "Escape") {
     if (el.helpModal?.classList.contains("open"))        { closeHelpModal(); return; }
     if (el.repriceApplyModal?.classList.contains("open")) { closeRepriceApplyModal(); return; }
-    if (el.repriceModal?.classList.contains("open"))     { closeRepriceModal(); return; }
-    if (el.stockAdjustModal?.classList.contains("open")) { closeStockAdjustModal(); return; }
-    if (el.ordersModal?.classList.contains("open"))      { closeOrdersModal(); return; }
     if (el.priceCheckModal?.classList.contains("open"))  { closePriceCheckModal(); return; }
+    if (el.stockAdjustModal?.classList.contains("open")) { closeStockAdjustModal(); return; }
+    if (el.repriceModal?.classList.contains("open"))     { closeRepriceModal(); return; }
+    if (el.alertsModal?.classList.contains("open"))      { closeAlertsModal(); return; }
+    if (el.displaysModal?.classList.contains("open"))    { closeDisplaysModal(); return; }
+    if (el.ordersModal?.classList.contains("open"))      { closeOrdersModal(); return; }
     if (document.getElementById("history-modal")?.classList.contains("open")) {
       document.getElementById("close-history-footer-btn")?.click();
       return;
@@ -464,6 +484,11 @@ window.addEventListener("keydown", e => {
     if (el.manualTray.classList.contains("open")) {
       el.manualTray.classList.remove("open");
       focusManualSearch();
+      return;
+    }
+    if (el.toolsMenuPopover?.classList.contains("open")) {
+      el.toolsMenuPopover.classList.remove("open");
+      el.toolsMenuBtn?.setAttribute("aria-expanded", "false");
       return;
     }
   }
@@ -517,7 +542,33 @@ initOrderConflictsUI();
 initPriceCheckUI();
 initStockAdjustUI();
 initRepriceUI();
+initAlertsUI();
+initDisplaysUI();
 initCartEvents();
+initInventoryRefreshUI();
+
+/* ── Header Tools ▾ dropdown ────────────────────────────────────── */
+{
+  const closeToolsMenu = () => {
+    el.toolsMenuPopover?.classList.remove("open");
+    el.toolsMenuBtn?.setAttribute("aria-expanded", "false");
+  };
+  el.toolsMenuBtn?.addEventListener("click", e => {
+    e.stopPropagation();
+    const opening = !el.toolsMenuPopover?.classList.contains("open");
+    el.toolsMenuPopover?.classList.toggle("open", opening);
+    el.toolsMenuBtn?.setAttribute("aria-expanded", String(opening));
+  });
+  el.toolsMenuPopover?.addEventListener("click", closeToolsMenu);
+  document.addEventListener("click", e => {
+    if (!e.target.closest("#tools-menu-wrap")) closeToolsMenu();
+  });
+}
+
+hooks.onInventoryLoaded = ({ isCached } = {}) => {
+  refreshAlerts({ updateBaseline: !isCached }).catch(() => {});
+  refreshDisplaysIfOpen();
+};
 
 el.helpBtn?.addEventListener("click", openHelpModal);
 el.closeHelpBtn?.addEventListener("click", closeHelpModal);
@@ -562,14 +613,24 @@ initHistoryModal(
     : (PRODUCT_LINE_CONFIGS[app.productLineId]?.qlProductLineId != null ? app.productLineId : 1);
 
   syncProductLineUI(app.activeConfig, app.productLineId);
-  setSheetConfig(app.settingsCfg.posSheetId, app.settingsCfg.posSheetTab);
+  setSheetConfig(app.settingsCfg.posSheetId, app.settingsCfg.posSheetTab, {
+    onlineTab:  app.settingsCfg.posSheetOnlineTab,
+    summaryTab: app.settingsCfg.posSheetSummaryTab,
+  });
 
   try {
-    const saved = await chrome.storage.session.get("posCart");
+    const saved = await chrome.storage.session.get(["posCart", "posHeldCarts"]);
+    if (Array.isArray(saved.posHeldCarts)) {
+      state.heldCarts = saved.posHeldCarts;
+      renderHeldCartsBar();
+    }
     if (saved.posCart && Array.isArray(saved.posCart) && saved.posCart.length) {
       state.cart    = saved.posCart;
       app.nextRowId = Math.max(0, ...state.cart.map(r => Number(r.rowId) || 0)) + 1;
-      el.scannerStatus.textContent = `Restored ${saved.posCart.length} cart item(s) from previous session.`;
+      showToast(`Restored ${saved.posCart.length} cart item(s) from previous session.`, {
+        variant:    "info",
+        durationMs: 3200,
+      });
     }
   } catch { /* storage not available */ }
 
@@ -658,5 +719,11 @@ if (window.__POS_TEST_MODE) {
     get buildStockAdjustmentCSV()        { return buildStockAdjustmentCSV; },
     get getOrderConflict()               { return getOrderConflict; },
     get unshippedOrders()                { return app.unshippedOrders; },
+    get getUniqueInventoryEntries()      { return getUniqueInventoryEntries; },
+    get analyzeInventorySpikes()         { return analyzeInventorySpikes; },
+    get analyzeInventoryBanlist()        { return analyzeInventoryBanlist; },
+    get buildProductDisplayList()        { return buildProductDisplayList; },
+    get classifyMtgColor()               { return classifyMtgColor; },
+    get findMatchingCartRow()            { return findMatchingCartRow; },
   };
 }

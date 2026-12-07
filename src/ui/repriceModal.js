@@ -127,10 +127,31 @@ function renderTierBadge(c) {
   const parts = [];
   if (c.tier && TIER_LABELS[c.tier]) parts.push(TIER_LABELS[c.tier]);
   if (c.guardrailed) parts.push("Guard");
-  if (!parts.length) return "";
-  return parts.map(label =>
+
+  const minMkt     = Number(app.settingsCfg?.posAlertMinMarket ?? SETTINGS_DEFAULTS.posAlertMinMarket);
+  const spikePct   = Number(app.settingsCfg?.posAlertSpikePct ?? SETTINGS_DEFAULTS.posAlertSpikePct);
+  const spikeDllrs = Number(app.settingsCfg?.posAlertSpikeDollars ?? SETTINGS_DEFAULTS.posAlertSpikeDollars);
+  const buyoutRat  = Number(app.settingsCfg?.posAlertBuyoutRatio ?? SETTINGS_DEFAULTS.posAlertBuyoutRatio);
+  const buyerShip  = Number(app.settingsCfg?.posRepriceBuyerShipping ?? SETTINGS_DEFAULTS.posRepriceBuyerShipping);
+
+  const mkt = Number(c.marketPrice) || 0;
+  const old = Number(c.oldPrice) || 0;
+  const gap = mkt - old;
+  const pct = old > 0 ? (gap / old) * 100 : 0;
+  const isSpike = mkt >= minMkt && old > 0 && gap >= spikeDllrs && pct >= spikePct;
+
+  const lowWithShip = Number(c.lowWithShip) || 0;
+  const lowNet = lowWithShip > 0
+    ? (lowWithShip - buyerShip >= 5 ? lowWithShip - buyerShip : Math.max(0, lowWithShip - Math.max(buyerShip, 1.49)))
+    : 0;
+  const isBuyout = mkt >= 2 && lowNet >= mkt * buyoutRat && (lowNet - mkt) >= 3 && old < lowNet * 0.90;
+
+  const chips = parts.map(label =>
     `<span class="reprice-cfg-chip" style="padding:1px 5px;font-size:10px">${esc(label)}</span>`
-  ).join(" ");
+  );
+  if (isSpike)  chips.push(`<span class="alert-badge alert-badge--spike" style="padding:1px 5px;font-size:10px">🔥 Spike</span>`);
+  if (isBuyout) chips.push(`<span class="alert-badge alert-badge--buyout" style="padding:1px 5px;font-size:10px">Buyout</span>`);
+  return chips.join(" ");
 }
 
 function renderChangesTable() {

@@ -16,6 +16,7 @@ import { getCartOrderConflicts } from "./orderConflicts.js";
 let _checkoutTrapCleanup  = null;
 let _saleRecordedForModal = false;
 let _checkoutSucceeded    = false;
+let _pendingSaleRecord    = null;
 let _postCheckoutInvTimer = null;
 let _autoCloseTimer       = null;
 
@@ -66,32 +67,44 @@ function setStep(stepEl, mode, label) {
   stepEl.querySelector(".step-status").textContent = label;
 }
 
-export function recordSaleAndClearCart() {
-  if (!state.cart.length) return;
-  const { credit, tax, grand } = computeCartTotals();
-  const items = state.cart.map(row => {
-    const p = resolvePrice(row);
-    return {
-      name:      row.name,
-      set:       row.set,
-      setName:   row.setName   || "",
-      num:       row.num       || "",
-      foilType:  row.foilType  || "Normal",
-      condition: row.condition || "Near Mint",
-      qty:       row.qty,
-      unitPrice: p.unitPrice,
-      sku:       p.sku,
-    };
-  });
-  const record = {
-    id:        String(Date.now()),
-    ts:        new Date().toISOString(),
-    credit:    +credit.toFixed(2),
-    tax:       +tax.toFixed(2),
-    total:     +grand.toFixed(2),
+export function buildSaleRecordFromResolved(
+  resolvedRows,
+  { credit = 0, tax = 0, grand = 0 } = {},
+  { now = Date.now() } = {}
+) {
+  const items = (resolvedRows || []).map(({ row, p }) => ({
+    name:      row.name,
+    set:       row.set,
+    setName:   row.setName   || "",
+    num:       row.num       || "",
+    foilType:  row.foilType  || "Normal",
+    condition: row.condition || "Near Mint",
+    qty:       row.qty,
+    unitPrice: p.unitPrice,
+    sku:       p.sku,
+  }));
+  return {
+    id:        String(now),
+    ts:        new Date(now).toISOString(),
+    credit:    +Number(credit || 0).toFixed(2),
+    tax:       +Number(tax || 0).toFixed(2),
+    total:     +Number(grand || 0).toFixed(2),
     itemCount: items.reduce((s, i) => s + i.qty, 0),
     items,
   };
+}
+
+export function recordSaleAndClearCart(prebuiltRecord = null) {
+  if (!prebuiltRecord && !state.cart.length) return;
+  const now    = Date.now();
+  const record = prebuiltRecord
+    ? { ...prebuiltRecord, id: String(now), ts: new Date(now).toISOString() }
+    : buildSaleRecordFromResolved(
+        state.cart.map(row => ({ row, p: resolvePrice(row) })),
+        computeCartTotals(),
+        { now }
+      );
+  _pendingSaleRecord = null;
 
   if (!window.__POS_TEST_MODE) {
     appendSaleToSheets(record).then(result => {
@@ -140,6 +153,7 @@ export async function runCheckoutPipeline() {
   try {
     const { itemCount, subtotal, credit, tax, grand } = computeCartTotals();
     const resolvedRows = state.cart.map(row => ({ row, p: resolvePrice(row) }));
+    const saleSnapshot = buildSaleRecordFromResolved(resolvedRows, { credit, tax, grand });
     const deductItems = resolvedRows
       .filter(({ p }) => p.deductible)
       .map(({ row, p }) => ({
@@ -184,6 +198,7 @@ export async function runCheckoutPipeline() {
     cancelAutoCloseTimer();
     _saleRecordedForModal = false;
     _checkoutSucceeded    = false;
+    _pendingSaleRecord    = saleSnapshot;
     el.checkoutModal.classList.add("open");
     _checkoutTrapCleanup = trapFocus(el.checkoutModal);
     el.closeCheckoutX.disabled       = true;
@@ -251,8 +266,8 @@ export async function runCheckoutPipeline() {
       setStep(el.step4, "done", "✓ Done");
 
       _checkoutSucceeded = true;
+      recordSaleAndClearCart(_pendingSaleRecord);
       if (deductedRows) applyOptimisticInventoryDeduction(deductedRows);
-      recordSaleAndClearCart();
       if (deductItems.length > 0 && !window.__POS_TEST_MODE) {
         schedulePostCheckoutInventoryRefresh();
       }
@@ -288,6 +303,7 @@ export async function runCheckoutPipeline() {
       }
     } catch (err) {
       _checkoutSucceeded = false;
+      _pendingSaleRecord = null;
       for (const stepEl of [el.step1, el.step2, el.step3, el.step4]) {
         if (stepEl.classList.contains("running")) setStep(stepEl, "error", "✗ Error");
       }
@@ -310,12 +326,13 @@ export async function runCheckoutPipeline() {
 
 export function finishAndClear({ silentToast = false } = {}) {
   cancelAutoCloseTimer();
-  if (_checkoutSucceeded && !_saleRecordedForModal && state.cart.length) {
-    recordSaleAndClearCart();
+  if (_checkoutSucceeded && !_saleRecordedForModal && (state.cart.length || _pendingSaleRecord)) {
+    recordSaleAndClearCart(_pendingSaleRecord);
   }
   const wasSuccess = _checkoutSucceeded;
   _saleRecordedForModal = false;
   _checkoutSucceeded    = false;
+  _pendingSaleRecord    = null;
   if (_checkoutTrapCleanup) { _checkoutTrapCleanup(); _checkoutTrapCleanup = null; }
   el.checkoutModal.classList.remove("open");
   if (!silentToast) {

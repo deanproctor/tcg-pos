@@ -253,7 +253,7 @@ async function ensureSheetsHeader(token) {
 }
 
 /** Convert a sale record into sheet row arrays (one per line item). */
-function saleToRows(record) {
+export function saleToRows(record) {
   const dateStr = new Date(record.ts).toLocaleString("en-US", {
     year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", hour12: true,

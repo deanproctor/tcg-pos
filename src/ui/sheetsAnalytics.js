@@ -770,3 +770,199 @@ export async function syncInventoryAgeFromCsv(csv, { interactive = false, now = 
     daysUnsoldBySku,
   };
 }
+
+/* ── Sub-$5 Free-Shipping Cart Average (for Repricer Amortization) ─────────── */
+
+export const SUB5_CART_STATS_CACHE_KEY = "posSub5CartStatsCache";
+const DEFAULT_SUB5_CART_CACHE_TTL_MS   = 24 * 60 * 60 * 1000;
+
+function parseSheetNum(val) {
+  if (typeof val === "number") return Number.isFinite(val) ? val : NaN;
+  const s = String(val ?? "").replace(/[$,\s]/g, "").trim();
+  if (!s) return NaN;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+function parseSheetDateTs(val) {
+  if (typeof val === "number" && Number.isFinite(val) && val > 20_000) {
+    // Google Sheets / Excel serial day number (epoch 1899-12-30 UTC)
+    return Date.UTC(1899, 11, 30) + Math.round(val * 86_400_000);
+  }
+  const s = String(val ?? "").trim();
+  if (!s) return NaN;
+  return Date.parse(s);
+}
+
+/**
+ * Computes the average cart total for qualifying free-shipping online orders
+ * containing at least one sub-$5 single (`$5.00 <= productTotal < $50.00`).
+ *
+ * Expects rows matching `ONLINE_SALES_COLS`:
+ *   0=Date, 1=Order #, 2=Status, 9=Type, 10=Qty, 11=Unit Price, 12=Line Total, 14=Order Shipping
+ */
+export function computeSub5CartStats(rows, { now = Date.now(), maxAgeDays = 180 } = {}) {
+  const orders = new Map();
+
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!Array.isArray(row)) continue;
+    const orderNum = String(row[1] ?? "").trim();
+    if (!orderNum) continue;
+
+    const status = String(row[2] ?? "").trim();
+    if (/cancel|refund/i.test(status)) continue;
+
+    let ord = orders.get(orderNum);
+    if (!ord) {
+      ord = {
+        dateTs:        NaN,
+        shippingAmt:   null,
+        productTotal:  0,
+        hasSub5Single: false,
+        hasSealed:     false,
+      };
+      orders.set(orderNum, ord);
+    }
+
+    if (Number.isNaN(ord.dateTs)) {
+      const ts = parseSheetDateTs(row[0]);
+      if (!Number.isNaN(ts)) ord.dateTs = ts;
+    }
+
+    const typeStr  = String(row[9] ?? "").trim().toLowerCase();
+    const isSealed = typeStr === "sealed";
+    if (isSealed) ord.hasSealed = true;
+
+    const qty       = parseSheetNum(row[10]);
+    const unitPrice = parseSheetNum(row[11]);
+    const lineRaw   = parseSheetNum(row[12]);
+    const lineTotal = Number.isFinite(lineRaw)
+      ? lineRaw
+      : ((Number.isFinite(qty) && Number.isFinite(unitPrice)) ? qty * unitPrice : 0);
+
+    if (lineTotal > 0) ord.productTotal += lineTotal;
+    if (!isSealed && Number.isFinite(unitPrice) && unitPrice > 0 && unitPrice < 5.00) {
+      ord.hasSub5Single = true;
+    }
+
+    if (ord.shippingAmt === null) {
+      const shipRaw = parseSheetNum(row[14]);
+      if (Number.isFinite(shipRaw)) ord.shippingAmt = shipRaw;
+    }
+  }
+
+  const allBandOrders = [];
+  for (const ord of orders.values()) {
+    if (ord.hasSealed || !ord.hasSub5Single) continue;
+    if (ord.productTotal < 5.00 || ord.productTotal >= 50.00) continue;
+    allBandOrders.push(ord);
+  }
+
+  const freeShipOrders = allBandOrders.filter(o => (o.shippingAmt ?? 0) <= 0.005);
+
+  let mode = "none";
+  let pool = [];
+  if (freeShipOrders.length >= 5) {
+    mode = "free_ship";
+    pool = freeShipOrders;
+  } else if (allBandOrders.length >= 5) {
+    mode = "all_orders";
+    pool = allBandOrders;
+  } else {
+    pool = freeShipOrders.length ? freeShipOrders : allBandOrders;
+  }
+
+  const cutoffTs = now - maxAgeDays * 86_400_000;
+  const recentPool = pool.filter(o => !Number.isNaN(o.dateTs) && o.dateTs >= cutoffTs);
+  const sample = recentPool.length >= 10 ? recentPool : pool;
+
+  if (!sample.length) {
+    return {
+      avgCart:            null,
+      rawAvgCart:         null,
+      medianCart:         null,
+      sampleSize:         0,
+      freeShipSampleSize: freeShipOrders.length,
+      mode:               "none",
+      totalOrdersScanned: orders.size,
+    };
+  }
+
+  const totals = sample.map(o => o.productTotal).sort((a, b) => a - b);
+  const sum = totals.reduce((acc, v) => acc + v, 0);
+  const rawAvgCart = +(sum / totals.length).toFixed(2);
+  const mid = Math.floor(totals.length / 2);
+  const medianCart = +(
+    totals.length % 2 === 1 ? totals[mid] : (totals[mid - 1] + totals[mid]) / 2
+  ).toFixed(2);
+
+  const avgCart = mode !== "none"
+    ? Math.min(35.00, Math.max(5.00, rawAvgCart))
+    : null;
+
+  return {
+    avgCart,
+    rawAvgCart,
+    medianCart,
+    sampleSize:         totals.length,
+    freeShipSampleSize: freeShipOrders.length,
+    mode,
+    totalOrdersScanned: orders.size,
+  };
+}
+
+/**
+ * Reads the `Online Sales` tab from Google Sheets (cached 24h in `chrome.storage.local`)
+ * and returns the store's actual average free-shipping cart size for sub-$5 orders.
+ * Returns `null` silently if Google Sheets is not configured or not authorized.
+ */
+export async function fetchSub5FreeShipCartStats({
+  interactive  = false,
+  forceRefresh = false,
+  cacheTtlMs   = DEFAULT_SUB5_CART_CACHE_TTL_MS,
+} = {}) {
+  const now = Date.now();
+  if (!forceRefresh) {
+    try {
+      if (typeof chrome !== "undefined" && chrome?.storage?.local) {
+        const stored = await chrome.storage.local.get(SUB5_CART_STATS_CACHE_KEY);
+        const cached = stored?.[SUB5_CART_STATS_CACHE_KEY];
+        if (cached?.version === 2 && cached?.ts && (now - cached.ts) < cacheTtlMs && cached.stats) {
+          return { ...cached.stats, source: "cache" };
+        }
+      }
+    } catch { /* ignore cache read failures */ }
+  }
+
+  await loadSavedSheetConfig();
+  const { id: spreadsheetId, onlineTab = ONLINE_SALES_TAB } = getSheetConfig();
+  if (!spreadsheetId) return null;
+
+  let token;
+  try {
+    token = await getAuthToken(interactive);
+  } catch {
+    return null;
+  }
+
+  try {
+    const range = `${quoteSheetTab(onlineTab)}!A2:O`;
+    const url = `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/`
+      + `${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE`;
+    const data = await sheetsJsonFetch(url, token);
+    const stats = computeSub5CartStats(data.values || [], { now });
+
+    try {
+      if (typeof chrome !== "undefined" && chrome?.storage?.local) {
+        await chrome.storage.local.set({ [SUB5_CART_STATS_CACHE_KEY]: { version: 2, ts: now, stats } });
+      }
+    } catch { /* ignore cache write failures */ }
+
+    return { ...stats, source: "sheets" };
+  } catch (err) {
+    if (err.status === 401) {
+      chrome.identity?.removeCachedAuthToken?.({ token }, () => {});
+    }
+    return null;
+  }
+}

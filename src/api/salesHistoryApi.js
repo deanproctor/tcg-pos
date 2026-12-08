@@ -123,6 +123,8 @@ export function summarizeLatestSales(salesArray, { isFoil = false, now = Date.no
   let sold30 = 0;
   let txn30  = 0;
   let lastSaleTs = 0;
+  let lastSalePriceTs = 0;
+  let lastSalePrice   = null;
   let oldestFetchedTs = Infinity;
   let matchingCount = 0;
 
@@ -137,6 +139,12 @@ export function summarizeLatestSales(salesArray, { isFoil = false, now = Date.no
 
     if (Number.isNaN(ts)) continue;
     if (ts > lastSaleTs) lastSaleTs = ts;
+
+    const purchasePrice = Number(s?.purchasePrice) || 0;
+    if (purchasePrice > 0 && ts >= lastSalePriceTs) {
+      lastSalePriceTs = ts;
+      lastSalePrice   = Math.round((purchasePrice + (Number(s?.shippingPrice) || 0)) * 100) / 100;
+    }
 
     const age = (now - ts) / DAY;
     if (age <= 30) {
@@ -153,6 +161,7 @@ export function summarizeLatestSales(salesArray, { isFoil = false, now = Date.no
     sold30,
     txn30,
     daysSinceLastSale: lastSaleTs ? Math.max(0, Math.round((now - lastSaleTs) / DAY)) : null,
+    lastSalePrice,
   };
 }
 
@@ -164,6 +173,8 @@ export function summarizeSkuHistory(sku, now = Date.now()) {
   const buckets = Array.isArray(sku?.buckets) ? sku.buckets : [];
   let sold30 = 0, txn30 = 0, sold90 = 0, txn90 = 0;
   let lastSaleTs = 0;
+  let lastSalePriceTs = 0;
+  let lastSalePrice = null;
   let saleValueSum = 0, saleValueQty = 0;
 
   for (const b of buckets) {
@@ -174,13 +185,19 @@ export function summarizeSkuHistory(sku, now = Date.now()) {
     const txn = Number(b.transactionCount) || 0;
     if (age <= 92) { sold90 += qty; txn90 += txn; }
     if (age <= 30) { sold30 += qty; txn30 += txn; }
-    if (txn > 0) {
+    if (txn > 0 || qty > 0) {
       if (ts > lastSaleTs) lastSaleTs = ts;
-      const lo = Number(b.lowSalePriceWithShipping) || 0;
-      const hi = Number(b.highSalePriceWithShipping) || 0;
-      if (lo > 0 || hi > 0) {
-        const mid = lo > 0 && hi > 0 ? (lo + hi) / 2 : (lo || hi);
-        saleValueSum += mid * txn;
+      const lo  = Number(b.lowSalePriceWithShipping) || 0;
+      const hi  = Number(b.highSalePriceWithShipping) || 0;
+      const mkt = Number(b.marketPrice) || 0;
+      const mid = lo > 0 && hi > 0 ? (lo + hi) / 2 : (lo || hi || mkt);
+      if (mid > 0 && ts >= lastSalePriceTs) {
+        lastSalePriceTs = ts;
+        lastSalePrice   = Math.round(mid * 100) / 100;
+      }
+      if (txn > 0 && (lo > 0 || hi > 0)) {
+        const avg = lo > 0 && hi > 0 ? (lo + hi) / 2 : (lo || hi);
+        saleValueSum += avg * txn;
         saleValueQty += txn;
       }
     }
@@ -192,6 +209,7 @@ export function summarizeSkuHistory(sku, now = Date.now()) {
     variant:    sku?.variant || "",
     sold30, txn30, sold90, txn90,
     daysSinceLastSale: lastSaleTs ? Math.max(0, Math.round((now - lastSaleTs) / DAY)) : null,
+    lastSalePrice,
     avgSaleWithShip90: saleValueQty ? +(saleValueSum / saleValueQty).toFixed(2) : null,
   };
 }
@@ -324,7 +342,13 @@ export async function fetchProductPriceHistory(pid, pacer, {
     for (const s of Array.isArray(data?.result) ? data.result : []) {
       if (s?.skuId == null) continue;
       const sum   = summarizeSkuHistory(s);
-      const entry = { ts, sold30: sum.sold30, txn30: sum.txn30, daysSinceLastSale: sum.daysSinceLastSale };
+      const entry = {
+        ts,
+        sold30:            sum.sold30,
+        txn30:             sum.txn30,
+        daysSinceLastSale: sum.daysSinceLastSale,
+        lastSalePrice:     sum.lastSalePrice,
+      };
       const skuKey = String(s.skuId);
       cache[`sku:${skuKey}`] = entry;
       bySkuMap.set(skuKey, entry);
@@ -410,11 +434,32 @@ async function fetchConditionPair(pid, condId, pacer, {
 }
 
 function getFreshCachedHit(cache, r, pid, condId, bucket, now) {
+  const isFresh = e => Boolean(e?.ts && now - e.ts < SALES_CACHE_TTL_MS && "lastSalePrice" in e);
   const bySku = cache[`sku:${r.sku}`];
-  if (bySku?.ts && now - bySku.ts < SALES_CACHE_TTL_MS) return bySku;
+  if (isFresh(bySku)) return bySku;
   const byPair = cache[`${pid}|${condId}|${bucket}`];
-  if (byPair?.ts && now - byPair.ts < SALES_CACHE_TTL_MS) return byPair;
+  if (isFresh(byPair)) return byPair;
   return null;
+}
+
+/**
+ * Pure read-only lookup returning cached velocity + `lastSalePrice` entries
+ * already stored in `posSalesVelocityCache` (makes zero network requests).
+ */
+export async function getCachedSalesVelocityMap(rows, { resolveProductId = null } = {}) {
+  const cache = await loadCache();
+  const now   = Date.now();
+  const bySku = new Map();
+  for (const r of rows || []) {
+    const skuKey = String(r?.sku || "");
+    if (!skuKey) continue;
+    const pid    = Math.round(Number(r.productId || resolveProductId?.(r) || 0));
+    const condId = conditionToTcgId(r.condition);
+    const bucket = isFoilCondition(r.condition) ? "F" : "N";
+    const hit    = getFreshCachedHit(cache, r, pid, condId, bucket, now);
+    if (hit) bySku.set(skuKey, hit);
+  }
+  return bySku;
 }
 
 /**

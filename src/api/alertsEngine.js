@@ -12,7 +12,7 @@ export const ALERT_DEFAULTS = {
   spikeDollars:   2.00,
   buyoutRatio:    1.50,
   skipSealed:     true,
-  buyerShipping:  1.22,
+  buyerShipping:  0.00,
 };
 
 function roundCents(n) {
@@ -25,11 +25,14 @@ function escapeCsvCell(val) {
   return s;
 }
 
-function getEffectiveLowListing(lowWithShip, buyerShipping) {
+function getEffectiveLowListing(lowWithShip, buyerShipping, marketPrice = 0) {
   if (!(lowWithShip > 0)) return 0;
-  const testPrice = lowWithShip - buyerShipping;
-  if (testPrice >= 5.00) return testPrice;
-  return Math.max(0, lowWithShip - Math.max(buyerShipping, 1.49));
+  const hi = lowWithShip - buyerShipping;
+  const lo = Math.max(0, lowWithShip - Math.max(buyerShipping, 1.49));
+  if (marketPrice > 0 && marketPrice < 5.00) {
+    return lo < 4.995 ? lo : hi;
+  }
+  return hi >= 5.00 ? hi : lo;
 }
 
 function isSealedEntry(entry) {
@@ -128,7 +131,7 @@ export function analyzeInventorySpikes(
     const marketPrice = Number(e?.marketPrice) || 0;
     const listedPrice = Number(e?.price) || 0;
     const lowWithShip = Number(e?.lowWithShip) || 0;
-    const lowListing  = getEffectiveLowListing(lowWithShip, buyerShipping);
+    const lowListing  = getEffectiveLowListing(lowWithShip, buyerShipping, marketPrice);
 
     const signals = [];
 

@@ -771,7 +771,7 @@
 
 <!-- ── Inventory Reprice Preview & Apply Modal ──────────────────── -->
 <div id="reprice-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reprice-modal-title">
-  <div class="modal" style="max-width:1000px">
+  <div class="modal" style="max-width:1120px">
     <div class="modal-header">
       <div style="display:flex;align-items:center;gap:10px">
         <strong id="reprice-modal-title">Inventory Repricing</strong>
@@ -1191,15 +1191,8 @@
         <div class="settings-card">
           <div class="settings-section-label">Repricing Rules</div>
           <p class="settings-panel-desc">
-            Accounts for TCGplayer fees (10.25% marketplace + 2.5% CC + $0.30 flat), $1.49 minimum buyer shipping under $5, and tracked shipping thresholds.
+            Standard Level 4 fees (10.75% commission capped at $75 + 2.5% CC incl. tax + $0.30 flat), pure ROI on buy cost (40% very high velocity / 20% standard), and Free Shipping over $5 ($0 sort rank even under $5, using actual Sheets &lt;$5 cart avg).
           </p>
-          <div class="settings-row">
-            <label for="settings-reprice-strategy">Pricing strategy</label>
-            <select id="settings-reprice-strategy" class="settings-select">
-              <option value="velocity">Velocity-Tiered</option>
-              <option value="legacy">Legacy Cost-Plus</option>
-            </select>
-          </div>
           <div class="settings-row">
             <label for="settings-reprice-skip-sealed">Skip sealed (Unopened) products</label>
             <input id="settings-reprice-skip-sealed" type="checkbox" checked />
@@ -1210,7 +1203,7 @@
                    class="settings-num-input" placeholder="0.55" />
           </div>
           <div class="settings-row">
-            <label for="settings-reprice-profit">Target profit % (decimal)</label>
+            <label for="settings-reprice-profit">High-velocity ROI floor (decimal)</label>
             <input id="settings-reprice-profit" type="number" min="0" max="5" step="0.01"
                    class="settings-num-input" placeholder="0.40" />
           </div>
@@ -1220,48 +1213,23 @@
                    class="settings-num-input" placeholder="0.82" />
           </div>
           <div class="settings-row">
-            <label for="settings-reprice-buyer-shipping">Buyer shipping ($)</label>
+            <label for="settings-reprice-buyer-shipping">Buyer shipping ($) (0 = Free over $5)</label>
             <input id="settings-reprice-buyer-shipping" type="number" min="0" max="50" step="0.01"
-                   class="settings-num-input" placeholder="1.22" />
+                   class="settings-num-input" placeholder="0.00" />
           </div>
           <div class="settings-row">
             <label for="settings-reprice-min-price">Minimum listing price ($)</label>
             <input id="settings-reprice-min-price" type="number" min="0.01" max="100" step="0.01"
                    class="settings-num-input" placeholder="0.15" />
           </div>
+          <div class="settings-section-label" style="margin-top:10px">Velocity Tiers</div>
           <div class="settings-row">
-            <label for="settings-reprice-max-reduction">Max $ reduction below market</label>
-            <input id="settings-reprice-max-reduction" type="number" min="0" max="10000" step="0.25"
-                   class="settings-num-input" placeholder="Unlimited" />
-          </div>
-          <div class="settings-section-label" style="margin-top:10px">Velocity &amp; Bulk Tiers</div>
-          <div class="settings-row">
-            <label for="settings-reprice-sub50-pct">Under $0.50 flat % of Market (floored)</label>
-            <input id="settings-reprice-sub50-pct" type="number" min="0.1" max="1" step="0.01"
-                   class="settings-num-input" placeholder="0.85" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-reprice-bulk-aging-days">Bulk aging ($0.50–$1.43) days unsold (0=off)</label>
-            <input id="settings-reprice-bulk-aging-days" type="number" min="0" max="365" step="1"
-                   class="settings-num-input" placeholder="60" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-reprice-bulk-aging-pct">Bulk aging % of Market (floored)</label>
-            <input id="settings-reprice-bulk-aging-pct" type="number" min="0.1" max="1" step="0.01"
-                   class="settings-num-input" placeholder="0.85" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-reprice-hot-cutoff">Hot tier min 30d sales (hold Market)</label>
+            <label for="settings-reprice-hot-cutoff">High-velocity 30d txn cutoff ($5–$25 base, scaled by price)</label>
             <input id="settings-reprice-hot-cutoff" type="number" min="1" max="500" step="1"
-                   class="settings-num-input" placeholder="25" />
+                   class="settings-num-input" placeholder="12" />
           </div>
           <div class="settings-row">
-            <label for="settings-reprice-normal-cutoff">Normal tier min 30d sales (match Low ≥95%)</label>
-            <input id="settings-reprice-normal-cutoff" type="number" min="1" max="100" step="1"
-                   class="settings-num-input" placeholder="3" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-reprice-dead-profit">Dead stock (0/30d) ROI floor (decimal)</label>
+            <label for="settings-reprice-dead-profit">Standard min ROI floor (decimal)</label>
             <input id="settings-reprice-dead-profit" type="number" min="0" max="2" step="0.05"
                    class="settings-num-input" placeholder="0.20" />
           </div>
@@ -1279,7 +1247,21 @@
           <div class="settings-row">
             <label for="settings-reprice-tracked-shipping">Tracked out-of-pocket shipping ($)</label>
             <input id="settings-reprice-tracked-shipping" type="number" min="0" max="50" step="0.25"
-                   class="settings-num-input" placeholder="6.00" />
+                   class="settings-num-input" placeholder="10.00" />
+          </div>
+          <div class="settings-row">
+            <label for="settings-reprice-sub5-cart-avg">Fallback &lt;$5 free-ship cart avg ($) (auto from Sheets)</label>
+            <input id="settings-reprice-sub5-cart-avg" type="number" min="5" max="35" step="0.50"
+                   class="settings-num-input" placeholder="10.00" />
+          </div>
+          <div class="settings-row">
+            <label for="settings-reprice-live-check">Live-check #1 listings (raise to 2nd lowest − $0.01)</label>
+            <input id="settings-reprice-live-check" type="checkbox" checked />
+          </div>
+          <div class="settings-row">
+            <label for="settings-reprice-live-check-min-market">Live-check min market price ($) (0=all)</label>
+            <input id="settings-reprice-live-check-min-market" type="number" min="0" max="500" step="0.50"
+                   class="settings-num-input" placeholder="3.00" />
           </div>
           <div class="settings-row settings-row--stacked" style="margin-top:4px">
             <label for="settings-reprice-category">Category filter (blank = all categories)</label>

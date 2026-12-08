@@ -526,28 +526,21 @@ export function initSettingsUI() {
   /* ── Inventory Repricing settings ──────────────────────────────── */
   function syncRepriceInputs() {
     const c = app.settingsCfg;
-    if (el.settingsRepriceStrategy)  el.settingsRepriceStrategy.value    = String(c.posRepriceStrategy ?? SETTINGS_DEFAULTS.posRepriceStrategy);
-    if (el.settingsRepriceSkipSealed) el.settingsRepriceSkipSealed.checked = Boolean(c.posRepriceSkipSealed ?? SETTINGS_DEFAULTS.posRepriceSkipSealed);
-    if (el.settingsRepriceCost)      el.settingsRepriceCost.value      = String(c.posRepriceCost ?? SETTINGS_DEFAULTS.posRepriceCost);
-    if (el.settingsRepriceProfit)    el.settingsRepriceProfit.value    = String(c.posRepriceProfit ?? SETTINGS_DEFAULTS.posRepriceProfit);
-    if (el.settingsRepriceShipping)  el.settingsRepriceShipping.value  = Number(c.posRepriceShipping ?? SETTINGS_DEFAULTS.posRepriceShipping).toFixed(2);
-    if (el.settingsRepriceBuyerShip) el.settingsRepriceBuyerShip.value = Number(c.posRepriceBuyerShipping ?? SETTINGS_DEFAULTS.posRepriceBuyerShipping).toFixed(2);
-    if (el.settingsRepriceCategory)  el.settingsRepriceCategory.value  = String(c.posRepriceCategory ?? SETTINGS_DEFAULTS.posRepriceCategory);
-    if (el.settingsRepriceMinPrice)  el.settingsRepriceMinPrice.value  = Number(c.posRepriceMinPrice ?? SETTINGS_DEFAULTS.posRepriceMinPrice).toFixed(2);
-    if (el.settingsRepriceMaxRed) {
-      el.settingsRepriceMaxRed.value = (c.posRepriceMaxReduction === "" || c.posRepriceMaxReduction == null)
-        ? ""
-        : String(c.posRepriceMaxReduction);
-    }
-    if (el.settingsRepriceSub50Pct)       el.settingsRepriceSub50Pct.value       = String(c.posRepriceSub50Pct ?? SETTINGS_DEFAULTS.posRepriceSub50Pct);
-    if (el.settingsRepriceBulkAgingDays)  el.settingsRepriceBulkAgingDays.value  = String(c.posRepriceBulkAgingDays ?? SETTINGS_DEFAULTS.posRepriceBulkAgingDays);
-    if (el.settingsRepriceBulkAgingPct)   el.settingsRepriceBulkAgingPct.value   = String(c.posRepriceBulkAgingPct ?? SETTINGS_DEFAULTS.posRepriceBulkAgingPct);
-    if (el.settingsRepriceHotCutoff)      el.settingsRepriceHotCutoff.value      = String(c.posRepriceHotCutoff ?? SETTINGS_DEFAULTS.posRepriceHotCutoff);
-    if (el.settingsRepriceNormalCutoff)   el.settingsRepriceNormalCutoff.value   = String(c.posRepriceNormalCutoff ?? SETTINGS_DEFAULTS.posRepriceNormalCutoff);
-    if (el.settingsRepriceDeadProfit)     el.settingsRepriceDeadProfit.value     = String(c.posRepriceDeadProfit ?? SETTINGS_DEFAULTS.posRepriceDeadProfit);
-    if (el.settingsRepriceMaxDropPct)     el.settingsRepriceMaxDropPct.value     = String(c.posRepriceMaxDropPct ?? SETTINGS_DEFAULTS.posRepriceMaxDropPct);
-    if (el.settingsRepriceTrackedThreshold) el.settingsRepriceTrackedThreshold.value = String(c.posRepriceTrackedThreshold ?? SETTINGS_DEFAULTS.posRepriceTrackedThreshold);
-    if (el.settingsRepriceTrackedShipping)  el.settingsRepriceTrackedShipping.value  = Number(c.posRepriceTrackedShipping ?? SETTINGS_DEFAULTS.posRepriceTrackedShipping).toFixed(2);
+    if (el.settingsRepriceSkipSealed)          el.settingsRepriceSkipSealed.checked         = Boolean(c.posRepriceSkipSealed ?? SETTINGS_DEFAULTS.posRepriceSkipSealed);
+    if (el.settingsRepriceCost)                el.settingsRepriceCost.value                = String(c.posRepriceCost ?? SETTINGS_DEFAULTS.posRepriceCost);
+    if (el.settingsRepriceProfit)              el.settingsRepriceProfit.value              = String(c.posRepriceProfit ?? SETTINGS_DEFAULTS.posRepriceProfit);
+    if (el.settingsRepriceShipping)            el.settingsRepriceShipping.value            = Number(c.posRepriceShipping ?? SETTINGS_DEFAULTS.posRepriceShipping).toFixed(2);
+    if (el.settingsRepriceBuyerShip)           el.settingsRepriceBuyerShip.value           = Number(c.posRepriceBuyerShipping ?? SETTINGS_DEFAULTS.posRepriceBuyerShipping).toFixed(2);
+    if (el.settingsRepriceCategory)            el.settingsRepriceCategory.value            = String(c.posRepriceCategory ?? SETTINGS_DEFAULTS.posRepriceCategory);
+    if (el.settingsRepriceMinPrice)            el.settingsRepriceMinPrice.value            = Number(c.posRepriceMinPrice ?? SETTINGS_DEFAULTS.posRepriceMinPrice).toFixed(2);
+    if (el.settingsRepriceHotCutoff)           el.settingsRepriceHotCutoff.value           = String(c.posRepriceHotCutoff ?? SETTINGS_DEFAULTS.posRepriceHotCutoff);
+    if (el.settingsRepriceDeadProfit)          el.settingsRepriceDeadProfit.value          = String(c.posRepriceDeadProfit ?? SETTINGS_DEFAULTS.posRepriceDeadProfit);
+    if (el.settingsRepriceMaxDropPct)          el.settingsRepriceMaxDropPct.value          = String(c.posRepriceMaxDropPct ?? SETTINGS_DEFAULTS.posRepriceMaxDropPct);
+    if (el.settingsRepriceTrackedThreshold)    el.settingsRepriceTrackedThreshold.value    = String(c.posRepriceTrackedThreshold ?? SETTINGS_DEFAULTS.posRepriceTrackedThreshold);
+    if (el.settingsRepriceTrackedShipping)     el.settingsRepriceTrackedShipping.value     = Number(c.posRepriceTrackedShipping ?? SETTINGS_DEFAULTS.posRepriceTrackedShipping).toFixed(2);
+    if (el.settingsRepriceSub5CartAvg)         el.settingsRepriceSub5CartAvg.value         = Number(c.posRepriceSub5CartAvg ?? SETTINGS_DEFAULTS.posRepriceSub5CartAvg).toFixed(2);
+    if (el.settingsRepriceLiveCheck)           el.settingsRepriceLiveCheck.checked         = Boolean(c.posRepriceLiveCheck ?? SETTINGS_DEFAULTS.posRepriceLiveCheck);
+    if (el.settingsRepriceLiveCheckMinMarket)  el.settingsRepriceLiveCheckMinMarket.value = Number(c.posRepriceLiveCheckMinMarket ?? SETTINGS_DEFAULTS.posRepriceLiveCheckMinMarket).toFixed(2);
   }
   syncRepriceInputs();
 
@@ -570,32 +563,30 @@ export function initSettingsUI() {
     });
   };
 
-  el.settingsRepriceStrategy?.addEventListener("change", () => {
-    const v = el.settingsRepriceStrategy.value === "legacy" ? "legacy" : "velocity";
-    app.settingsCfg.posRepriceStrategy = v;
-    saveSettings({ posRepriceStrategy: v });
-  });
   el.settingsRepriceSkipSealed?.addEventListener("change", () => {
     const v = Boolean(el.settingsRepriceSkipSealed.checked);
     app.settingsCfg.posRepriceSkipSealed = v;
     saveSettings({ posRepriceSkipSealed: v });
   });
 
-  bindNumSetting(el.settingsRepriceCost,             "posRepriceCost",             { min: 0, max: 1, decimals: null });
-  bindNumSetting(el.settingsRepriceProfit,           "posRepriceProfit",           { min: 0, max: 5, decimals: null });
-  bindNumSetting(el.settingsRepriceShipping,         "posRepriceShipping",         { min: 0, max: 50, decimals: 2 });
-  bindNumSetting(el.settingsRepriceBuyerShip,        "posRepriceBuyerShipping",    { min: 0, max: 50, decimals: 2 });
-  bindNumSetting(el.settingsRepriceMinPrice,         "posRepriceMinPrice",         { min: 0.01, max: 100, decimals: 2 });
-  bindNumSetting(el.settingsRepriceMaxRed,           "posRepriceMaxReduction",     { min: 0, max: 10000, decimals: 2, allowEmpty: true });
-  bindNumSetting(el.settingsRepriceSub50Pct,         "posRepriceSub50Pct",         { min: 0.1, max: 1, decimals: null });
-  bindNumSetting(el.settingsRepriceBulkAgingDays,    "posRepriceBulkAgingDays",    { min: 0, max: 365, decimals: 0 });
-  bindNumSetting(el.settingsRepriceBulkAgingPct,     "posRepriceBulkAgingPct",     { min: 0.1, max: 1, decimals: null });
-  bindNumSetting(el.settingsRepriceHotCutoff,        "posRepriceHotCutoff",        { min: 1, max: 500, decimals: 0 });
-  bindNumSetting(el.settingsRepriceNormalCutoff,     "posRepriceNormalCutoff",     { min: 1, max: 100, decimals: 0 });
-  bindNumSetting(el.settingsRepriceDeadProfit,       "posRepriceDeadProfit",       { min: 0, max: 2, decimals: null });
-  bindNumSetting(el.settingsRepriceMaxDropPct,       "posRepriceMaxDropPct",       { min: 0, max: 90, decimals: 0 });
-  bindNumSetting(el.settingsRepriceTrackedThreshold, "posRepriceTrackedThreshold", { min: 1, max: 500, decimals: 0 });
-  bindNumSetting(el.settingsRepriceTrackedShipping,  "posRepriceTrackedShipping",  { min: 0, max: 50, decimals: 2 });
+  bindNumSetting(el.settingsRepriceCost,                "posRepriceCost",                { min: 0, max: 1, decimals: null });
+  bindNumSetting(el.settingsRepriceProfit,              "posRepriceProfit",              { min: 0, max: 5, decimals: null });
+  bindNumSetting(el.settingsRepriceShipping,            "posRepriceShipping",            { min: 0, max: 50, decimals: 2 });
+  bindNumSetting(el.settingsRepriceBuyerShip,           "posRepriceBuyerShipping",       { min: 0, max: 50, decimals: 2 });
+  bindNumSetting(el.settingsRepriceMinPrice,            "posRepriceMinPrice",            { min: 0.01, max: 100, decimals: 2 });
+  bindNumSetting(el.settingsRepriceHotCutoff,           "posRepriceHotCutoff",           { min: 1, max: 500, decimals: 0 });
+  bindNumSetting(el.settingsRepriceDeadProfit,          "posRepriceDeadProfit",          { min: 0, max: 2, decimals: null });
+  bindNumSetting(el.settingsRepriceMaxDropPct,          "posRepriceMaxDropPct",          { min: 0, max: 90, decimals: 0 });
+  bindNumSetting(el.settingsRepriceTrackedThreshold,    "posRepriceTrackedThreshold",    { min: 1, max: 500, decimals: 0 });
+  bindNumSetting(el.settingsRepriceTrackedShipping,     "posRepriceTrackedShipping",     { min: 0, max: 50, decimals: 2 });
+  bindNumSetting(el.settingsRepriceSub5CartAvg,         "posRepriceSub5CartAvg",         { min: 5, max: 35, decimals: 2 });
+  bindNumSetting(el.settingsRepriceLiveCheckMinMarket,  "posRepriceLiveCheckMinMarket",  { min: 0, max: 500, decimals: 2 });
+
+  el.settingsRepriceLiveCheck?.addEventListener("change", () => {
+    const v = Boolean(el.settingsRepriceLiveCheck.checked);
+    app.settingsCfg.posRepriceLiveCheck = v;
+    saveSettings({ posRepriceLiveCheck: v });
+  });
 
   el.settingsRepriceCategory?.addEventListener("change", () => {
     const v = el.settingsRepriceCategory.value.trim();
@@ -605,24 +596,21 @@ export function initSettingsUI() {
 
   el.settingsRepriceReset?.addEventListener("click", () => {
     const resetPatch = {
-      posRepriceStrategy:         SETTINGS_DEFAULTS.posRepriceStrategy,
-      posRepriceSkipSealed:       SETTINGS_DEFAULTS.posRepriceSkipSealed,
-      posRepriceCost:             SETTINGS_DEFAULTS.posRepriceCost,
-      posRepriceProfit:           SETTINGS_DEFAULTS.posRepriceProfit,
-      posRepriceShipping:         SETTINGS_DEFAULTS.posRepriceShipping,
-      posRepriceBuyerShipping:    SETTINGS_DEFAULTS.posRepriceBuyerShipping,
-      posRepriceCategory:         SETTINGS_DEFAULTS.posRepriceCategory,
-      posRepriceMinPrice:         SETTINGS_DEFAULTS.posRepriceMinPrice,
-      posRepriceMaxReduction:     SETTINGS_DEFAULTS.posRepriceMaxReduction,
-      posRepriceSub50Pct:         SETTINGS_DEFAULTS.posRepriceSub50Pct,
-      posRepriceBulkAgingDays:    SETTINGS_DEFAULTS.posRepriceBulkAgingDays,
-      posRepriceBulkAgingPct:     SETTINGS_DEFAULTS.posRepriceBulkAgingPct,
-      posRepriceHotCutoff:        SETTINGS_DEFAULTS.posRepriceHotCutoff,
-      posRepriceNormalCutoff:     SETTINGS_DEFAULTS.posRepriceNormalCutoff,
-      posRepriceDeadProfit:       SETTINGS_DEFAULTS.posRepriceDeadProfit,
-      posRepriceMaxDropPct:       SETTINGS_DEFAULTS.posRepriceMaxDropPct,
-      posRepriceTrackedThreshold: SETTINGS_DEFAULTS.posRepriceTrackedThreshold,
-      posRepriceTrackedShipping:  SETTINGS_DEFAULTS.posRepriceTrackedShipping,
+      posRepriceSkipSealed:         SETTINGS_DEFAULTS.posRepriceSkipSealed,
+      posRepriceCost:               SETTINGS_DEFAULTS.posRepriceCost,
+      posRepriceProfit:             SETTINGS_DEFAULTS.posRepriceProfit,
+      posRepriceShipping:           SETTINGS_DEFAULTS.posRepriceShipping,
+      posRepriceBuyerShipping:      SETTINGS_DEFAULTS.posRepriceBuyerShipping,
+      posRepriceCategory:           SETTINGS_DEFAULTS.posRepriceCategory,
+      posRepriceMinPrice:           SETTINGS_DEFAULTS.posRepriceMinPrice,
+      posRepriceHotCutoff:          SETTINGS_DEFAULTS.posRepriceHotCutoff,
+      posRepriceDeadProfit:         SETTINGS_DEFAULTS.posRepriceDeadProfit,
+      posRepriceMaxDropPct:         SETTINGS_DEFAULTS.posRepriceMaxDropPct,
+      posRepriceTrackedThreshold:   SETTINGS_DEFAULTS.posRepriceTrackedThreshold,
+      posRepriceTrackedShipping:    SETTINGS_DEFAULTS.posRepriceTrackedShipping,
+      posRepriceSub5CartAvg:        SETTINGS_DEFAULTS.posRepriceSub5CartAvg,
+      posRepriceLiveCheck:          SETTINGS_DEFAULTS.posRepriceLiveCheck,
+      posRepriceLiveCheckMinMarket: SETTINGS_DEFAULTS.posRepriceLiveCheckMinMarket,
     };
     Object.assign(app.settingsCfg, resetPatch);
     saveSettings(resetPatch);

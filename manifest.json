@@ -78,6 +78,7 @@
       "src/api/pricingApi.js",
       "src/api/ordersApi.js",
       "src/api/repriceEngine.js",
+      "src/api/liveListingsApi.js",
       "src/api/salesHistoryApi.js",
       "src/api/mtgMetaCache.js",
       "src/api/alertsEngine.js",

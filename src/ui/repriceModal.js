@@ -8,14 +8,18 @@
  * TCGplayer via Pricing Hub (AddToQuantity = 0, MyPrice = newPrice).
  */
 
-import { downloadLiveExportCSV, runRepriceUploadPipeline } from "../api/pricingApi.js";
-import { runRepriceAnalysis, listInStockRows } from "../api/repriceEngine.js";
-import { fetchSalesVelocityForSkus } from "../api/salesHistoryApi.js";
-import { loadProductIdCache, getCachedProduct } from "../api/httpHelpers.js";
-import { syncInventoryAgeFromCsv } from "./sheetsAnalytics.js";
+import { downloadLiveExportCSV, splitConditionPrinting, runRepriceUploadPipeline } from "../api/pricingApi.js";
+import { runRepriceAnalysis, listInStockRows, getHotTxnThreshold } from "../api/repriceEngine.js";
+import { fetchSalesVelocityForSkus, getCachedSalesVelocityMap } from "../api/salesHistoryApi.js";
 import {
-  app, el, hooks, SETTINGS_DEFAULTS,
-  renderProductLineBadge, renderConditionBadge,
+  identifyTopListingCandidates, identifyDropVerificationCandidates,
+  fetchLiveCompetitorLows, clearLiveListingsCache,
+} from "../api/liveListingsApi.js";
+import { loadProductIdCache, getCachedProduct, toTcgVariant } from "../api/httpHelpers.js";
+import { fetchSub5FreeShipCartStats } from "./sheetsAnalytics.js";
+import {
+  app, el, hooks, SETTINGS_DEFAULTS, PRODUCT_LINE_CONFIGS,
+  renderProductLineBadge, renderConditionBadge, getRowProductLineId,
   markSessionExpired, trapFocus, fmt, esc, iconSvg,
 } from "./posState.js";
 
@@ -23,6 +27,7 @@ let _trapCleanup      = null;
 let _applyTrapCleanup = null;
 let _lastResult       = null;
 let _lastCsv          = null;
+let _lastCartStats    = null;
 let _isRunning        = false;
 let _isApplying       = false;
 let _applyDone        = false;
@@ -32,44 +37,48 @@ let _velocityAbort    = null;
 function getRepriceSettings() {
   const c = app.settingsCfg || {};
   return {
-    strategy:         c.posRepriceStrategy || SETTINGS_DEFAULTS.posRepriceStrategy,
-    skipSealed:       c.posRepriceSkipSealed ?? SETTINGS_DEFAULTS.posRepriceSkipSealed,
-    cost:             Number(c.posRepriceCost ?? SETTINGS_DEFAULTS.posRepriceCost),
-    profit:           Number(c.posRepriceProfit ?? SETTINGS_DEFAULTS.posRepriceProfit),
-    shipping:         Number(c.posRepriceShipping ?? SETTINGS_DEFAULTS.posRepriceShipping),
-    buyerShipping:    Number(c.posRepriceBuyerShipping ?? SETTINGS_DEFAULTS.posRepriceBuyerShipping),
-    category:         String(c.posRepriceCategory ?? SETTINGS_DEFAULTS.posRepriceCategory).trim(),
-    minPrice:         Number(c.posRepriceMinPrice ?? SETTINGS_DEFAULTS.posRepriceMinPrice),
-    maxReduction:     c.posRepriceMaxReduction === "" || c.posRepriceMaxReduction == null
-      ? ""
-      : Number(c.posRepriceMaxReduction),
-    sub50DiscountPct: Number(c.posRepriceSub50Pct ?? SETTINGS_DEFAULTS.posRepriceSub50Pct),
-    bulkAgingDays:    Number(c.posRepriceBulkAgingDays ?? SETTINGS_DEFAULTS.posRepriceBulkAgingDays),
-    bulkAgingPct:     Number(c.posRepriceBulkAgingPct ?? SETTINGS_DEFAULTS.posRepriceBulkAgingPct),
-    hotCutoff:        Number(c.posRepriceHotCutoff ?? SETTINGS_DEFAULTS.posRepriceHotCutoff),
-    normalCutoff:     Number(c.posRepriceNormalCutoff ?? SETTINGS_DEFAULTS.posRepriceNormalCutoff),
-    deadProfit:       Number(c.posRepriceDeadProfit ?? SETTINGS_DEFAULTS.posRepriceDeadProfit),
-    maxDropPct:       Number(c.posRepriceMaxDropPct ?? SETTINGS_DEFAULTS.posRepriceMaxDropPct),
-    trackedThreshold: Number(c.posRepriceTrackedThreshold ?? SETTINGS_DEFAULTS.posRepriceTrackedThreshold),
-    trackedShipping:  Number(c.posRepriceTrackedShipping ?? SETTINGS_DEFAULTS.posRepriceTrackedShipping),
+    skipSealed:           c.posRepriceSkipSealed ?? SETTINGS_DEFAULTS.posRepriceSkipSealed,
+    cost:                 Number(c.posRepriceCost ?? SETTINGS_DEFAULTS.posRepriceCost),
+    profit:               Number(c.posRepriceProfit ?? SETTINGS_DEFAULTS.posRepriceProfit),
+    shipping:             Number(c.posRepriceShipping ?? SETTINGS_DEFAULTS.posRepriceShipping),
+    buyerShipping:        Number(c.posRepriceBuyerShipping ?? SETTINGS_DEFAULTS.posRepriceBuyerShipping),
+    category:             String(c.posRepriceCategory ?? SETTINGS_DEFAULTS.posRepriceCategory).trim(),
+    minPrice:             Number(c.posRepriceMinPrice ?? SETTINGS_DEFAULTS.posRepriceMinPrice),
+    hotCutoff:            Number(c.posRepriceHotCutoff ?? SETTINGS_DEFAULTS.posRepriceHotCutoff),
+    deadProfit:           Number(c.posRepriceDeadProfit ?? SETTINGS_DEFAULTS.posRepriceDeadProfit),
+    maxDropPct:           Number(c.posRepriceMaxDropPct ?? SETTINGS_DEFAULTS.posRepriceMaxDropPct),
+    trackedThreshold:     Number(c.posRepriceTrackedThreshold ?? SETTINGS_DEFAULTS.posRepriceTrackedThreshold),
+    trackedShipping:      Number(c.posRepriceTrackedShipping ?? SETTINGS_DEFAULTS.posRepriceTrackedShipping),
+    sub5CartAvg:          Number(c.posRepriceSub5CartAvg ?? SETTINGS_DEFAULTS.posRepriceSub5CartAvg),
+    liveCheckTopListings: c.posRepriceLiveCheck ?? SETTINGS_DEFAULTS.posRepriceLiveCheck,
+    liveCheckMinMarket:   Number(c.posRepriceLiveCheckMinMarket ?? SETTINGS_DEFAULTS.posRepriceLiveCheckMinMarket),
   };
 }
 
 function renderConfigSummary() {
   if (!el.repriceConfigSummary) return;
   const cfg = getRepriceSettings();
+  const cartAvg = _lastCartStats?.avgCart ?? cfg.sub5CartAvg;
+  let cartSrc = "default";
+  if (_lastCartStats?.avgCart != null) {
+    cartSrc = _lastCartStats.mode === "all_orders"
+      ? `Sheets hist n=${_lastCartStats.sampleSize}`
+      : `Sheets n=${_lastCartStats.sampleSize}`;
+  }
   const chips = [
-    cfg.strategy === "legacy" ? "Legacy Cost-Plus" : "Velocity-Tiered",
-    `Cost ${(cfg.cost * 100).toFixed(0)}% / ROI ${(cfg.profit * 100).toFixed(0)}%`,
-    cfg.strategy !== "legacy" ? `<$0.50 @ ${(cfg.sub50DiscountPct * 100).toFixed(0)}%` : `Ship ${fmt(cfg.shipping)} / ${fmt(cfg.buyerShipping)}`,
+    "ROI Velocity-Tiered",
+    `Buy ${(cfg.cost * 100).toFixed(0)}% · Floors ${(cfg.deadProfit * 100).toFixed(0)}% / ${(cfg.profit * 100).toFixed(0)}% ROI`,
+    cfg.buyerShipping <= 0 ? "Free Ship $5+ ($0 sort)" : `Buyer Ship ${fmt(cfg.buyerShipping)}`,
+    `<$5 Cart Avg ${fmt(cartAvg)} (${cartSrc})`,
+    `OOP ${fmt(cfg.shipping)} / ${fmt(cfg.trackedThreshold)}+ ${fmt(cfg.trackedShipping)}`,
     cfg.skipSealed ? "Skip Sealed" : "Incl Sealed",
     `Min ${fmt(cfg.minPrice)}`,
   ];
-  if (cfg.strategy !== "legacy" && cfg.maxDropPct > 0) chips.push(`Max Drop ${cfg.maxDropPct}%`);
-  if (cfg.category) chips.push(`Category: ${cfg.category}`);
-  if (cfg.maxReduction !== "" && !Number.isNaN(cfg.maxReduction)) {
-    chips.push(`Max -$${Number(cfg.maxReduction).toFixed(2)}`);
+  if (cfg.liveCheckTopListings) {
+    chips.push(cfg.liveCheckMinMarket > 0 ? `Live #2 (≥${fmt(cfg.liveCheckMinMarket)})` : "Live #2 (all)");
   }
+  if (cfg.maxDropPct > 0) chips.push(`Max Drop ${cfg.maxDropPct}%`);
+  if (cfg.category) chips.push(`Category: ${cfg.category}`);
   el.repriceConfigSummary.innerHTML = chips
     .map(t => `<span class="reprice-cfg-chip">${esc(t)}</span>`)
     .join("");
@@ -113,19 +122,15 @@ function renderKpis(res) {
 }
 
 const TIER_LABELS = {
-  hot:       "Hot",
-  normal:    "Normal",
-  slow:      "Slow",
-  dead:      "Dead",
-  sub50:     "<$0.50",
-  bulk:      "Bulk",
-  bulk_aged: "Aged",
-  legacy:    "Legacy",
+  hot:      "Hot 40%",
+  standard: "20% Floor",
+  dead:     "Dead 20%",
 };
 
 function renderTierBadge(c) {
   const parts = [];
   if (c.tier && TIER_LABELS[c.tier]) parts.push(TIER_LABELS[c.tier]);
+  if (c.liveRecoveredUp) parts.push("Live ↑");
   if (c.guardrailed) parts.push("Guard");
 
   const minMkt     = Number(app.settingsCfg?.posAlertMinMarket ?? SETTINGS_DEFAULTS.posAlertMinMarket);
@@ -141,8 +146,10 @@ function renderTierBadge(c) {
   const isSpike = mkt >= minMkt && old > 0 && gap >= spikeDllrs && pct >= spikePct;
 
   const lowWithShip = Number(c.lowWithShip) || 0;
+  const hiLow = lowWithShip - buyerShip;
+  const loLow = Math.max(0, lowWithShip - Math.max(buyerShip, 1.49));
   const lowNet = lowWithShip > 0
-    ? (lowWithShip - buyerShip >= 5 ? lowWithShip - buyerShip : Math.max(0, lowWithShip - Math.max(buyerShip, 1.49)))
+    ? (mkt > 0 && mkt < 5 ? (loLow < 4.995 ? loLow : hiLow) : (hiLow >= 5 ? hiLow : loLow))
     : 0;
   const isBuyout = mkt >= 2 && lowNet >= mkt * buyoutRat && (lowNet - mkt) >= 3 && old < lowNet * 0.90;
 
@@ -152,6 +159,21 @@ function renderTierBadge(c) {
   if (isSpike)  chips.push(`<span class="alert-badge alert-badge--spike" style="padding:1px 5px;font-size:10px">${iconSvg("flame", "ui-icon ui-icon--sm")} Spike</span>`);
   if (isBuyout) chips.push(`<span class="alert-badge alert-badge--buyout" style="padding:1px 5px;font-size:10px">Buyout</span>`);
   return chips.join(" ");
+}
+
+function buildTcgplayerCardUrl(c, baseCond, foilType) {
+  const pid = resolveRowProductId(c);
+  if (pid > 0) {
+    const params = new URLSearchParams({ Language: "English" });
+    if (baseCond) params.set("Condition", baseCond);
+    params.set("page", "1");
+    if (foilType) params.set("Printing", toTcgVariant(foilType));
+    return `https://www.tcgplayer.com/product/${pid}?${params}`;
+  }
+  const plId = getRowProductLineId({ productLine: c?.productLine });
+  const slug = PRODUCT_LINE_CONFIGS[plId]?.mpProductLineSlug || "all";
+  const q    = [c?.name, c?.setName].filter(Boolean).join(" ");
+  return `https://www.tcgplayer.com/search/${slug}/product?q=${encodeURIComponent(q)}&view=grid`;
 }
 
 function renderChangesTable() {
@@ -195,6 +217,8 @@ function renderChangesTable() {
           <th>Cond</th>
           <th style="text-align:right">Qty</th>
           <th style="text-align:right">Market</th>
+          <th style="text-align:right">Low+Ship</th>
+          <th style="text-align:right">Last Sold</th>
           <th style="text-align:right">Old</th>
           <th style="text-align:right">New</th>
           <th style="text-align:right">Diff</th>
@@ -206,21 +230,42 @@ function renderChangesTable() {
           const diffSign  = c.diff > 0 ? "+" : "−";
           const diffColor = c.diff > 0 ? "var(--green)" : "var(--red)";
           const profColor = c.profitDollars >= 0 ? "var(--green)" : "var(--red)";
+          const { condition: baseCond, foilType } = splitConditionPrinting(c.condition);
+          const tcgUrl = buildTcgplayerCardUrl(c, baseCond, foilType);
+          const foilHtml = foilType && foilType !== "Normal"
+            ? ` <span style="font-size:11px;color:var(--muted)">${esc(foilType)}</span>`
+            : "";
+          const lowShipHtml = c.liveCompetitorLow > 0
+            ? fmt(c.liveCompetitorLow)
+            : (c.lowWithShip > 0 ? fmt(c.lowWithShip) : "—");
+          const lowShipTitle = c.liveCompetitorLow > 0
+            ? `Live lowest competitor${c.liveCompetitorSeller ? ` (${c.liveCompetitorSeller})` : ""}`
+            : (c.liveChecked ? "Live check: only seller" : "CSV TCG Low With Shipping");
+          const lastSoldHtml = c.lastSalePrice > 0 ? fmt(c.lastSalePrice) : "—";
+          const lastSoldTitle = c.lastSalePrice > 0
+            ? (c.daysSinceLastSale != null
+                ? `Last sold incl. shipping · ${c.daysSinceLastSale === 0 ? "today" : `${c.daysSinceLastSale}d ago`}`
+                : "Last sold incl. shipping")
+            : "No recent sales data";
           return `
             <tr>
               <td>
                 <div style="display:flex;align-items:center;gap:5px">
                   ${renderProductLineBadge({ productLine: c.productLine })}
-                  <strong>${esc(c.name)}</strong>
+                  <a class="display-card-link" href="${esc(tcgUrl)}" target="_blank" rel="noopener noreferrer" title="View on TCGplayer">
+                    <strong>${esc(c.name)}</strong> <span class="display-link-arrow" aria-hidden="true">↗</span>
+                  </a>
                 </div>
                 <div style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;flex-wrap:wrap">
                   <span>${esc(c.setName)}${c.number ? ` #${esc(c.number)}` : ""} · SKU ${c.sku}</span>
                   ${renderTierBadge(c)}
                 </div>
               </td>
-              <td>${renderConditionBadge(c.condition.split(" ")[0])} <span style="font-size:11px;color:var(--muted)">${esc(c.condition)}</span></td>
+              <td style="white-space:nowrap">${renderConditionBadge(baseCond)}${foilHtml}</td>
               <td style="text-align:right">${c.qty}</td>
               <td style="text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)">${fmt(c.marketPrice)}</td>
+              <td style="text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)" title="${esc(lowShipTitle)}">${lowShipHtml}</td>
+              <td style="text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)" title="${esc(lastSoldTitle)}">${lastSoldHtml}</td>
               <td style="text-align:right;font-variant-numeric:tabular-nums">${fmt(c.oldPrice)}</td>
               <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:700">${fmt(c.newPrice)}</td>
               <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:700;color:${diffColor}">${diffSign}${fmt(Math.abs(c.diff))}</td>
@@ -263,6 +308,22 @@ function resolveRowProductId(r) {
     || 0;
 }
 
+const VELOCITY_MIN_MARKET = 1.00;
+
+async function resolveSellerKey() {
+  let sellerKey = (app.settingsCfg?.posSellerKey || "").trim();
+  if (!sellerKey && typeof chrome !== "undefined" && chrome?.runtime?.sendMessage) {
+    try {
+      const resp = await chrome.runtime.sendMessage({ type: "GET_TCGP_SELLER_KEY" });
+      if (resp?.sellerKey) {
+        sellerKey = resp.sellerKey.trim();
+        app.settingsCfg.posSellerKey = sellerKey;
+      }
+    } catch { /* ignore */ }
+  }
+  return sellerKey;
+}
+
 async function runPreview() {
   if (_isRunning || _isApplying) return;
   if (!app.sessionOk) {
@@ -282,38 +343,94 @@ async function runPreview() {
     _lastCsv = csv;
     const cfg = getRepriceSettings();
     const inStockRows = listInStockRows(csv);
-    const { daysUnsoldBySku } = await syncInventoryAgeFromCsv(csv, { interactive: false });
 
+    el.repriceStatus.textContent = "Reading Online Sales average <$5 cart size from Google Sheets…";
+    _lastCartStats = await fetchSub5FreeShipCartStats({ interactive: false }).catch(() => null);
+    const effectiveCartAvg = _lastCartStats?.avgCart ?? cfg.sub5CartAvg;
+
+    await loadProductIdCache();
     let velocityBySku = null;
-    if (cfg.strategy !== "legacy") {
-      await loadProductIdCache();
-      const targets = inStockRows.filter(r =>
-        r.marketPrice >= 1.44 && r.condition.toLowerCase() !== "unopened"
-      );
-      if (targets.length) {
-        _velocityAbort = new AbortController();
-        const resVel = await fetchSalesVelocityForSkus(targets, {
-          resolveProductId: resolveRowProductId,
-          signal: _velocityAbort.signal,
-          onProgress: p => {
-            el.repriceStatus.textContent = formatVelocityProgress("Checking 30d sales velocity —", p);
-          },
-        });
-        velocityBySku = resVel.bySku;
+    const targets = inStockRows.filter(r =>
+      r.marketPrice >= VELOCITY_MIN_MARKET && r.condition.toLowerCase() !== "unopened"
+    );
+    if (targets.length) {
+      _velocityAbort = new AbortController();
+      const resVel = await fetchSalesVelocityForSkus(targets, {
+        resolveProductId: resolveRowProductId,
+        signal: _velocityAbort.signal,
+        onProgress: p => {
+          el.repriceStatus.textContent = formatVelocityProgress("Checking 30d sales velocity —", p);
+        },
+      });
+      velocityBySku = resVel.bySku;
+    }
+    const cachedExtra = await getCachedSalesVelocityMap(inStockRows, { resolveProductId: resolveRowProductId });
+    if (cachedExtra.size) {
+      if (!velocityBySku) velocityBySku = new Map();
+      for (const [k, v] of cachedExtra) {
+        if (!velocityBySku.has(k)) velocityBySku.set(k, v);
       }
     }
 
     el.repriceStatus.textContent = "Calculating target prices and profit metrics…";
-    _lastResult = runRepriceAnalysis(csv, { ...cfg, velocityBySku, daysUnsoldBySku });
+    const pass1 = runRepriceAnalysis(csv, {
+      ...cfg,
+      sub5CartAvg: effectiveCartAvg,
+      velocityBySku,
+    });
+
+    if (cfg.liveCheckTopListings) {
+      const sellerKey = await resolveSellerKey();
+      const topCands  = identifyTopListingCandidates(inStockRows, {
+        buyerShipping: cfg.buyerShipping,
+        minMarket:     cfg.liveCheckMinMarket,
+        category:      cfg.category,
+      });
+      const dropCands = identifyDropVerificationCandidates(inStockRows, pass1.changes, {
+        minMarket: cfg.liveCheckMinMarket,
+      });
+      const mergedMap = new Map();
+      for (const r of topCands) mergedMap.set(String(r.sku), r);
+      for (const r of dropCands) {
+        if (!mergedMap.has(String(r.sku))) mergedMap.set(String(r.sku), r);
+      }
+      const mergedCandidates = [...mergedMap.values()];
+
+      if (sellerKey && mergedCandidates.length) {
+        if (!_velocityAbort) _velocityAbort = new AbortController();
+        const liveRes = await fetchLiveCompetitorLows(mergedCandidates, {
+          sellerKey,
+          resolveProductId: resolveRowProductId,
+          bypassCache:      true,
+          signal:           _velocityAbort.signal,
+          onProgress: p => {
+            el.repriceStatus.textContent = formatVelocityProgress("Checking live listings (#1 & large drops) —", p);
+          },
+        });
+        el.repriceStatus.textContent = "Recalculating target prices with live listings…";
+        _lastResult = runRepriceAnalysis(csv, {
+          ...cfg,
+          sub5CartAvg:         effectiveCartAvg,
+          velocityBySku,
+          liveCompetitorBySku: liveRes.bySku,
+        });
+      } else {
+        _lastResult = pass1;
+      }
+    } else {
+      _lastResult = pass1;
+    }
 
     renderConfigSummary();
     renderKpis(_lastResult);
     renderChangesTable();
 
+    const upLive = _lastResult.changes.filter(c => c.liveRecoveredUp).length;
+    const liveNote = upLive ? ` · ${upLive.toLocaleString()} raised via live #2 check` : "";
     el.repriceStatus.textContent =
       `Evaluated ${_lastResult.processedCount.toLocaleString()} in-stock SKUs` +
       `${_lastResult.sealedSkippedCount ? ` (${_lastResult.sealedSkippedCount} sealed skipped)` : ""} — ` +
-      `${_lastResult.changes.length.toLocaleString()} price change${_lastResult.changes.length === 1 ? "" : "s"} found.`;
+      `${_lastResult.changes.length.toLocaleString()} price change${_lastResult.changes.length === 1 ? "" : "s"} found${liveNote}.`;
   } catch (err) {
     if (err?.name === "AbortError") {
       el.repriceStatus.textContent = "Preview cancelled (fetched velocity cached).";
@@ -341,8 +458,6 @@ function downloadTextFile(text, filename) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
-
-const VELOCITY_MIN_MARKET = 1.00;
 
 function csvCell(v) {
   const s = String(v ?? "");
@@ -379,7 +494,11 @@ async function runVelocityAnalysis() {
       },
     });
 
-    const analysis = runRepriceAnalysis(_lastCsv, { ...cfg, velocityBySku: bySku });
+    const analysis = runRepriceAnalysis(_lastCsv, {
+      ...cfg,
+      sub5CartAvg:   _lastCartStats?.avgCart ?? cfg.sub5CartAvg,
+      velocityBySku: bySku,
+    });
     const changeBySku = new Map(analysis.changes.map(c => [c.sku, c]));
 
     const header = [
@@ -388,14 +507,14 @@ async function runVelocityAnalysis() {
       "Sold 30d", "Txn 30d", "Days Since Last Sale", "History Found",
     ];
     const out = [header.join(",")];
-    const dist = { hot: 0, normal: 0, slow: 0, dead: 0, missing: 0 };
+    const dist = { hot: 0, standard: 0, dead: 0, missing: 0 };
     for (const r of rows) {
       const s = bySku.get(String(r.sku));
       const ch = changeBySku.get(r.sku);
-      if (!s) dist.missing++;
-      else if (s.sold30 >= cfg.hotCutoff) dist.hot++;
-      else if (s.sold30 >= cfg.normalCutoff) dist.normal++;
-      else if (s.sold30 >= 1) dist.slow++;
+      const vel = s ? (s.txn30 ?? s.sold30 ?? 0) : null;
+      if (vel == null) dist.missing++;
+      else if (vel >= getHotTxnThreshold(r.marketPrice, cfg.hotCutoff)) dist.hot++;
+      else if (vel >= 1) dist.standard++;
       else dist.dead++;
       out.push([
         r.sku, r.productId || "", r.productLine, r.setName, r.name, r.number, r.condition,
@@ -413,7 +532,7 @@ async function runVelocityAnalysis() {
       `✓ Sales velocity for ${rows.length.toLocaleString()} SKUs (${total.toLocaleString()} fetched` +
       `${cached ? `, ${cached.toLocaleString()} cached` : ""}` +
       `${failed ? `, ${failed} failed` : ""}${unresolvedCount ? `, ${unresolvedCount} without productId` : ""}). ` +
-      `30d sales — ${cfg.hotCutoff}+: ${dist.hot} · ${cfg.normalCutoff}–${cfg.hotCutoff - 1}: ${dist.normal} · 1–${cfg.normalCutoff - 1}: ${dist.slow} · 0: ${dist.dead}` +
+      `30d tiers — Hot: ${dist.hot} · Standard: ${dist.standard} · Dead (0): ${dist.dead}` +
       `${dist.missing ? ` · no data: ${dist.missing}` : ""}. CSV downloaded.`;
   } catch (err) {
     if (err?.name === "AbortError") {
@@ -568,7 +687,8 @@ async function executeApplyPipeline() {
     setRepriceStep(el.repriceStep2, "done", `${res.updatedCount.toLocaleString()} SKUs`);
     setRepriceStep(el.repriceStep3, "done", "Finalized");
 
-    // Update local in-memory prices optimistically
+    // Update local in-memory prices optimistically and clear stale live listings cache
+    clearLiveListingsCache();
     for (const ch of _lastResult.changes) {
       const entry = app.inventory.get(String(ch.sku));
       if (entry) entry.price = ch.newPrice;

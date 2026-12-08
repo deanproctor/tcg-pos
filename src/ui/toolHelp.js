@@ -73,10 +73,10 @@ export const TOOL_HELP_CONTENT = {
     title: "Inventory Repricing",
     shortcut: "Alt+R",
     summary:
-      "Evaluates your live TCGplayer inventory against fee-aware velocity-tiered or cost-plus rules, previews every price delta and KPI, and applies updates in bulk.",
+      "Evaluates live TCGplayer inventory using Standard Level 4 fees, pure ROI-on-buy-cost floors (40% for very high velocity, 20% for all others), your actual Google Sheets <$5 free-shipping cart average, and targeted live checks on #1 SKUs to recover up to 2nd lowest − $0.01.",
     howTo: [
-      "Review the active rule chips at the top or click Edit Rules to adjust strategy, margins, velocity cutoffs, and guardrails in Settings.",
-      "Click Run Reprice Preview to fetch live inventory, 30-day market sales velocity, and stock age to calculate proposed prices.",
+      "Review the active rule chips at the top or click Edit Rules to adjust buy cost, ROI floors, velocity cutoffs, live #1 checks, and guardrails in Settings.",
+      "Click Run Reprice Preview to fetch live inventory, 30-day transaction velocity, your Online Sales <$5 cart average, and live competing listings for #1 SKUs.",
       "Filter the diff table by card name, set, #, game, or SKU to inspect individual changes.",
       "Click Apply Price Changes to Live to upload via the 4-step Pricing Hub pipeline, or Download Repriced CSV.",
     ],

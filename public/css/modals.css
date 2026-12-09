@@ -619,6 +619,18 @@ pre.csv-preview {
 }
 .orders-pulled-count { font-size: 12px; color: var(--muted); font-weight: 600; }
 .orders-row--pulled td { opacity: 0.48; text-decoration: line-through; }
+.orders-card-link,
+.orders-card-link:visited { color: inherit; text-decoration: none; }
+.orders-card-link:hover   { text-decoration: underline; }
+
+.orders-thumb {
+  width: 28px;
+  height: 39px;
+  object-fit: cover;
+  border-radius: 3px;
+  display: block;
+  cursor: zoom-in;
+}
 .pc-add-btn--added {
   background: var(--green) !important;
   border-color: var(--green) !important;
@@ -828,6 +840,29 @@ pre.csv-preview {
 .display-color-pill--red .display-color-dot        { background: #ef4444; }
 .display-color-pill--multicolor .display-color-dot { background: linear-gradient(135deg, #f59e0b, #eab308); }
 .display-color-pill--colorless .display-color-dot  { background: #94a3b8; }
+.display-color-pill--land .display-color-dot        { background: #92754f; }
+.display-color-pill--purple .display-color-dot     { background: #a855f7; }
+.display-color-pill--yellow .display-color-dot     { background: #eab308; }
+.display-color-pill--fighting .display-color-dot   { background: #b45309; }
+.display-color-pill--psychic .display-color-dot    { background: #a855f7; }
+.display-color-pill--fire .display-color-dot       { background: #ef4444; }
+.display-color-pill--water .display-color-dot      { background: #3b82f6; }
+.display-color-pill--grass .display-color-dot      { background: #22c55e; }
+.display-color-pill--lightning .display-color-dot  { background: #facc15; }
+.display-color-pill--darkness .display-color-dot   { background: #334155; }
+.display-color-pill--metal .display-color-dot      { background: #64748b; }
+.display-color-pill--dragon .display-color-dot     { background: #d97706; }
+.display-color-pill--fairy .display-color-dot      { background: #ec4899; }
+
+.orders-color-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
 
 .displays-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }
 .displays-toolbar input[type="text"],
@@ -916,13 +951,15 @@ pre.csv-preview {
 .display-link-arrow { font-size: 11px; color: var(--accent); opacity: 0.8; }
 
 #displays-print-root { display: none; }
+#orders-print-root   { display: none; }
 
 @media print {
   header, main, .modal-backdrop, #settings-pane, #settings-overlay, #card-preview, #tool-help-popover {
     display: none !important;
   }
   body { background: #fff !important; color: #000 !important; height: auto !important; overflow: visible !important; }
-  #displays-print-root {
+  #displays-print-root,
+  #orders-print-root {
     display: block !important;
     padding: 12px;
     color: #000;
@@ -946,4 +983,17 @@ pre.csv-preview {
     text-align: left;
   }
   .print-table th { font-weight: 700; background: #f8fafc; }
+
+  /* Orders pull-sheet single-table layout */
+  .orders-print-table { table-layout: fixed; }
+  .print-order-hdr td {
+    padding: 6px 6px 4px;
+    font-size: 12px;
+    background: #f1f5f9;
+    border-bottom: 1px solid #94a3b8;
+    border-top: 8px solid #fff;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .print-order-hdr:first-child td { border-top: none; }
 }

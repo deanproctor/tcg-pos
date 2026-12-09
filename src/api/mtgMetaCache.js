@@ -25,6 +25,7 @@ export const MTG_COLOR_BUCKETS = [
   { key: "red",        label: "Red",         code: "R" },
   { key: "multicolor", label: "Multi-Color", code: "M" },
   { key: "colorless",  label: "Colorless",   code: "C" },
+  { key: "land",       label: "Land",        code: "L" },
 ];
 
 const COLOR_KEY_BY_CODE = {
@@ -49,7 +50,7 @@ const CHAR_TO_LEGAL = {
   n: "not_legal",
 };
 
-const STORE_VERSION = 3;
+const STORE_VERSION = 4;
 
 function makeEmptyStore() {
   return {
@@ -83,7 +84,7 @@ export function extractScryfallColors(sfCard) {
   return [];
 }
 
-/** Packs a Scryfall card object into a compact 3-string tuple `[colors, identity, legalities]`. */
+/** Packs a Scryfall card object into a compact 4-string tuple `[colors, identity, legalities, typeFlags]`. */
 export function packScryfallTuple(sfCard) {
   const colors = extractScryfallColors(sfCard)
     .map(c => String(c || "").toUpperCase())
@@ -95,14 +96,17 @@ export function packScryfallTuple(sfCard) {
   const legalStr = TRACKED_MTG_FORMATS
     .map(fmt => LEGAL_TO_CHAR[rawLeg[fmt]] || "n")
     .join("");
+  const typeLine = String(sfCard?.type_line || sfCard?.card_faces?.[0]?.type_line || "");
+  const typeFlags = typeLine.includes("Land") ? "L" : "";
   return [
     [...new Set(colors)].join(""),
     [...new Set(identity)].join(""),
     legalStr,
+    typeFlags,
   ];
 }
 
-/** Unpacks a 3-string tuple `[colors, identity, legalities]` into a metadata object. */
+/** Unpacks a 4-string tuple `[colors, identity, legalities, typeFlags]` into a metadata object. */
 export function unpackMetaTuple(tuple) {
   if (!Array.isArray(tuple) || tuple.length < 3) return null;
   const parseCodes = s => String(s || "").split("").filter(c => VALID_CODES.has(c));
@@ -115,16 +119,18 @@ export function unpackMetaTuple(tuple) {
     colors:        parseCodes(tuple[0]),
     colorIdentity: parseCodes(tuple[1]),
     legalities,
+    isLand:        tuple[3] === "L",
   };
 }
 
 /**
- * Classifies an MTG card metadata record into one of the 7 display buckets
- * (`black`, `white`, `blue`, `green`, `red`, `multicolor`, `colorless`),
+ * Classifies an MTG card metadata record into one of the 8 display buckets
+ * (`black`, `white`, `blue`, `green`, `red`, `multicolor`, `colorless`, `land`),
  * or `unclassified` when metadata is missing.
  */
 export function classifyMtgColor(meta, { mode = "color" } = {}) {
   if (!meta) return "unclassified";
+  if (meta.isLand) return "land";
   const cols = mode === "identity"
     ? (Array.isArray(meta.colorIdentity) ? meta.colorIdentity : [])
     : (Array.isArray(meta.colors) ? meta.colors : []);

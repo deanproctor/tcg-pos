@@ -333,13 +333,40 @@ export function normalizeTcgColors(rawColors) {
 }
 
 /**
- * Fetches TCGplayer's own `customAttributes.color` for a single productId via
- * mp-search-api `/v2/product/{pid}/details`. Useful for tokens & promos not tagged
- * with a `tcgplayer_id` on Scryfall.
+ * Extracts normalized color info from TCGplayer `customAttributes` across
+ * Magic/One Piece (`color`), Pokemon (`energyType`), and Riftbound (`domain`).
  */
-export async function fetchMpProductColors(productId, { signal = null } = {}) {
+export function extractProductColorInfo(customAttributes) {
+  if (!customAttributes || typeof customAttributes !== "object") return null;
+  const raw = customAttributes.color ?? customAttributes.energyType ?? customAttributes.domain;
+  const arr = Array.isArray(raw) ? raw : (typeof raw === "string" ? [raw] : []);
+  const vals = [];
+  const seen = new Set();
+  for (const item of arr) {
+    const label = String(item || "").trim();
+    if (!label) continue;
+    const low = label.toLowerCase();
+    if (seen.has(low)) continue;
+    seen.add(low);
+    vals.push(label);
+  }
+  if (!vals.length) return null;
+  if (vals.length > 1) return { key: "multicolor", label: "Multi-Color", raw: vals };
+  const singleLow = vals[0].toLowerCase();
+  if (singleLow === "colorless") return { key: "colorless", label: "Colorless", raw: vals };
+  return { key: singleLow, label: vals[0], raw: vals };
+}
+
+const _productColorInfoCache = new Map();
+
+/**
+ * Fetches TCGplayer's own product color attributes (plus MTG codes if present)
+ * for a single productId via mp-search-api `/v2/product/{pid}/details`.
+ */
+export async function fetchMpProductColorInfo(productId, { signal = null } = {}) {
   const pid = Math.round(Number(productId));
   if (!(pid > 0)) return null;
+  if (_productColorInfoCache.has(pid)) return _productColorInfoCache.get(pid);
   try {
     const r = await fetchWithRetry(
       `${MP_SEARCH_BASE}/v2/product/${pid}/details?mpfev=5762`,
@@ -348,10 +375,25 @@ export async function fetchMpProductColors(productId, { signal = null } = {}) {
     );
     if (!r.ok) return null;
     const d = await r.json();
-    return normalizeTcgColors(d?.customAttributes?.color);
+    const res = {
+      info:     extractProductColorInfo(d?.customAttributes),
+      mtgCodes: normalizeTcgColors(d?.customAttributes?.color),
+    };
+    _productColorInfoCache.set(pid, res);
+    return res;
   } catch {
     return null;
   }
+}
+
+/**
+ * Fetches TCGplayer's own `customAttributes.color` for a single productId via
+ * mp-search-api `/v2/product/{pid}/details`. Useful for tokens & promos not tagged
+ * with a `tcgplayer_id` on Scryfall.
+ */
+export async function fetchMpProductColors(productId, { signal = null } = {}) {
+  const res = await fetchMpProductColorInfo(productId, { signal });
+  return res ? res.mtgCodes : null;
 }
 
 export function fetchProductMarketPricing(productId, { signal = null } = {}) {

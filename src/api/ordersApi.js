@@ -142,14 +142,22 @@ export function parseOrderDetailProduct(prod, orderNumber, buyerName = "") {
     rawProductName = setAndCard;
   }
 
-  const cardName = cleanCatalogName(rawProductName, "") || rawProductName;
+  // Extract the collector number that TCGplayer appends to the product name
+  // before the condition suffix, e.g. "Xander's Lounge - 260" or "Plains (251)".
+  let number = "";
+  const mp = rawProductName.match(/\((\d[\d/]*)\)\s*$/);
+  const md = !mp ? rawProductName.match(/ - #?(\d[\d/]+)\s*$/) : null;
+  if (mp) number = mp[1];
+  else if (md) number = md[1];
+
+  const cardName = cleanCatalogName(rawProductName, number) || rawProductName;
 
   return {
     skuId,
     productId,
     cardName,
     rawProductName,
-    number:      "",
+    number,
     setName,
     productLine,
     condition,

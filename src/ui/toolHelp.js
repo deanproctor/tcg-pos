@@ -51,7 +51,7 @@ export const TOOL_HELP_CONTENT = {
       "Syncs Ready-to-Ship TCGplayer online orders so counter staff are warned before selling stock already committed to an online buyer, and provides a pull-sheet checklist.",
     howTo: [
       "Click Refresh Live Orders to fetch the latest unshipped Seller Portal orders.",
-      "Switch between By Order and Pull Sheet (Set → #) sorting to pick cards efficiently.",
+      "Sort by Price ↓ → Color (default) to match price-and-color storage, or switch to By Order or Set → Card.",
       "Check off items as you pull them (progress persists for the session) or click Reset Checks to clear checkmarks.",
     ],
     tip: "Conflict badges automatically appear on search results, cart rows, Price Check rows, and the checkout confirmation dialog whenever an item overlaps an unshipped order.",

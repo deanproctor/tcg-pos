@@ -202,8 +202,14 @@ export function cleanCatalogName(productName, num) {
   if (!out || !n) return out;
 
   const escN = escapeRegExp(n);
-  // 1. Trailing " - <num>" (e.g. "Combusken - 27/109", "Eustass\"Captain\"Kid - OP14-014")
-  out = out.replace(new RegExp(`\\s*-\\s*${escN}$`, "i"), "");
+  // 1. Trailing " - <num>" or " - #<num>" — applied repeatedly to handle doubled formats
+  //    e.g. "Flygon - 101/094 - #101/094" → strip " - #101/094" → "Flygon - 101/094"
+  //         → strip " - 101/094" → "Flygon"
+  let prev;
+  do {
+    prev = out;
+    out = out.replace(new RegExp(`\\s*-\\s*#?${escN}$`, "i"), "");
+  } while (out !== prev);
   // 2. Inline or trailing " (<num>)" or " (<num>/<total>)" (e.g. "Big Score (1955) (Rainbow Foil)")
   const parenPattern = n.includes("/")
     ? new RegExp(`\\s*\\(${escN}\\)`, "i")

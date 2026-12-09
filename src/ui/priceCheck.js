@@ -18,7 +18,7 @@ import {
   app, el, hooks, SUPPORTED_PL_NAMES,
   resolveProductLineIdFromName, getProductLineConfigById, getRowProductLineId, getRowProductLineConfig,
   productLineColorClass, renderProductLineBadge, getConditionsForProductLine, getFoilTypesForProductLine,
-  renderConditionBadge, trapFocus, showToast, fmt, esc, iconSvg,
+  renderConditionBadge, trapFocus, showToast, fmt, esc, iconSvg, buildTcgUrl,
 } from "./posState.js";
 import { resolvePrice, estimateMarketPrice } from "./pricing.js";
 import { addCardToCartWithFlash } from "./cart.js";
@@ -251,28 +251,14 @@ function buildMatrixRows(card, marketInfo) {
   return rows;
 }
 
-function buildPriceCheckTcgUrl(card, { condition = "", foilType = "" } = {}) {
-  const pid = Math.round(Number(card?.tcgplayerId));
-  if (pid > 0) {
-    if (condition || foilType) {
-      const params = new URLSearchParams({ Language: "English" });
-      if (condition) params.set("Condition", condition);
-      params.set("page", "1");
-      if (foilType) params.set("Printing", toTcgVariant(foilType));
-      return `https://www.tcgplayer.com/product/${pid}?${params}`;
-    }
-    return `https://www.tcgplayer.com/product/${pid}`;
-  }
-  const cfg  = getRowProductLineConfig(card);
-  const slug = typeof cfg?.mpProductLineSlug === "string" ? cfg.mpProductLineSlug : "all";
-  const q    = [card?.name, card?.setName].filter(Boolean).join(" ");
-  return `https://www.tcgplayer.com/search/${slug}/product?q=${encodeURIComponent(q)}&view=grid`;
-}
-
 function renderPriceCheckDetail(card, { loading = false, marketInfo = null } = {}) {
   const plId   = getRowProductLineId(card);
   const cfg    = getRowProductLineConfig(card);
-  const tcgUrl = buildPriceCheckTcgUrl(card);
+  const tcgUrl = buildTcgUrl(Math.round(Number(card?.tcgplayerId))) ?? (() => {
+    const slug = typeof cfg?.mpProductLineSlug === "string" ? cfg.mpProductLineSlug : "all";
+    const q    = [card?.name, card?.setName].filter(Boolean).join(" ");
+    return `https://www.tcgplayer.com/search/${slug}/product?q=${encodeURIComponent(q)}&view=grid`;
+  })();
   const imgSrc = card.img || cfg?.fallback || placeholderSvgDataUri(cfg?.label || "TCG");
 
   _pcMatrixRows = loading ? [] : buildMatrixRows(card, marketInfo);
@@ -305,10 +291,10 @@ function renderPriceCheckDetail(card, { loading = false, marketInfo = null } = {
                 ? fmt(r.marketPrice)
                 : `<span title="Estimated from base market price">${fmt(r.marketPrice)} <small style="color:var(--muted)">est</small></span>`;
               const fixDisabled = !(r.sku > 0) ? " disabled title=\"No TCGplayer SKU ID available\"" : "";
-              const rowTcgUrl = buildPriceCheckTcgUrl(card, {
+              const rowTcgUrl = buildTcgUrl(Math.round(Number(card?.tcgplayerId)), {
                 condition: r.condition,
                 foilType:  r.foilType,
-              });
+              }) ?? tcgUrl;
               return `<tr class="${hasStock ? "pc-row-instock" : ""}">
                 <td>
                   <a class="display-card-link" href="${esc(rowTcgUrl)}" target="_blank" rel="noopener noreferrer" title="View ${esc(r.condition)} (${esc(r.foilType)}) on TCGplayer">

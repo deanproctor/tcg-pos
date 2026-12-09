@@ -5,7 +5,7 @@
  * product line, with Magic: The Gathering separated into Black, White, Blue,
  * Green, Red, Multi-Color, and Colorless lists.
  */
-import { placeholderSvgDataUri, toTcgVariant } from "../api/httpHelpers.js";
+import { placeholderSvgDataUri } from "../api/httpHelpers.js";
 import { getUniqueInventoryEntries } from "../api/pricingApi.js";
 import {
   MTG_COLOR_BUCKETS, loadMtgMetaCache, getAllMtgMetaMap,
@@ -18,7 +18,7 @@ import {
 import {
   app, el, hooks, PRODUCT_LINE_CONFIGS,
   renderConditionBadge, getRowProductLineId,
-  trapFocus, fmt, esc, iconSvg,
+  trapFocus, fmt, esc, iconSvg, buildTcgUrl,
 } from "./posState.js";
 
 const COLOR_DOT_CLASSES = {
@@ -29,6 +29,7 @@ const COLOR_DOT_CLASSES = {
   red:        "display-color-pill--red",
   multicolor: "display-color-pill--multicolor",
   colorless:  "display-color-pill--colorless",
+  land:       "display-color-pill--land",
 };
 
 let _trapCleanup     = null;
@@ -50,21 +51,6 @@ function resolveItemThumb(it) {
   if (it.img) return it.img;
   const plId = getRowProductLineId({ productLine: it.productLine });
   return PRODUCT_LINE_CONFIGS[plId]?.fallback || placeholderSvgDataUri("TCG");
-}
-
-function buildTcgplayerCardUrl(it) {
-  const pid = Math.round(Number(it?.tcgplayerId));
-  if (pid > 0) {
-    const params = new URLSearchParams({ Language: "English" });
-    if (it.condition) params.set("Condition", it.condition);
-    params.set("page", "1");
-    if (it.foilType)  params.set("Printing", toTcgVariant(it.foilType));
-    return `https://www.tcgplayer.com/product/${pid}?${params}`;
-  }
-  const plId = getRowProductLineId({ productLine: it?.productLine });
-  const slug = PRODUCT_LINE_CONFIGS[plId]?.mpProductLineSlug || "all";
-  const q    = [it?.cardName, it?.setName].filter(Boolean).join(" ");
-  return `https://www.tcgplayer.com/search/${slug}/product?q=${encodeURIComponent(q)}&view=grid`;
 }
 
 function downloadTextFile(text, filename) {
@@ -119,7 +105,14 @@ function renderDisplayTable(items, key, limit) {
 
   const rowsHtml = shown.map((it, idx) => {
     const thumb = resolveItemThumb(it);
-    const tcgUrl = buildTcgplayerCardUrl(it);
+    const pid    = Math.round(Number(it?.tcgplayerId));
+    const tcgUrl = buildTcgUrl(pid, { condition: it.condition, foilType: it.foilType })
+      ?? (() => {
+        const plId = getRowProductLineId({ productLine: it?.productLine });
+        const slug = PRODUCT_LINE_CONFIGS[plId]?.mpProductLineSlug || "all";
+        const q    = [it?.cardName, it?.setName].filter(Boolean).join(" ");
+        return `https://www.tcgplayer.com/search/${slug}/product?q=${encodeURIComponent(q)}&view=grid`;
+      })();
     const mktDiffers = it.marketPrice > 0 && Math.abs(it.marketPrice - it.listedPrice) >= 0.01;
     return `
       <tr>

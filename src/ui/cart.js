@@ -2,14 +2,14 @@
  * cart.js — cart rendering, line-item actions, undo toast, price overrides,
  * and totals updates.
  */
-import { placeholderSvgDataUri, toTcgVariant } from "../api/httpHelpers.js";
+import { placeholderSvgDataUri } from "../api/httpHelpers.js";
 import {
   app, state, el, hooks,
   getRowProductLineConfig, getRowProductLineId,
   productLineColorClass, renderProductLineBadge,
   buildConditionOptions, buildFoilTypes,
   invalidateRowPriceCache, persistCart, persistHeldCarts,
-  showToast, roundCents, fmt, esc, iconSvg,
+  showToast, roundCents, fmt, esc, iconSvg, buildTcgUrl,
 } from "./posState.js";
 import { resolvePrice, computeCartTotals, hydrateRowMarketPricing } from "./pricing.js";
 import { getOrderConflict, renderConflictBadge, updateOrdersHeaderPill } from "./orderConflicts.js";
@@ -240,16 +240,8 @@ export function renderCart() {
       : `<div class="price-main price-editable" title="Click to override price"
               data-action="startOverride" data-id="${item.rowId}">${fmt(p.unitPrice)}<span class="price-edit-hint" aria-hidden="true">${iconSvg("edit", "ui-icon ui-icon--sm")}</span></div>`;
 
-    const pid = Math.round(Number(item.tcgplayerId));
-    const tcgUrl = pid > 0
-      ? (() => {
-          const params = new URLSearchParams({ Language: "English" });
-          if (item.condition) params.set("Condition", item.condition);
-          params.set("page", "1");
-          if (item.foilType)  params.set("Printing", toTcgVariant(item.foilType));
-          return `https://www.tcgplayer.com/product/${pid}?${params}`;
-        })()
-      : null;
+    const pid    = Math.round(Number(item.tcgplayerId));
+    const tcgUrl = buildTcgUrl(pid, { condition: item.condition, foilType: item.foilType });
 
     const rowPlId   = getRowProductLineId(item);
     const rowCfg    = getRowProductLineConfig(item);

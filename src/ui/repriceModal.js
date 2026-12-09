@@ -15,12 +15,12 @@ import {
   identifyTopListingCandidates, identifyDropVerificationCandidates,
   fetchLiveCompetitorLows, clearLiveListingsCache,
 } from "../api/liveListingsApi.js";
-import { loadProductIdCache, getCachedProduct, toTcgVariant } from "../api/httpHelpers.js";
+import { loadProductIdCache, getCachedProduct } from "../api/httpHelpers.js";
 import { fetchSub5FreeShipCartStats } from "./sheetsAnalytics.js";
 import {
   app, el, hooks, SETTINGS_DEFAULTS, PRODUCT_LINE_CONFIGS,
   renderProductLineBadge, renderConditionBadge, getRowProductLineId,
-  markSessionExpired, trapFocus, fmt, esc, iconSvg,
+  markSessionExpired, trapFocus, fmt, esc, iconSvg, buildTcgUrl,
 } from "./posState.js";
 
 let _trapCleanup      = null;
@@ -161,21 +161,6 @@ function renderTierBadge(c) {
   return chips.join(" ");
 }
 
-function buildTcgplayerCardUrl(c, baseCond, foilType) {
-  const pid = resolveRowProductId(c);
-  if (pid > 0) {
-    const params = new URLSearchParams({ Language: "English" });
-    if (baseCond) params.set("Condition", baseCond);
-    params.set("page", "1");
-    if (foilType) params.set("Printing", toTcgVariant(foilType));
-    return `https://www.tcgplayer.com/product/${pid}?${params}`;
-  }
-  const plId = getRowProductLineId({ productLine: c?.productLine });
-  const slug = PRODUCT_LINE_CONFIGS[plId]?.mpProductLineSlug || "all";
-  const q    = [c?.name, c?.setName].filter(Boolean).join(" ");
-  return `https://www.tcgplayer.com/search/${slug}/product?q=${encodeURIComponent(q)}&view=grid`;
-}
-
 function renderChangesTable() {
   if (!el.repriceTableWrap) return;
   if (!_lastResult) {
@@ -231,7 +216,12 @@ function renderChangesTable() {
           const diffColor = c.diff > 0 ? "var(--green)" : "var(--red)";
           const profColor = c.profitDollars >= 0 ? "var(--green)" : "var(--red)";
           const { condition: baseCond, foilType } = splitConditionPrinting(c.condition);
-          const tcgUrl = buildTcgplayerCardUrl(c, baseCond, foilType);
+          const tcgUrl = buildTcgUrl(resolveRowProductId(c), { condition: baseCond, foilType }) ?? (() => {
+            const plId = getRowProductLineId({ productLine: c?.productLine });
+            const slug = PRODUCT_LINE_CONFIGS[plId]?.mpProductLineSlug || "all";
+            const q    = [c?.name, c?.setName].filter(Boolean).join(" ");
+            return `https://www.tcgplayer.com/search/${slug}/product?q=${encodeURIComponent(q)}&view=grid`;
+          })();
           const foilHtml = foilType && foilType !== "Normal"
             ? ` <span style="font-size:11px;color:var(--muted)">${esc(foilType)}</span>`
             : "";

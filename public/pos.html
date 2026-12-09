@@ -611,7 +611,7 @@
 
 <!-- ── Unshipped Online Orders Modal ─────────────────────────────── -->
 <div id="orders-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="orders-modal-title">
-  <div class="modal" style="max-width:780px">
+  <div class="modal" style="max-width:860px">
     <div class="modal-header">
       <div class="tool-title-group">
         <strong id="orders-modal-title">Unshipped Online Orders (Conflict Guard)</strong>
@@ -625,11 +625,13 @@
       <div class="orders-toolbar">
         <button type="button" id="orders-refresh-btn" class="btn-primary btn-sm">Refresh Live Orders</button>
         <select id="orders-sort-select" aria-label="Sort online order items" style="width:auto">
+          <option value="price_color">Sort: Price ↓ → Color</option>
           <option value="order">Sort: By Order</option>
-          <option value="pullsheet">Sort: Pull Sheet (Set → #)</option>
+          <option value="pullsheet">Sort: Set → Card</option>
         </select>
         <span id="orders-pulled-count" class="orders-pulled-count"></span>
         <button type="button" id="orders-reset-checks-btn" class="btn-sm" style="margin-left:auto">Reset Checks</button>
+        <button type="button" id="orders-print-btn" class="btn-sm" title="Print pull sheet">🖨 Print</button>
       </div>
       <div id="orders-modal-status" class="status-line">Checking unshipped Seller Portal orders…</div>
       <div id="orders-modal-list" style="max-height:48vh;overflow-y:auto">
@@ -1369,6 +1371,7 @@
 <script type="module" src="../src/ui/pos.js"></script>
 <div id="card-preview"><img id="card-preview-img" alt="" /></div>
 <div id="displays-print-root" aria-hidden="true"></div>
+<div id="orders-print-root" aria-hidden="true"></div>
 <div id="tool-help-popover" class="tool-help-popover" role="dialog" aria-labelledby="tool-help-title" hidden></div>
 <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
 </body>

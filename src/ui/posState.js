@@ -5,7 +5,7 @@
  * Leaf module: imports only from src/api/* so all other UI modules can depend
  * on it without circular imports.
  */
-import { placeholderSvgDataUri, toPosFoilType } from "../api/httpHelpers.js";
+import { placeholderSvgDataUri, toPosFoilType, toTcgVariant } from "../api/httpHelpers.js";
 import { registerBaseConditions } from "../api/pricingApi.js";
 
 /* ── Fallback condition metadata (used only when SKU market price is absent) ── */
@@ -303,6 +303,8 @@ export const el = {
   ordersSortSelect:     $("orders-sort-select"),
   ordersPulledCount:    $("orders-pulled-count"),
   ordersResetChecksBtn: $("orders-reset-checks-btn"),
+  ordersPrintBtn:       $("orders-print-btn"),
+  ordersPrintRoot:      $("orders-print-root"),
   connectionGateModal:  $("connection-gate-modal"),
   gateTcgpCard:         $("gate-tcgp-card"),
   gateTcgpBadge:        $("gate-tcgp-badge"),
@@ -816,6 +818,20 @@ export function esc(s) {
   return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 export function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+/**
+ * Build a TCGplayer product detail URL.
+ * Returns null when pid is falsy so callers can fall back to a search URL.
+ */
+export function buildTcgUrl(pid, { condition = null, foilType = null } = {}) {
+  const p = Math.round(Number(pid));
+  if (!(p > 0)) return null;
+  const params = new URLSearchParams({ Language: "English" });
+  if (condition) params.set("Condition", condition);
+  if (foilType)  params.set("Printing", toTcgVariant(foilType));
+  params.set("page", "1");
+  return `https://www.tcgplayer.com/product/${p}?${params}`;
+}
 
 export function persistCart() {
   const toSave = state.cart.map(({ _pricingLoading, ...r }) => ({ ...r, flash: false }));

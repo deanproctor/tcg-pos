@@ -1562,9 +1562,9 @@ input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
 }
 .footer-inputs {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
 }
 .toolbar-field {
   display: flex;

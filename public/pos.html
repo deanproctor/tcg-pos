@@ -82,6 +82,18 @@
             <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           </button>
         </div>
+        <div class="tools-menu-row">
+          <button type="button" id="manage-customers-btn" class="tools-menu-item" role="menuitem" title="View, edit and manage customer profiles and store credit (Alt+U)">
+            <span class="tools-menu-item-label">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              <span>Manage Customers</span>
+            </span>
+            <kbd class="help-kbd">Alt+U</kbd>
+          </button>
+          <button type="button" class="tool-help-btn tool-help-btn--sm" data-tool-help="customers" title="About Manage Customers" aria-label="Help: Manage Customers" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </button>
+        </div>
       </div>
     </div>
     <span class="header-divider" aria-hidden="true"></span>
@@ -293,12 +305,17 @@
 
     <div class="cart-footer">
       <div class="footer-inputs">
+        <div id="sc-customer-line" class="sc-customer-line" style="display:none">
+          <span id="sc-pill-name"    class="sc-pill-name"></span>
+          <span id="sc-pill-balance" class="sc-pill-balance"></span>
+        </div>
         <div class="toolbar-field">
           <label for="credit-input">Store Credit</label>
           <div class="credit-input-wrap">
             <span class="input-prefix" aria-hidden="true">$</span>
             <input id="credit-input" type="text" inputmode="decimal" value="0.00" title="Store credit applied to sale (Alt+K)" />
           </div>
+          <button type="button" id="store-credit-btn" class="btn-sm" title="Look up customer store credit balance">Look Up</button>
         </div>
       </div>
       <!-- Tax rate is set in Settings (⚙); hidden input keeps JS references working -->
@@ -641,6 +658,213 @@
   </div>
 </div>
 
+
+<!-- ── Store Credit Modal ─────────────────────────────────────────── -->
+<div id="store-credit-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sc-modal-title">
+  <div class="modal sc-modal">
+    <div class="modal-header">
+      <strong id="sc-modal-title">Store Credit</strong>
+      <div style="display:flex;align-items:center;gap:8px">
+        <button type="button" id="sc-new-customer-btn" class="btn-sm">New Customer</button>
+        <button id="close-store-credit-btn" type="button" class="btn-sm">Close (Esc)</button>
+      </div>
+    </div>
+    <div class="modal-body sc-modal-body">
+
+      <!-- ── Lookup ── -->
+      <div class="sc-lookup-section">
+        <div class="sc-lookup-fields">
+          <div class="field sc-input-field">
+            <input id="sc-name" type="text" class="sc-input" placeholder="Customer name" autocomplete="off" />
+          </div>
+          <div class="field sc-input-field">
+            <input id="sc-phone" type="tel" class="sc-input" placeholder="Phone number" autocomplete="off" />
+          </div>
+          <button type="button" id="sc-lookup-btn" class="btn-primary btn-sm">Look Up</button>
+        </div>
+        <div id="sc-status" class="sc-status" aria-live="polite"></div>
+      </div>
+
+      <!-- ── Customer section (hidden until lookup) ── -->
+      <div id="sc-customer-section" style="display:none">
+
+        <!-- Customer profile card -->
+        <div class="sc-customer-card">
+          <div class="sc-customer-card-top">
+            <div class="sc-customer-card-identity">
+              <span id="sc-cv-name"  class="sc-cv-name"></span>
+              <span id="sc-cv-phone" class="sc-cv-muted"></span>
+              <span id="sc-cv-email" class="sc-cv-muted"></span>
+            </div>
+            <button type="button" id="sc-edit-btn" class="btn-sm">Edit Profile</button>
+          </div>
+          <div id="sc-cv-notes" class="sc-cv-notes"></div>
+          <div class="sc-balance-row">
+            <span class="sc-balance-label">Available Balance</span>
+            <span id="sc-balance-amount" class="sc-balance-amount">$0.00</span>
+          </div>
+          <div id="sc-cv-id" class="sc-cv-id"></div>
+        </div>
+
+        <!-- ── Edit / Create form (hidden by default) ── -->
+        <div id="sc-customer-form" class="sc-customer-form" style="display:none">
+          <div class="sc-form-title-row">
+            <strong id="sc-form-title">Edit Profile</strong>
+          </div>
+          <div class="sc-form-grid">
+            <label for="sc-form-name">Name</label>
+            <input id="sc-form-name" type="text" class="sc-input" autocomplete="off" />
+            <label for="sc-form-phone">Phone</label>
+            <input id="sc-form-phone" type="tel" class="sc-input" autocomplete="off" />
+            <label for="sc-form-email">Email</label>
+            <input id="sc-form-email" type="email" class="sc-input" autocomplete="off" />
+            <label for="sc-form-notes">Notes</label>
+            <textarea id="sc-form-notes" class="sc-input sc-textarea" rows="2"></textarea>
+          </div>
+          <div class="sc-form-btns">
+            <button type="button" id="sc-form-save-btn" class="btn-primary btn-sm">Save</button>
+            <button type="button" id="sc-form-cancel-btn" class="btn-sm">Cancel</button>
+          </div>
+        </div>
+
+        <!-- ── Credit actions (hidden while form is open) ── -->
+        <div id="sc-credit-actions">
+
+          <div class="sc-section-label sc-section-label--mt">Apply to Current Sale</div>
+          <div class="sc-action-row">
+            <span class="sc-dollar-sign">$</span>
+            <input id="sc-apply-amount" type="number" min="0" step="0.01" class="sc-num-input" placeholder="0.00" />
+            <button type="button" id="sc-apply-btn" class="btn-primary btn-sm">Apply Credit</button>
+          </div>
+
+          <div class="sc-section-label sc-section-label--mt">Issue Credit</div>
+          <div class="sc-action-row">
+            <span class="sc-dollar-sign">$</span>
+            <input id="sc-issue-amount" type="number" min="0.01" step="0.01" class="sc-num-input" placeholder="0.00" />
+            <input id="sc-issue-note" type="text" class="sc-input sc-note-input" placeholder="Reason / note (optional)" />
+            <button type="button" id="sc-issue-btn" class="btn-sm">Issue</button>
+          </div>
+
+          <div class="sc-section-label sc-section-label--mt">Manual Balance Adjustment</div>
+          <div class="sc-action-row sc-action-row--wide">
+            <span class="sc-dollar-sign">$</span>
+            <input id="sc-adjust-amount" type="number" min="0.01" step="0.01" class="sc-num-input" placeholder="0.00" />
+            <input id="sc-adjust-note" type="text" class="sc-input sc-note-input" placeholder="Reason (required)" />
+            <button type="button" id="sc-adjust-add-btn" class="btn-sm sc-btn-add" title="Add to balance">+ Add</button>
+            <button type="button" id="sc-adjust-sub-btn" class="btn-sm sc-btn-sub" title="Remove from balance">− Remove</button>
+          </div>
+
+          <div class="sc-section-label sc-section-label--mt">Recent Activity</div>
+          <div class="sc-activity-wrap">
+            <table class="sc-activity-table">
+              <thead>
+                <tr>
+                  <th>Date</th><th>Type</th><th style="text-align:right">Amount</th><th>Sale ID</th><th>Note</th>
+                </tr>
+              </thead>
+              <tbody id="sc-activity-body">
+                <tr><td colspan="5" class="sc-no-activity">No activity yet</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+        </div><!-- /sc-credit-actions -->
+      </div><!-- /sc-customer-section -->
+
+    </div><!-- /modal-body -->
+  </div>
+</div>
+
+<!-- ── Manage Customers Modal (Alt+U) ────────────────────────────── -->
+<div id="customers-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cm-modal-title">
+  <div class="modal cm-modal">
+    <div class="modal-header">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <strong id="cm-modal-title">Manage Customers</strong>
+        <button type="button" class="tool-help-btn" data-tool-help="customers" title="About Manage Customers" aria-label="Help: Manage Customers" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
+      </div>
+      <div class="cm-header-actions">
+        <input id="cm-search" type="search" class="cm-search-input" placeholder="Search by name, phone, or email…" autocomplete="off" />
+        <span id="cm-count" class="cm-count-badge" aria-live="polite"></span>
+        <button id="close-customers-modal-btn" type="button" class="btn-sm">Close (Esc)</button>
+      </div>
+    </div>
+    <div class="modal-body cm-modal-body">
+
+      <!-- Status / error line -->
+      <div id="cm-status" class="cm-status" aria-live="polite"></div>
+
+      <!-- Customer table -->
+      <div class="cm-table-wrap">
+        <table class="cm-table" aria-label="Customer list">
+          <thead>
+            <tr>
+              <th class="cm-th-name">Name</th>
+              <th class="cm-th-phone">Phone</th>
+              <th class="cm-th-email">Email</th>
+              <th class="cm-th-notes">Notes</th>
+              <th class="cm-th-balance">Balance</th>
+              <th class="cm-th-actions">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="cm-tbody">
+            <tr><td colspan="6" class="cm-empty">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Edit customer form (shown when a row's Edit button is clicked) -->
+      <div id="cm-edit-form-section" class="cm-form-section" style="display:none">
+        <div class="cm-form-section-header">
+          <strong class="cm-form-section-title">Edit Customer</strong>
+        </div>
+        <div class="cm-form-grid">
+          <label for="cm-edit-name">Name</label>
+          <input id="cm-edit-name" type="text" class="sc-input" autocomplete="off" placeholder="Full name" />
+          <label for="cm-edit-phone">Phone</label>
+          <input id="cm-edit-phone" type="tel" class="sc-input" autocomplete="off" placeholder="Phone number" />
+          <label for="cm-edit-email">Email</label>
+          <input id="cm-edit-email" type="email" class="sc-input" autocomplete="off" placeholder="Email address" />
+          <label for="cm-edit-notes">Notes</label>
+          <textarea id="cm-edit-notes" class="sc-input cm-textarea" rows="2" placeholder="Internal notes"></textarea>
+        </div>
+        <div class="cm-form-actions">
+          <button type="button" id="cm-edit-save-btn" class="btn-primary btn-sm">Save Changes</button>
+          <button type="button" id="cm-edit-cancel-btn" class="btn-sm">Cancel</button>
+        </div>
+      </div>
+
+      <!-- New customer form (shown when New Customer is clicked) -->
+      <div id="cm-new-form-section" class="cm-form-section" style="display:none">
+        <div class="cm-form-section-header">
+          <strong class="cm-form-section-title">New Customer</strong>
+        </div>
+        <div class="cm-form-grid">
+          <label for="cm-new-name">Name</label>
+          <input id="cm-new-name" type="text" class="sc-input" autocomplete="off" placeholder="Full name" />
+          <label for="cm-new-phone">Phone</label>
+          <input id="cm-new-phone" type="tel" class="sc-input" autocomplete="off" placeholder="Phone number" />
+          <label for="cm-new-email">Email</label>
+          <input id="cm-new-email" type="email" class="sc-input" autocomplete="off" placeholder="Email address" />
+          <label for="cm-new-notes">Notes</label>
+          <textarea id="cm-new-notes" class="sc-input cm-textarea" rows="2" placeholder="Internal notes"></textarea>
+        </div>
+        <div class="cm-form-actions">
+          <button type="button" id="cm-new-save-btn" class="btn-primary btn-sm">Create Customer</button>
+          <button type="button" id="cm-new-cancel-btn" class="btn-sm">Cancel</button>
+        </div>
+      </div>
+
+    </div><!-- /modal-body -->
+    <div class="modal-footer">
+      <button type="button" id="cm-show-disabled-btn" class="btn-sm">Show Disabled</button>
+      <button type="button" id="cm-new-customer-btn" class="btn-primary">New Customer</button>
+    </div>
+  </div>
+</div>
+
 <!-- ── Keyboard Shortcuts Help Modal (?) ─────────────────────────── -->
 <div id="help-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
   <div class="modal" style="max-width:540px">
@@ -721,6 +945,10 @@
         <div class="help-row">
           <span>Toggle Sales History modal</span>
           <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">H</kbd></span>
+        </div>
+        <div class="help-row">
+          <span>Toggle Manage Customers modal</span>
+          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">U</kbd></span>
         </div>
         <div class="help-row">
           <span>Toggle Webcam Scanner sidebar</span>
@@ -1346,6 +1574,14 @@
           <div class="settings-row">
             <label for="settings-sheet-summary-tab">Summary tab</label>
             <select id="settings-sheet-summary-tab" class="settings-select settings-select--wide"></select>
+          </div>
+          <div class="settings-row">
+            <label for="settings-sheet-credit-tab">Store Credit tab</label>
+            <select id="settings-sheet-credit-tab" class="settings-select settings-select--wide"></select>
+          </div>
+          <div class="settings-row">
+            <label for="settings-sheet-customers-tab">Customers tab</label>
+            <select id="settings-sheet-customers-tab" class="settings-select settings-select--wide"></select>
           </div>
           <div class="settings-row settings-row--actions" style="margin-top:8px">
             <button id="settings-test-sheets" type="button" class="btn-sm">Test Connection</button>

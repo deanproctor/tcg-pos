@@ -997,3 +997,469 @@ pre.csv-preview {
   }
   .print-order-hdr:first-child td { border-top: none; }
 }
+
+/* ── Store Credit Modal ─────────────────────────────────────────────── */
+.sc-modal { max-width: 580px; }
+
+.sc-modal-body { gap: 0; padding: 16px 20px; }
+
+.sc-lookup-section { margin-bottom: 14px; }
+
+.sc-lookup-fields {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* per-input wrappers that anchor each typeahead dropdown */
+.sc-input-field {
+  flex: 1;
+  min-width: 120px;
+}
+
+.sc-ta-primary { color: var(--text) !important; font-weight: 600; }
+.sc-ta-muted   { color: var(--muted) !important; font-size: 11.5px; }
+
+.sc-input {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--input-bg, var(--bg));
+  color: var(--text);
+  font-size: 13px;
+  flex: 1;
+  min-width: 120px;
+}
+.sc-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.sc-status {
+  margin-top: 6px;
+  font-size: 12.5px;
+  min-height: 18px;
+  color: var(--muted);
+}
+.sc-status--ok   { color: var(--green, #22c55e); }
+.sc-status--warn { color: var(--warning-text, #f59e0b); }
+.sc-status--err  { color: var(--danger, #ef4444); }
+
+/* Customer profile card */
+.sc-customer-card {
+  background: var(--input-bg, var(--bg));
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 11px 14px 10px;
+  margin-bottom: 14px;
+}
+.sc-customer-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.sc-customer-card-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+.sc-cv-name  { font-weight: 700; font-size: 14px; color: var(--text); }
+.sc-cv-muted { font-size: 12px; color: var(--muted); }
+.sc-cv-notes { font-size: 12px; color: var(--muted); margin-bottom: 8px; font-style: italic; }
+.sc-cv-id    { font-size: 10.5px; color: var(--muted); margin-top: 5px; font-family: monospace; }
+.sc-balance-row    { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.sc-balance-label  { font-size: 12.5px; color: var(--muted); }
+.sc-balance-amount { font-size: 17px; font-weight: 700; color: var(--text); }
+.sc-balance--positive { color: var(--green, #22c55e); }
+
+/* Customer edit / create form */
+.sc-customer-form {
+  background: var(--surface-alt, var(--bg));
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  padding: 12px 14px 14px;
+  margin-bottom: 14px;
+}
+.sc-form-title-row {
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 10px;
+  color: var(--text);
+}
+.sc-form-grid {
+  display: grid;
+  grid-template-columns: 68px 1fr;
+  gap: 7px 10px;
+  align-items: center;
+}
+.sc-form-grid label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.sc-textarea {
+  height: auto;
+  resize: vertical;
+  padding: 6px 10px;
+  min-height: 54px;
+}
+.sc-form-btns {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  justify-content: flex-end;
+}
+
+/* Adjust buttons */
+.sc-btn-add { color: var(--green, #22c55e); border-color: var(--green, #22c55e); }
+.sc-btn-sub { color: var(--danger, #ef4444); border-color: var(--danger, #ef4444); }
+.sc-type-adjust  { color: var(--warning-text, #f59e0b); font-weight: 600; }
+.sc-amount-neg   { color: var(--danger, #ef4444) !important; }
+
+.sc-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 7px;
+}
+.sc-section-label--mt { margin-top: 16px; }
+
+/* Each action row is a 4-column grid: $ | amount | note (1fr) | button(s)
+   This guarantees the note column absorbs all available space and never causes
+   horizontal overflow regardless of container width. */
+.sc-action-row {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+/* Rows with two trailing buttons (Adjust) need a 5th column */
+.sc-action-row--wide {
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+}
+/* When there is no note input the button lands in the 1fr column; keep it at min-content */
+.sc-action-row > button:only-of-type { justify-self: start; }
+
+.sc-dollar-sign { font-size: 14px; color: var(--muted); }
+
+.sc-num-input {
+  width: calc(7ch + 1rem);
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--input-bg, var(--bg));
+  color: var(--text);
+  font-size: 13px;
+  text-align: right;
+  /* hide browser spinner arrows */
+  appearance: none;
+  -moz-appearance: textfield;
+}
+/* Specificity bump needed to beat base.css `input[type="number"] { width: 100% }` (0,1,1) */
+.sc-action-row .sc-num-input { width: calc(7ch + 1rem); }
+
+.sc-num-input::-webkit-outer-spin-button,
+.sc-num-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.sc-num-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Note inputs fill their 1fr grid cell and can shrink to nothing */
+.sc-action-row .sc-note-input { width: 100%; min-width: 0; }
+.sc-action-row .sc-input { min-width: 0; }
+
+.sc-activity-wrap { overflow-x: auto; margin-top: 4px; }
+
+.sc-activity-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.sc-activity-table th,
+.sc-activity-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+.sc-activity-table th {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.sc-no-activity  { text-align: center; color: var(--muted); padding: 10px 0 !important; }
+.sc-type-issue   { color: var(--green,  #22c55e); font-weight: 600; }
+.sc-type-redeem  { color: var(--accent, #3b82f6); font-weight: 600; }
+.sc-amount-cell  { text-align: right !important; font-variant-numeric: tabular-nums; }
+.sc-date-cell    { font-size: 11.5px; color: var(--muted); }
+.sc-saleid-cell  { font-family: monospace; font-size: 11px; color: var(--muted); }
+.sc-note-cell    { max-width: 150px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+
+/* Customer info line above the credit input */
+.sc-customer-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12.5px;
+  line-height: 1.3;
+}
+.sc-pill-name {
+  font-weight: 700;
+  color: var(--text);
+}
+.sc-pill-balance {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+
+/* ── Manage Customers Modal (Alt+U) ──────────────────────────────────── */
+#customers-modal { z-index: 1050; }
+
+.cm-modal {
+  max-width: 860px;
+}
+
+/* Header area — search + count + action buttons */
+.cm-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cm-search-input {
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--input-bg, var(--bg));
+  color: var(--text);
+  font-size: 13px;
+  width: 340px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+.cm-search-input:focus { border-color: var(--accent); }
+
+.cm-count-badge {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Modal body — no extra padding-top to let table sit flush */
+.cm-modal-body {
+  padding: 0;
+  gap: 0;
+}
+
+/* Status line */
+.cm-status {
+  padding: 8px 20px;
+  font-size: 13px;
+  color: var(--muted);
+  min-height: 32px;
+}
+.cm-status--warn { color: var(--warning, #d97706); font-weight: 600; }
+.cm-status--err  { color: var(--danger, #ef4444);  font-weight: 600; }
+
+/* Scrollable table area */
+.cm-table-wrap {
+  overflow-x: auto;
+  overflow-y: auto;
+  max-height: 42vh;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Customer table */
+.cm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.cm-table thead {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  z-index: 1;
+}
+.cm-table th {
+  padding: 9px 12px;
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.cm-table td {
+  padding: 9px 12px;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--border-subtle, color-mix(in srgb, var(--border) 50%, transparent));
+  color: var(--text);
+}
+.cm-row:last-child td { border-bottom: none; }
+.cm-row:hover { background: var(--hover-bg, color-mix(in srgb, var(--accent) 6%, transparent)); }
+.cm-row--editing { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+
+/* Column widths */
+.cm-th-name    { min-width: 130px; }
+.cm-th-phone   { min-width: 110px; }
+.cm-th-email   { min-width: 160px; }
+.cm-th-notes   { min-width: 140px; }
+.cm-th-balance { min-width: 70px; text-align: right; }
+.cm-th-actions { min-width: 150px; }
+
+.cm-td-balance {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--muted);
+}
+.cm-balance--pos { color: var(--accent); }
+
+.cm-td-notes {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.cm-td-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.cm-muted { color: var(--muted); }
+
+.cm-btn-action { }
+.cm-btn-credit {
+  border-color: var(--accent) !important;
+  color: var(--accent) !important;
+}
+.cm-btn-credit:hover {
+  background: var(--accent) !important;
+  color: #fff !important;
+}
+.cm-btn-disable {
+  border-color: var(--danger, #ef4444) !important;
+  color: var(--danger, #ef4444) !important;
+}
+.cm-btn-disable:hover {
+  background: var(--danger, #ef4444) !important;
+  color: #fff !important;
+}
+.cm-btn-enable {
+  border-color: var(--accent) !important;
+  color: var(--accent) !important;
+}
+.cm-btn-enable:hover {
+  background: var(--accent) !important;
+  color: #fff !important;
+}
+.cm-row--disabled td {
+  opacity: 0.45;
+}
+.cm-row--disabled:hover td {
+  opacity: 0.65;
+}
+.cm-disabled-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--danger, #ef4444);
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-left: 6px;
+  vertical-align: middle;
+  opacity: 1 !important;
+}
+
+.cm-empty {
+  padding: 28px;
+  text-align: center;
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* Edit / New customer form panels */
+.cm-form-section {
+  padding: 16px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--panel-alt, color-mix(in srgb, var(--panel) 92%, var(--bg)));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cm-form-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cm-form-section-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.cm-form-grid {
+  display: grid;
+  grid-template-columns: 100px 1fr 100px 1fr;
+  gap: 8px 12px;
+  align-items: center;
+}
+.cm-form-grid label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: right;
+}
+/* Notes row: label is forced back to col 1 so it sits on the same row as the textarea */
+.cm-form-grid label:has(+ textarea) {
+  grid-column: 1 / 2;
+}
+.cm-form-grid textarea {
+  grid-column: 2 / 5;
+}
+.cm-form-grid .sc-input {
+  font-size: 13px;
+}
+.cm-textarea {
+  resize: vertical;
+  min-height: 52px;
+  font-family: inherit;
+}
+
+.cm-form-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+@media (max-width: 600px) {
+  .cm-modal { max-width: 100%; }
+  .cm-search-input { width: 150px; }
+  .cm-form-grid {
+    grid-template-columns: 80px 1fr;
+  }
+  .cm-form-grid textarea { grid-column: 2 / 3; }
+}

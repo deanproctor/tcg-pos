@@ -11,19 +11,39 @@ const SHEET_ID_DEFAULT          = "135zI2id5QMKjwcY_UiB9h2D7AKC960VaaLRtihCmi9w"
 const SHEET_TAB_DEFAULT         = "In-Store Sales";
 const SHEET_ONLINE_TAB_DEFAULT  = "Online Sales";
 const SHEET_SUMMARY_TAB_DEFAULT = "Summary";
+const CREDIT_TAB_DEFAULT        = "Store Credit";
+const CUSTOMERS_TAB_DEFAULT     = "Customers";
 export const SHEETS_RETRY_QUEUE_KEY = "posSheetsRetryQueue";
+/** Convert a 1-based column number to a Sheets column letter (e.g. 13 → "M"). */
+function colLetter(n) {
+  let s = "";
+  while (n > 0) {
+    n--;
+    s = String.fromCharCode(65 + (n % 26)) + s;
+    n = Math.floor(n / 26);
+  }
+  return s;
+}
+
 const SHEET_COLS = [
   "Date", "Sale ID", "Card", "Set", "Set Name", "#",
   "Foil", "Condition", "Qty", "Unit Price", "Line Total", "SKU",
-  "Credit", "Tax", "Sale Total",
+  "Credit", "Tax", "Sale Total", "Customer ID",
 ];
+// Customer ID column added; old 7-column rows are detected and read as legacy format.
+export const CREDIT_COLS   = ["Date", "Customer ID", "Type", "Amount", "Sale ID", "Note"];
+export const CUSTOMER_COLS = ["Customer ID", "Name", "Phone", "Email", "Notes", "Created", "Disabled"];
 
 // Runtime-configurable — updated from settings via setSheetConfig()
-let _sheetId       = SHEET_ID_DEFAULT;
-let _sheetTab      = SHEET_TAB_DEFAULT;
-let _onlineTab     = SHEET_ONLINE_TAB_DEFAULT;
-let _summaryTab    = SHEET_SUMMARY_TAB_DEFAULT;
-let _headerEnsured = false;
+let _sheetId               = SHEET_ID_DEFAULT;
+let _sheetTab              = SHEET_TAB_DEFAULT;
+let _onlineTab             = SHEET_ONLINE_TAB_DEFAULT;
+let _summaryTab            = SHEET_SUMMARY_TAB_DEFAULT;
+let _creditTab             = CREDIT_TAB_DEFAULT;
+let _customersTab          = CUSTOMERS_TAB_DEFAULT;
+let _headerEnsured         = false;
+let _creditHeaderEnsured   = false;
+let _customersHeaderEnsured = false;
 const _numericSheetIdCache = new Map();
 let _flushPromise = null;
 
@@ -37,16 +57,20 @@ export async function loadSavedSheetConfig() {
     if (typeof chrome !== "undefined" && chrome?.storage?.local) {
       const stored = await chrome.storage.local.get([
         "posSheetId", "posSheetTab", "posSheetOnlineTab", "posSheetSummaryTab",
+        "posSheetCreditTab", "posSheetCustomersTab",
       ]);
       let tab = stored?.posSheetTab;
       if (tab === "Sheet1") {
         tab = SHEET_TAB_DEFAULT;
         chrome.storage.local.set({ posSheetTab: SHEET_TAB_DEFAULT }).catch(() => {});
       }
-      if (stored?.posSheetId || tab || stored?.posSheetOnlineTab || stored?.posSheetSummaryTab) {
+      if (stored?.posSheetId || tab || stored?.posSheetOnlineTab ||
+          stored?.posSheetSummaryTab || stored?.posSheetCreditTab || stored?.posSheetCustomersTab) {
         setSheetConfig(stored.posSheetId || _sheetId, tab || _sheetTab, {
-          onlineTab:  stored.posSheetOnlineTab  || _onlineTab,
-          summaryTab: stored.posSheetSummaryTab || _summaryTab,
+          onlineTab:    stored.posSheetOnlineTab    || _onlineTab,
+          summaryTab:   stored.posSheetSummaryTab   || _summaryTab,
+          creditTab:    stored.posSheetCreditTab    || _creditTab,
+          customersTab: stored.posSheetCustomersTab || _customersTab,
         });
       }
     }
@@ -55,7 +79,7 @@ export async function loadSavedSheetConfig() {
 }
 
 /** Update the spreadsheet ID and tab names at runtime (called from settings). */
-export function setSheetConfig(id, tab, { onlineTab, summaryTab } = {}) {
+export function setSheetConfig(id, tab, { onlineTab, summaryTab, creditTab, customersTab } = {}) {
   _sheetId  = (id  || "").trim() || SHEET_ID_DEFAULT;
   _sheetTab = (tab || "").trim() || SHEET_TAB_DEFAULT;
   if (onlineTab !== undefined) {
@@ -64,20 +88,34 @@ export function setSheetConfig(id, tab, { onlineTab, summaryTab } = {}) {
   if (summaryTab !== undefined) {
     _summaryTab = String(summaryTab || "").trim() || SHEET_SUMMARY_TAB_DEFAULT;
   }
+  if (creditTab !== undefined) {
+    const next = String(creditTab || "").trim() || CREDIT_TAB_DEFAULT;
+    if (next !== _creditTab) _creditHeaderEnsured = false;
+    _creditTab = next;
+  }
+  if (customersTab !== undefined) {
+    const next = String(customersTab || "").trim() || CUSTOMERS_TAB_DEFAULT;
+    if (next !== _customersTab) _customersHeaderEnsured = false;
+    _customersTab = next;
+  }
   _headerEnsured = false;
 }
 
 /** Return the current Sheets config (id, tabs, and factory defaults). */
 export function getSheetConfig() {
   return {
-    id:               _sheetId,
-    tab:              _sheetTab,
-    onlineTab:        _onlineTab,
-    summaryTab:       _summaryTab,
-    defaultId:        SHEET_ID_DEFAULT,
-    defaultTab:       SHEET_TAB_DEFAULT,
-    defaultOnlineTab: SHEET_ONLINE_TAB_DEFAULT,
-    defaultSummaryTab: SHEET_SUMMARY_TAB_DEFAULT,
+    id:                  _sheetId,
+    tab:                 _sheetTab,
+    onlineTab:           _onlineTab,
+    summaryTab:          _summaryTab,
+    creditTab:           _creditTab,
+    customersTab:        _customersTab,
+    defaultId:           SHEET_ID_DEFAULT,
+    defaultTab:          SHEET_TAB_DEFAULT,
+    defaultOnlineTab:    SHEET_ONLINE_TAB_DEFAULT,
+    defaultSummaryTab:   SHEET_SUMMARY_TAB_DEFAULT,
+    defaultCreditTab:    CREDIT_TAB_DEFAULT,
+    defaultCustomersTab: CUSTOMERS_TAB_DEFAULT,
   };
 }
 
@@ -120,9 +158,12 @@ export async function refreshAuthToken() {
   });
 }
 
-/** Resolve the numeric sheetId for the currently configured tab name. */
-async function resolveNumericSheetId(token) {
-  const cacheKey = `${_sheetId}|${_sheetTab}`;
+/**
+ * Resolve the numeric sheetId for any named tab, caching all tabs from the
+ * same metadata response so subsequent calls for different tabs are free.
+ */
+async function resolveNumericTabId(tabName, token) {
+  const cacheKey = `${_sheetId}|${tabName}`;
   if (_numericSheetIdCache.has(cacheKey)) return _numericSheetIdCache.get(cacheKey);
 
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}`
@@ -134,22 +175,29 @@ async function resolveNumericSheetId(token) {
   );
   if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
   if (!resp.ok) throw new Error(`Sheets metadata HTTP ${resp.status}`);
-  const data = await resp.json();
-  const sheets = data.sheets || [];
-  const match = sheets.find(s => s.properties?.title === _sheetTab);
-  if (!match || match.properties?.sheetId == null) {
-    throw new Error(`Tab "${_sheetTab}" not found in spreadsheet`);
+  // Cache every tab from this single metadata fetch
+  for (const sheet of (await resp.json()).sheets || []) {
+    const title = sheet.properties?.title;
+    const id    = sheet.properties?.sheetId;
+    if (title != null && id != null) {
+      _numericSheetIdCache.set(`${_sheetId}|${title}`, Number(id));
+    }
   }
-  const numId = Number(match.properties.sheetId);
-  _numericSheetIdCache.set(cacheKey, numId);
+  const numId = _numericSheetIdCache.get(cacheKey);
+  if (numId == null) throw new Error(`Tab "${tabName}" not found in spreadsheet`);
   return numId;
 }
 
-/** Low-level append: POST rows to the sheet, return rows written. */
-async function sheetsAppend(rows, token) {
+/** Convenience wrapper — resolves the numeric id for the in-store sales tab. */
+async function resolveNumericSheetId(token) {
+  return resolveNumericTabId(_sheetTab, token);
+}
+
+/** Low-level append: POST rows to a named tab, return rows written. */
+async function sheetsAppendToTab(rows, tabName, token, { valueInputOption = "USER_ENTERED" } = {}) {
   if (!rows.length) return 0;
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
-    + `${encodeURIComponent(quoteSheetTab(_sheetTab))}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
+    + `${encodeURIComponent(quoteSheetTab(tabName))}:append?valueInputOption=${valueInputOption}&insertDataOption=INSERT_ROWS`;
   const resp = await fetchWithRetry(
     url,
     {
@@ -164,20 +212,25 @@ async function sheetsAppend(rows, token) {
   return (await resp.json()).updates?.updatedRows ?? rows.length;
 }
 
+/** Low-level append: POST rows to the configured in-store tab, return rows written. */
+async function sheetsAppend(rows, token) {
+  return sheetsAppendToTab(rows, _sheetTab, token);
+}
+
 /** Read all data rows from any named tab (skips header). Returns array of row arrays. */
 export async function sheetsReadTab(tabName, token, { allowMissing = false } = {}) {
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
     + encodeURIComponent(quoteSheetTab(tabName));
   const resp = await fetchWithRetry(
     url,
-    { headers: { "Authorization": `Bearer ${token}` } },
+    { headers: { "Authorization": `Bearer ${token}` }, cache: "no-store" },
     { timeoutMs: 15_000, maxRetries: 1 }
   );
   if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
   if (allowMissing && resp.status === 400) return [];
   if (!resp.ok) throw new Error(`Sheets API HTTP ${resp.status}`);
   const rows = (await resp.json()).values || [];
-  if (rows.length && rows[0][0] === "Date") return rows.slice(1);
+  if (rows.length && (rows[0][0] === "Date" || rows[0][0] === "Customer ID")) return rows.slice(1);
   return rows;
 }
 
@@ -237,8 +290,51 @@ export async function fetchVisibleSheetTabs(id, token) {
  */
 async function ensureSheetsHeader(token) {
   if (_headerEnsured) return;
+  // Read the full header row so we can detect partially-written headers.
+  const headerRange = `${quoteSheetTab(_sheetTab)}!A1:${colLetter(SHEET_COLS.length)}1`;
   const url  = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
-    + encodeURIComponent(`${quoteSheetTab(_sheetTab)}!A1`);
+    + encodeURIComponent(headerRange);
+  const resp = await fetchWithRetry(
+    url,
+    { headers: { "Authorization": `Bearer ${token}` } },
+    { timeoutMs: 12_000, maxRetries: 1 }
+  );
+  if (resp.ok) {
+    const existing = (await resp.json()).values?.[0] || [];
+    if (existing[0]?.toString().trim() === "Date") {
+      if (existing.length >= SHEET_COLS.length) {
+        // Header is complete — nothing to do.
+        _headerEnsured = true;
+        return;
+      }
+      // Header exists but is missing trailing columns — patch just the missing ones.
+      const firstMissingCol = existing.length; // 0-based index
+      const missingHeaders  = SHEET_COLS.slice(firstMissingCol);
+      const patchRange = `${quoteSheetTab(_sheetTab)}!${colLetter(firstMissingCol + 1)}1:${colLetter(SHEET_COLS.length)}1`;
+      const patchUrl   = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
+        + `${encodeURIComponent(patchRange)}?valueInputOption=USER_ENTERED`;
+      await fetchWithRetry(
+        patchUrl,
+        {
+          method:  "PUT",
+          headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+          body:    JSON.stringify({ range: patchRange, majorDimension: "ROWS", values: [missingHeaders] }),
+        },
+        { timeoutMs: 12_000, maxRetries: 1 }
+      );
+      _headerEnsured = true;
+      return;
+    }
+  }
+  await sheetsAppend([SHEET_COLS], token);
+  _headerEnsured = true;
+}
+
+/** Write the credit ledger header row if A1 is empty (runs at most once per session/tab-change). */
+async function ensureCreditHeader(token) {
+  if (_creditHeaderEnsured) return;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
+    + encodeURIComponent(`${quoteSheetTab(_creditTab)}!A1`);
   const resp = await fetchWithRetry(
     url,
     { headers: { "Authorization": `Bearer ${token}` } },
@@ -246,10 +342,51 @@ async function ensureSheetsHeader(token) {
   );
   if (resp.ok) {
     const a1 = ((await resp.json()).values?.[0]?.[0] || "").toString().trim();
-    if (a1 === "Date") { _headerEnsured = true; return; }
+    if (a1 === "Date") { _creditHeaderEnsured = true; return; }
   }
-  await sheetsAppend([SHEET_COLS], token);
-  _headerEnsured = true;
+  await sheetsAppendToTab([CREDIT_COLS], _creditTab, token);
+  _creditHeaderEnsured = true;
+}
+
+/** Write or patch the customers header row, adding any missing trailing columns. */
+async function ensureCustomersHeader(token) {
+  if (_customersHeaderEnsured) return;
+  const headerRange = `${quoteSheetTab(_customersTab)}!A1:${colLetter(CUSTOMER_COLS.length)}1`;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
+    + encodeURIComponent(headerRange);
+  const resp = await fetchWithRetry(
+    url,
+    { headers: { "Authorization": `Bearer ${token}` }, cache: "no-store" },
+    { timeoutMs: 12_000, maxRetries: 1 }
+  );
+  if (resp.ok) {
+    const existing = (await resp.json()).values?.[0] || [];
+    if (existing[0]?.toString().trim() === "Customer ID") {
+      if (existing.length >= CUSTOMER_COLS.length) {
+        _customersHeaderEnsured = true;
+        return;
+      }
+      // Patch missing trailing columns
+      const firstMissingCol = existing.length;
+      const missingHeaders  = CUSTOMER_COLS.slice(firstMissingCol);
+      const patchRange = `${quoteSheetTab(_customersTab)}!${colLetter(firstMissingCol + 1)}1:${colLetter(CUSTOMER_COLS.length)}1`;
+      const patchUrl   = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
+        + `${encodeURIComponent(patchRange)}?valueInputOption=USER_ENTERED`;
+      await fetchWithRetry(
+        patchUrl,
+        {
+          method:  "PUT",
+          headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+          body:    JSON.stringify({ range: patchRange, majorDimension: "ROWS", values: [missingHeaders] }),
+        },
+        { timeoutMs: 12_000, maxRetries: 1 }
+      );
+      _customersHeaderEnsured = true;
+      return;
+    }
+  }
+  await sheetsAppendToTab([CUSTOMER_COLS], _customersTab, token);
+  _customersHeaderEnsured = true;
 }
 
 /** Convert a sale record into sheet row arrays (one per line item). */
@@ -269,11 +406,12 @@ export function saleToRows(record) {
     item.qty, item.unitPrice,
     parseFloat((item.unitPrice * item.qty).toFixed(2)),
     item.sku || "",
-    // Append sale-level credit/tax/total on the first line of each sale
-    // (100% backwards-compatible with existing 12-column sheets)
-    idx === 0 ? credit : "",
-    idx === 0 ? tax    : "",
-    idx === 0 ? total  : "",
+    // Append sale-level credit/tax/total/customer on the first line of each sale
+    // (100% backwards-compatible with existing shorter sheets)
+    idx === 0 ? credit                   : "",
+    idx === 0 ? tax                      : "",
+    idx === 0 ? total                    : "",
+    idx === 0 ? (record.customerId || "") : "",
   ]);
 }
 
@@ -473,4 +611,227 @@ export async function sheetsDeleteRows(rowNums, token) {
   );
   if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
   if (!resp.ok) throw new Error(`Sheets batchUpdate HTTP ${resp.status}`);
+}
+
+/* ── Store Credit Ledger ───────────────────────────────────────────── */
+
+/**
+ * Append one entry to the Store Credit ledger tab (8-column format with Customer ID).
+ * type: "Issue" | "Redeem" | "Adjust"  (Adjust amount may be negative)
+ */
+export async function appendCreditEntry({
+  customerId = "", type, amount, saleId = "", note = "",
+}) {
+  const dateStr = new Date().toLocaleString("en-US", {
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hour12: true,
+  });
+  const row = [
+    dateStr,
+    String(customerId || ""),
+    String(type   || "Issue"),
+    +Number(amount || 0).toFixed(2),
+    String(saleId || ""),
+    String(note   || ""),
+  ];
+  let token;
+  try { token = await getAuthToken(false); }
+  catch { throw Object.assign(new Error("Not authorized — sign in to Google Sheets"), { noAuth: true }); }
+  await ensureCreditHeader(token);
+  await sheetsAppendToTab([row], _creditTab, token, { valueInputOption: "RAW" });
+}
+
+const _CREDIT_TYPES = new Set(["Issue", "Redeem", "Adjust"]);
+
+/**
+ * Read all rows from the Store Credit ledger tab.
+ * Handles three row formats transparently:
+ *   Legacy  (7-col): Date | Name | Phone | Type | Amount | Sale ID | Note
+ *   Middle  (8-col): Date | Customer ID | Customer Name | Phone | Type | Amount | Sale ID | Note
+ *   Current (6-col): Date | Customer ID | Type | Amount | Sale ID | Note
+ */
+export async function readCreditLedger() {
+  let token;
+  try { token = await getAuthToken(false); }
+  catch { throw Object.assign(new Error("Not authorized"), { noAuth: true }); }
+  const rows = await sheetsReadTab(_creditTab, token, { allowMissing: true });
+  return rows.map(r => {
+    const hasCustomerId = /^C\d{10,}/.test(String(r[1] || "").trim());
+    if (hasCustomerId) {
+      // Distinguish current 6-col from middle 8-col by checking whether r[2] is a known type.
+      // In 6-col rows r[2] is the type; in 8-col rows r[2] is a customer name.
+      const isCurrent = _CREDIT_TYPES.has(String(r[2] || "").trim());
+      if (isCurrent) {
+        return {
+          date:       String(r[0] || ""),
+          customerId: String(r[1] || ""),
+          name:       "",
+          phone:      "",
+          type:       String(r[2] || "Issue"),
+          amount:     parseFloat(r[3]) || 0,
+          saleId:     String(r[4] || ""),
+          note:       String(r[5] || ""),
+        };
+      }
+      // Middle 8-col format: Customer Name in r[2], Phone in r[3]
+      return {
+        date:       String(r[0] || ""),
+        customerId: String(r[1] || ""),
+        name:       String(r[2] || ""),
+        phone:      String(r[3] || ""),
+        type:       String(r[4] || "Issue"),
+        amount:     parseFloat(r[5]) || 0,
+        saleId:     String(r[6] || ""),
+        note:       String(r[7] || ""),
+      };
+    }
+    // Legacy 7-column format: Date | Name | Phone | Type | Amount | Sale ID | Note
+    return {
+      date:       String(r[0] || ""),
+      customerId: "",
+      name:       String(r[1] || ""),
+      phone:      String(r[2] || ""),
+      type:       String(r[3] || "Issue"),
+      amount:     parseFloat(r[4]) || 0,
+      saleId:     String(r[5] || ""),
+      note:       String(r[6] || ""),
+    };
+  });
+}
+
+/**
+ * Compute the running balance and matching entries for a customer.
+ * Matches by Customer ID first, then falls back to name/phone.
+ * "Adjust" entries are signed — positive adds credit, negative removes it.
+ * @returns {{ balance: number, entries: Array }}
+ */
+export function computeCustomerBalance(ledger, name, phone, customerId = "") {
+  const normId    = (customerId || "").trim();
+  const normName  = (name  || "").trim().toLowerCase();
+  const normPhone = (phone || "").replace(/\D/g, "");
+  const entries   = ledger.filter(entry => {
+    // If the entry carries a Customer ID, match only by ID — never by name/phone.
+    // This prevents two customers sharing a phone number from bleeding into each other.
+    if (entry.customerId) return normId && entry.customerId === normId;
+    // Legacy entries (no Customer ID): fall back to name or phone matching.
+    const eName  = entry.name.trim().toLowerCase();
+    const ePhone = entry.phone.replace(/\D/g, "");
+    const nameHit  = normName  && eName  === normName;
+    const phoneHit = normPhone && ePhone && ePhone === normPhone;
+    return nameHit || phoneHit;
+  });
+  let balance = 0;
+  for (const entry of entries) {
+    if (entry.type === "Issue")  balance += entry.amount;
+    if (entry.type === "Redeem") balance -= entry.amount;
+    if (entry.type === "Adjust") balance += entry.amount; // signed
+  }
+  return { balance: +balance.toFixed(2), entries };
+}
+
+/* ── Customer Profiles ─────────────────────────────────────────────── */
+
+/** Generate a unique customer ID: "C" + 13-digit timestamp + 4-char random suffix. */
+export function generateCustomerId() {
+  return `C${Date.now()}${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+}
+
+/**
+ * Read all customer profiles from the Customers tab.
+ * Returns { customers: Array<{id,name,phone,email,notes,created}>, rowMap: Map<id, sheetRowNumber> }
+ * rowMap values are 1-based sheet row numbers (row 2 = first data row).
+ */
+export async function readCustomers() {
+  let token;
+  try { token = await getAuthToken(false); }
+  catch { throw Object.assign(new Error("Not authorized"), { noAuth: true }); }
+  const rows = await sheetsReadTab(_customersTab, token, { allowMissing: true });
+  const customers = [];
+  const rowMap    = new Map();
+  rows.forEach((r, i) => {
+    const id = String(r[0] || "").trim();
+    if (!id) return;
+    customers.push({
+      id,
+      name:     String(r[1] || ""),
+      phone:    String(r[2] || ""),
+      email:    String(r[3] || ""),
+      notes:    String(r[4] || ""),
+      created:  String(r[5] || ""),
+      disabled: !!String(r[6] || "").trim(),
+    });
+    rowMap.set(id, i + 2); // +1 for header row, +1 for 1-based index
+  });
+  return { customers, rowMap };
+}
+
+/**
+ * Append a new customer profile row and return the new customer object.
+ */
+export async function appendCustomer({ id, name, phone, email = "", notes = "" }) {
+  let token;
+  try { token = await getAuthToken(false); }
+  catch { throw Object.assign(new Error("Not authorized"), { noAuth: true }); }
+  await ensureCustomersHeader(token);
+  const created = new Date().toLocaleDateString("en-US", { year: "numeric", month: "2-digit", day: "2-digit" });
+  const row = [id, name || "", phone || "", email || "", notes || "", created];
+  await sheetsAppendToTab([row], _customersTab, token, { valueInputOption: "RAW" });
+  return { id, name: name || "", phone: phone || "", email: email || "", notes: notes || "", created };
+}
+
+/**
+ * Update an existing customer row in the Customers sheet.
+ * rowIndex is the 1-based sheet row number from readCustomers().rowMap.
+ * Does NOT update the Created column (column F).
+ */
+export async function updateCustomerInSheet(customerId, { name, phone, email, notes }, rowIndex) {
+  let token;
+  try { token = await getAuthToken(false); }
+  catch { throw Object.assign(new Error("Not authorized"), { noAuth: true }); }
+  const rangeStr     = `${quoteSheetTab(_customersTab)}!A${rowIndex}:E${rowIndex}`;
+  const rangeEncoded = encodeURIComponent(rangeStr);
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/${rangeEncoded}?valueInputOption=USER_ENTERED`;
+  const resp = await fetchWithRetry(
+    url,
+    {
+      method:  "PUT",
+      headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+      body:    JSON.stringify({
+        range:          rangeStr,
+        majorDimension: "ROWS",
+        values:         [[customerId, name || "", phone || "", email || "", notes || ""]],
+      }),
+    },
+    { timeoutMs: 15_000, maxRetries: 1 }
+  );
+  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  if (!resp.ok) throw new Error(`Sheets API HTTP ${resp.status}`);
+}
+
+/**
+ * Set or clear the Disabled flag (column G) for a customer row.
+ * rowIndex is the 1-based sheet row number from readCustomers().rowMap.
+ */
+export async function setCustomerDisabled(customerId, rowIndex, disabled) {
+  let token;
+  try { token = await getAuthToken(false); }
+  catch { throw Object.assign(new Error("Not authorized"), { noAuth: true }); }
+  const rangeStr     = `${quoteSheetTab(_customersTab)}!G${rowIndex}`;
+  const rangeEncoded = encodeURIComponent(rangeStr);
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/${rangeEncoded}?valueInputOption=USER_ENTERED`;
+  const resp = await fetchWithRetry(
+    url,
+    {
+      method:  "PUT",
+      headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+      body:    JSON.stringify({
+        range:          rangeStr,
+        majorDimension: "ROWS",
+        values:         [[disabled ? "1" : ""]],
+      }),
+    },
+    { timeoutMs: 15_000, maxRetries: 1 }
+  );
+  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  if (!resp.ok) throw new Error(`Sheets API HTTP ${resp.status}`);
 }

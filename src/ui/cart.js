@@ -126,16 +126,18 @@ export function addCardToCartWithFlash(card, foilType, condition) {
 
 export function updateTotals() {
   const { itemCount, subtotal, credit, tax, grand } = computeCartTotals();
-  el.totalItems.textContent    = String(itemCount);
-  el.totalSubtotal.textContent = fmt(subtotal);
-  el.totalCredit.textContent   = "-" + fmt(credit);
-  el.totalTax.textContent      = fmt(tax);
-  el.totalGrand.textContent    = fmt(grand);
-  el.checkoutBtn.disabled      = itemCount === 0 || app.isCheckingOut;
+  el.totalItems.textContent                   = String(itemCount);
+  el.totalSubtotal.textContent                = fmt(subtotal);
+  el.totalSubtotal.dataset.raw                = String(subtotal);
+  el.totalCredit.textContent                  = "-" + fmt(credit);
+  el.totalTax.textContent                     = fmt(tax);
+  el.totalGrand.textContent                   = fmt(grand);
+  el.checkoutBtn.disabled                     = itemCount === 0 || app.isCheckingOut;
   if (el.cartCountBadge) {
     el.cartCountBadge.textContent   = `${itemCount} item${itemCount === 1 ? "" : "s"}`;
     el.cartCountBadge.style.display = itemCount > 0 ? "" : "none";
   }
+  hooks.renderCreditCustomerPill();
 }
 
 export function renderHeldCartsBar() {

@@ -166,6 +166,8 @@ export const SETTINGS_DEFAULTS = {
   posSheetTab:             "In-Store Sales",
   posSheetOnlineTab:       "Online Sales",
   posSheetSummaryTab:      "Summary",
+  posSheetCreditTab:       "Store Credit",
+  posSheetCustomersTab:    "Customers",
   posTaxRate:              7,
   posDefaultCond:          "",
   posDefaultFoil:          { "0": "", "1": "", "3": "", "4": "", "89": "" },
@@ -240,8 +242,9 @@ export const app = {
   catalogSetNameByCode: new Map(),
   catalogSetCodeByName: new Map(),
   settingsCfg:          { ...SETTINGS_DEFAULTS },
-  unshippedOrders:   null,
-  inventoryLoadedAt: 0,
+  unshippedOrders:      null,
+  inventoryLoadedAt:    0,
+  storeCreditCustomer:  null, // null | { id?:string, name:string, phone:string, email?:string, notes?:string }
 };
 
 export const state = {
@@ -257,27 +260,28 @@ export const state = {
 
 /** Cross-module callback registry (avoids circular imports). */
 export const hooks = {
-  renderCart:             () => {},
-  updateTotals:           () => {},
-  openVerifyModal:        () => {},
-  onMetadataChanged:      () => {},
-  switchProductLine:      () => {},
-  switchScanProductLine:  () => {},
-  loadInventory:          () => {},
-  markSessionExpired:     () => {},
-  markSheetsDisconnected: () => {},
-  markSheetsConnected:    () => {},
-  checkSheetsConnection:  () => {},
-  rerenderSearchTray:     () => {},
-  openPriceCheckModal:    () => {},
-  refreshOpenPriceCheck:  () => {},
-  openStockAdjustModal:   () => {},
-  openSettingsTab:        () => {},
-  openRepriceModal:       () => {},
-  onInventoryLoaded:      () => {},
-  onSheetsTabsLoaded:     () => {},
-  openAlertsModal:        () => {},
-  openDisplaysModal:      () => {},
+  renderCart:               () => {},
+  updateTotals:             () => {},
+  openVerifyModal:          () => {},
+  onMetadataChanged:        () => {},
+  switchProductLine:        () => {},
+  switchScanProductLine:    () => {},
+  loadInventory:            () => {},
+  markSessionExpired:       () => {},
+  markSheetsDisconnected:   () => {},
+  markSheetsConnected:      () => {},
+  checkSheetsConnection:    () => {},
+  rerenderSearchTray:       () => {},
+  openPriceCheckModal:      () => {},
+  refreshOpenPriceCheck:    () => {},
+  openStockAdjustModal:     () => {},
+  openSettingsTab:          () => {},
+  openRepriceModal:         () => {},
+  onInventoryLoaded:        () => {},
+  onSheetsTabsLoaded:       () => {},
+  openAlertsModal:          () => {},
+  openDisplaysModal:        () => {},
+  renderCreditCustomerPill: () => {},
 };
 
 /* ── DOM references ─────────────────────────────────────────────── */
@@ -570,11 +574,20 @@ export const el = {
   displaysPrintBtn:             $("displays-print-btn"),
   displaysExportBtn:            $("displays-export-btn"),
   displaysPrintRoot:            $("displays-print-root"),
+  // Manage Customers modal
+  manageCustomersBtn: $("manage-customers-btn"),
+  customersModal:     $("customers-modal"),
+  // Store Credit modal
+  storeCreditBtn:         $("store-credit-btn"),
+  storeCreditModal:       $("store-credit-modal"),
   // Keyboard Shortcuts Help modal
   helpBtn:              $("help-btn"),
   helpModal:            $("help-modal"),
   closeHelpBtn:         $("close-help-btn"),
   toolHelpPopover:      $("tool-help-popover"),
+  // Settings — credit / customers tabs
+  settingsSheetCreditTab:    $("settings-sheet-credit-tab"),
+  settingsSheetCustomersTab: $("settings-sheet-customers-tab"),
 };
 
 /* ── Product-line resolution & dynamic metadata merging ─────────── */

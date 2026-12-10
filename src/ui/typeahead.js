@@ -15,7 +15,7 @@ let _pcTypeaheadInited       = false;
  * Shared dropdown typeahead controller (eliminates duplicated keyboard/focus/pick
  * plumbing between the Set Code and Card Name inputs).
  */
-function attachTypeahead(input, { listId, getMatches, renderItem, getValue, onPick = null }) {
+export function attachTypeahead(input, { listId, getMatches, renderItem, getValue, onPick = null }) {
   const wrap = input.closest(".field") || input.parentElement;
   wrap.style.position = "relative";
 

@@ -66,6 +66,12 @@ import {
 import {
   initToolHelp, isToolHelpOpen, openToolHelp, closeToolHelp, TOOL_HELP_CONTENT,
 } from "./toolHelp.js";
+import {
+  initStoreCreditModal, closeStoreCreditModal,
+} from "./storeCreditModal.js";
+import {
+  initCustomersModal, openCustomersModal, closeCustomersModal,
+} from "./customersModal.js";
 
 let _plSwitchSeq     = 0;
 let _scanSwitchSeq   = 0;
@@ -363,7 +369,7 @@ function anyModalOrPaneOpen() {
     "connection-gate-modal", "verify-modal", "checkout-modal", "confirm-modal",
     "history-modal", "settings-pane", "price-check-modal", "stock-adjust-modal",
     "orders-modal", "help-modal", "reprice-modal", "reprice-apply-modal",
-    "alerts-modal", "displays-modal",
+    "alerts-modal", "displays-modal", "store-credit-modal", "customers-modal",
   ].some(id => document.getElementById(id)?.classList.contains("open"));
 }
 
@@ -409,6 +415,10 @@ window.addEventListener("keydown", e => {
         () => document.getElementById("close-history-footer-btn")?.click(),
         () => document.getElementById("history-btn")?.click()
       );
+      return;
+    }
+    if (e.code === "KeyU") {
+      toggleModalOrPane(el.customersModal, closeCustomersModal, openCustomersModal);
       return;
     }
     if (e.code === "Comma") {
@@ -475,6 +485,8 @@ window.addEventListener("keydown", e => {
     if (el.alertsModal?.classList.contains("open"))      { closeAlertsModal(); return; }
     if (el.displaysModal?.classList.contains("open"))    { closeDisplaysModal(); return; }
     if (el.ordersModal?.classList.contains("open"))      { closeOrdersModal(); return; }
+    if (el.storeCreditModal?.classList.contains("open")) { closeStoreCreditModal(); return; }
+    if (el.customersModal?.classList.contains("open"))   { closeCustomersModal(); return; }
     if (document.getElementById("history-modal")?.classList.contains("open")) {
       document.getElementById("close-history-footer-btn")?.click();
       return;
@@ -629,8 +641,10 @@ initHistoryModal(
 
   syncProductLineUI(app.activeConfig, app.productLineId);
   setSheetConfig(app.settingsCfg.posSheetId, app.settingsCfg.posSheetTab, {
-    onlineTab:  app.settingsCfg.posSheetOnlineTab,
-    summaryTab: app.settingsCfg.posSheetSummaryTab,
+    onlineTab:    app.settingsCfg.posSheetOnlineTab,
+    summaryTab:   app.settingsCfg.posSheetSummaryTab,
+    creditTab:    app.settingsCfg.posSheetCreditTab,
+    customersTab: app.settingsCfg.posSheetCustomersTab,
   });
 
   try {
@@ -662,6 +676,8 @@ initHistoryModal(
   renderQueue();
   renderCart();
   initSettingsUI();
+  initStoreCreditModal();
+  initCustomersModal();
 
   loadScryfallSets();
   loadCatalogSets();

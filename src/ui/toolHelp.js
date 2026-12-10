@@ -95,6 +95,19 @@ export const TOOL_HELP_CONTENT = {
     ],
     tip: "Click any card name in the display table to open its matching condition and printing listing on TCGplayer.",
   },
+  "customers": {
+    title: "Manage Customers",
+    shortcut: "Alt+U",
+    summary:
+      "Displays all customer profiles stored in your Google Sheets Customers tab, with per-customer store credit balances loaded from the credit ledger.",
+    howTo: [
+      "Search by name, phone, or email to filter the list in real time.",
+      "Click Edit on any row to update a customer's name, phone, email, or internal notes and save back to Google Sheets.",
+      "Click Store Credit on any row to open the Store Credit modal pre-loaded with that customer's profile and current balance — no extra lookup needed.",
+      "Click New Customer in the footer to add a new profile; the customer is immediately appended to the Customers sheet.",
+    ],
+    tip: "Balances shown in the table are computed from the full credit ledger loaded when the modal opens. Editing or creating a customer automatically invalidates the Store Credit modal's cache so the next open reflects the latest data.",
+  },
   "history": {
     title: "Sales History",
     shortcut: "Alt+H",

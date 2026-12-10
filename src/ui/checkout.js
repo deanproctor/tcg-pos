@@ -4,7 +4,7 @@
  */
 import { runDeductionPipeline } from "../api/pricingApi.js";
 import { deleteScanBatch } from "../api/qlApi.js";
-import { appendSaleToSheets } from "./sheetsIntegration.js";
+import { appendSaleToSheets, appendCreditEntry } from "./sheetsIntegration.js";
 import {
   app, state, el, hooks, markSessionExpired,
   trapFocus, focusManualSearch, showToast, fmt, esc,
@@ -69,7 +69,7 @@ function setStep(stepEl, mode, label) {
 
 export function buildSaleRecordFromResolved(
   resolvedRows,
-  { credit = 0, tax = 0, grand = 0 } = {},
+  { credit = 0, tax = 0, grand = 0, customerId = "" } = {},
   { now = Date.now() } = {}
 ) {
   const items = (resolvedRows || []).map(({ row, p }) => ({
@@ -84,12 +84,13 @@ export function buildSaleRecordFromResolved(
     sku:       p.sku,
   }));
   return {
-    id:        String(now),
-    ts:        new Date(now).toISOString(),
-    credit:    +Number(credit || 0).toFixed(2),
-    tax:       +Number(tax || 0).toFixed(2),
-    total:     +Number(grand || 0).toFixed(2),
-    itemCount: items.reduce((s, i) => s + i.qty, 0),
+    id:         String(now),
+    ts:         new Date(now).toISOString(),
+    credit:     +Number(credit || 0).toFixed(2),
+    tax:        +Number(tax || 0).toFixed(2),
+    total:      +Number(grand || 0).toFixed(2),
+    customerId: customerId || "",
+    itemCount:  items.reduce((s, i) => s + i.qty, 0),
     items,
   };
 }
@@ -101,7 +102,7 @@ export function recordSaleAndClearCart(prebuiltRecord = null) {
     ? { ...prebuiltRecord, id: String(now), ts: new Date(now).toISOString() }
     : buildSaleRecordFromResolved(
         state.cart.map(row => ({ row, p: resolvePrice(row) })),
-        computeCartTotals(),
+        { ...computeCartTotals(), customerId: app.storeCreditCustomer?.id || "" },
         { now }
       );
   _pendingSaleRecord = null;
@@ -121,7 +122,22 @@ export function recordSaleAndClearCart(prebuiltRecord = null) {
         });
       }
     }).catch(err => console.warn("[POS] Sheets write error:", err));
+
+    // Write a "Redeem" ledger entry if a named customer had credit applied.
+    if (app.storeCreditCustomer && record.credit > 0) {
+      const { id = "" } = app.storeCreditCustomer;
+      appendCreditEntry({
+        customerId: id,
+        type:   "Redeem",
+        amount: record.credit,
+        saleId: String(record.id),
+        note:   "",
+      }).catch(err => console.warn("[POS] Credit ledger write failed:", err));
+    }
   }
+
+  // Clear customer association whether or not we're in test mode.
+  app.storeCreditCustomer = null;
 
   state.cart = [];
   app.priceCache.clear();
@@ -129,6 +145,7 @@ export function recordSaleAndClearCart(prebuiltRecord = null) {
   el.creditInput.value = "0.00";
   _saleRecordedForModal = true;
   renderCart();
+  hooks.renderCreditCustomerPill();
 }
 
 function schedulePostCheckoutInventoryRefresh() {
@@ -153,7 +170,7 @@ export async function runCheckoutPipeline() {
   try {
     const { itemCount, subtotal, credit, tax, grand } = computeCartTotals();
     const resolvedRows = state.cart.map(row => ({ row, p: resolvePrice(row) }));
-    const saleSnapshot = buildSaleRecordFromResolved(resolvedRows, { credit, tax, grand });
+    const saleSnapshot = buildSaleRecordFromResolved(resolvedRows, { credit, tax, grand, customerId: app.storeCreditCustomer?.id || "" });
     const deductItems = resolvedRows
       .filter(({ p }) => p.deductible)
       .map(({ row, p }) => ({

@@ -283,10 +283,14 @@ export function initSettingsUI() {
     const inStoreVal = el.settingsSheetTab?.value || app.settingsCfg.posSheetTab || SETTINGS_DEFAULTS.posSheetTab;
     const onlineVal  = el.settingsSheetOnlineTab?.value || app.settingsCfg.posSheetOnlineTab || SETTINGS_DEFAULTS.posSheetOnlineTab;
     const summaryVal = el.settingsSheetSummaryTab?.value || app.settingsCfg.posSheetSummaryTab || SETTINGS_DEFAULTS.posSheetSummaryTab;
+    const creditVal    = el.settingsSheetCreditTab?.value    || app.settingsCfg.posSheetCreditTab    || SETTINGS_DEFAULTS.posSheetCreditTab;
+    const customersVal = el.settingsSheetCustomersTab?.value || app.settingsCfg.posSheetCustomersTab || SETTINGS_DEFAULTS.posSheetCustomersTab;
 
-    populateSelectWithTabs(el.settingsSheetTab,        tabsToUse, inStoreVal, "not in sheet");
-    populateSelectWithTabs(el.settingsSheetOnlineTab,  tabsToUse, onlineVal,  "will be created");
-    populateSelectWithTabs(el.settingsSheetSummaryTab, tabsToUse, summaryVal, "will be created");
+    populateSelectWithTabs(el.settingsSheetTab,           tabsToUse, inStoreVal,    "not in sheet");
+    populateSelectWithTabs(el.settingsSheetOnlineTab,     tabsToUse, onlineVal,     "will be created");
+    populateSelectWithTabs(el.settingsSheetSummaryTab,    tabsToUse, summaryVal,    "will be created");
+    populateSelectWithTabs(el.settingsSheetCreditTab,     tabsToUse, creditVal,     "will be created");
+    populateSelectWithTabs(el.settingsSheetCustomersTab,  tabsToUse, customersVal,  "will be created");
     checkSheetTabCollision();
   };
 
@@ -333,18 +337,24 @@ export function initSettingsUI() {
     const tab        = el.settingsSheetTab?.value || SETTINGS_DEFAULTS.posSheetTab;
     const onlineTab  = el.settingsSheetOnlineTab?.value || SETTINGS_DEFAULTS.posSheetOnlineTab;
     const summaryTab = el.settingsSheetSummaryTab?.value || SETTINGS_DEFAULTS.posSheetSummaryTab;
+    const creditTab    = el.settingsSheetCreditTab?.value    || SETTINGS_DEFAULTS.posSheetCreditTab;
+    const customersTab = el.settingsSheetCustomersTab?.value || SETTINGS_DEFAULTS.posSheetCustomersTab;
 
-    app.settingsCfg.posSheetId         = id;
-    app.settingsCfg.posSheetTab        = tab;
-    app.settingsCfg.posSheetOnlineTab  = onlineTab;
-    app.settingsCfg.posSheetSummaryTab = summaryTab;
+    app.settingsCfg.posSheetId           = id;
+    app.settingsCfg.posSheetTab          = tab;
+    app.settingsCfg.posSheetOnlineTab    = onlineTab;
+    app.settingsCfg.posSheetSummaryTab   = summaryTab;
+    app.settingsCfg.posSheetCreditTab    = creditTab;
+    app.settingsCfg.posSheetCustomersTab = customersTab;
     saveSettings({
-      posSheetId:         id,
-      posSheetTab:        tab,
-      posSheetOnlineTab:  onlineTab,
-      posSheetSummaryTab: summaryTab,
+      posSheetId:           id,
+      posSheetTab:          tab,
+      posSheetOnlineTab:    onlineTab,
+      posSheetSummaryTab:   summaryTab,
+      posSheetCreditTab:    creditTab,
+      posSheetCustomersTab: customersTab,
     });
-    setSheetConfig(id, tab, { onlineTab, summaryTab });
+    setSheetConfig(id, tab, { onlineTab, summaryTab, creditTab, customersTab });
     checkSheetTabCollision();
     if (!app.sheetsOk) hooks.checkSheetsConnection();
   };
@@ -361,6 +371,8 @@ export function initSettingsUI() {
   el.settingsSheetTab?.addEventListener("change", saveSheetConfig);
   el.settingsSheetOnlineTab?.addEventListener("change", saveSheetConfig);
   el.settingsSheetSummaryTab?.addEventListener("change", saveSheetConfig);
+  el.settingsSheetCreditTab?.addEventListener("change", saveSheetConfig);
+  el.settingsSheetCustomersTab?.addEventListener("change", saveSheetConfig);
 
   el.settingsRefreshTabs?.addEventListener("click", () => {
     saveSheetConfig();

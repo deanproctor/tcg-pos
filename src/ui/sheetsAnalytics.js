@@ -155,101 +155,133 @@ export function buildSummaryGrid(
   const inStoreRef = quoteSheetTab(inStoreTabName || "In-Store Sales");
   const onlineRef  = quoteSheetTab(onlineTabName || ONLINE_SALES_TAB);
 
+  // ── Filter helpers ─────────────────────────────────────────────────────────
+  // Filter cells live in row 1: C1 = start date, E1 = end date, G1 = type
+  const dateStart = `IF(ISBLANK($C$1),0,$C$1)`;
+  const dateEnd   = `IF(ISBLANK($E$1),TODAY()+1,$E$1)`;
+  const typeVal   = `$G$1`;
+
+  // Date condition pair for SUMIFS/COUNTIFS (column A = date in both sheets)
+  const dc = (tab) =>
+    `${tab}!$A$2:$A,">="&${dateStart},${tab}!$A$2:$A,"<="&${dateEnd}`;
+
+  // Type condition for online sales (column J = "Single" | "Sealed").
+  // Blank or "All" → wildcard "*"; only "Singles" or "Sealed" narrow the results.
+  const tc = (tab) =>
+    `${tab}!$J$2:$J,IF(${typeVal}="Singles","Single",IF(${typeVal}="Sealed","Sealed","*"))`;
+
+  // ── Grid (rows 1–2 are the filter row + blank, rows 3+ are shifted +2) ─────
   const grid = [
+    // Row 1: filter controls
+    ["", "Start Date", "", "End Date", "", "Product Type", "All"],
+    // Row 2: blank separator before dashboard title
+    ["", "", "", "", "", "", ""],
+    // Row 3: dashboard title (original row 1)
     ["Magickal POS — Store Sales & Velocity Dashboard", "", "", "Last Refreshed:", "=NOW()", "", ""],
+    // Row 4: KPI header (original row 2)
     ["Channel & Velocity KPIs", "Value", "Notes", "Online Velocity (Last 30d)", "Value", "Notes", ""],
+    // Row 5: Combined Revenue — references shift to B8 + B10
     [
       "Combined Gross Revenue",
-      "=B6+B8",
+      "=B8+B10",
       "In-Store Total + Online Product",
       "30d Online Orders",
       `=IFERROR(COUNTIFS(${onlineRef}!$A$2:$A,">="&(TODAY()-30),${onlineRef}!$Q$2:$Q,"<>"),0)`,
       "Active orders in last 30 days",
       "",
     ],
+    // Row 6: In-Store Gross — SUMIFS with date filter
     [
       "In-Store Gross (Lines)",
-      `=IFERROR(SUM(${inStoreRef}!K2:K),0)`,
+      `=IFERROR(SUMIFS(${inStoreRef}!$K$2:$K,${dc(inStoreRef)}),0)`,
       "Counter card revenue before credit/tax",
       "30d Online Units",
       `=IFERROR(SUMIFS(${onlineRef}!$K$2:$K,${onlineRef}!$A$2:$A,">="&(TODAY()-30)),0)`,
       "Singles + sealed shipped/ready",
       "",
     ],
+    // Row 7: In-Store Units — SUMIFS with date filter
     [
       "In-Store Units Sold",
-      `=IFERROR(SUM(${inStoreRef}!I2:I),0)`,
+      `=IFERROR(SUMIFS(${inStoreRef}!$I$2:$I,${dc(inStoreRef)}),0)`,
       "Total counter volume",
       "30d Online Gross",
       `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${onlineRef}!$A$2:$A,">="&(TODAY()-30)),0)`,
       "Online product revenue (30d)",
       "",
     ],
+    // Row 8: In-Store Sale Total — SUMIFS with date filter; E8 = 30d avg daily ref
     [
       "In-Store Sale Total",
-      `=IFERROR(SUM(${inStoreRef}!O2:O),0)`,
+      `=IFERROR(SUMIFS(${inStoreRef}!$O$2:$O,${dc(inStoreRef)}),0)`,
       "After store credit + tax",
       "30d Avg Daily Online Rev",
-      "=IFERROR(E5/30,0)",
+      "=IFERROR(E7/30,0)",
       "Daily online run rate",
       "",
     ],
+    // Row 9: In-Store Transactions — COUNTIFS with date filter
     [
       "In-Store Transactions",
-      `=IFERROR(COUNT(${inStoreRef}!O2:O),0)`,
+      `=IFERROR(COUNTIFS(${dc(inStoreRef)},${inStoreRef}!$O$2:$O,"<>"),0)`,
       "Completed POS checkouts",
       "30d Online Est. Net",
       `=IFERROR(SUMIFS(${onlineRef}!$Q$2:$Q,${onlineRef}!$A$2:$A,">="&(TODAY()-30)),0)`,
       "After est. 12.75% + $0.30 fees",
       "",
     ],
+    // Row 10: Online Gross Product — date + type filter
     [
       "Online Gross Product",
-      `=IFERROR(SUM(${onlineRef}!M2:M),0)`,
-      "All synced online items",
+      `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${dc(onlineRef)},${tc(onlineRef)}),0)`,
+      "Filtered online items",
       "Online Singles Revenue",
-      `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${onlineRef}!$J$2:$J,"Single"),0)`,
-      "All synced online singles",
+      `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${dc(onlineRef)},${onlineRef}!$J$2:$J,"Single"),0)`,
+      "Filtered online singles",
       "",
     ],
+    // Row 11: Online Shipping — date filter
     [
       "Online Shipping Collected",
-      `=IFERROR(SUM(${onlineRef}!O2:O),0)`,
+      `=IFERROR(SUMIFS(${onlineRef}!$O$2:$O,${dc(onlineRef)}),0)`,
       "Buyer shipping collected",
       "Online Sealed Revenue",
-      `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${onlineRef}!$J$2:$J,"Sealed"),0)`,
-      "All synced online sealed",
+      `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${dc(onlineRef)},${onlineRef}!$J$2:$J,"Sealed"),0)`,
+      "Filtered online sealed",
       "",
     ],
+    // Row 12: Online Est. Fees — date + type filter
     [
       "Online Est. TCG Fees",
-      `=IFERROR(SUM(${onlineRef}!P2:P),0)`,
+      `=IFERROR(SUMIFS(${onlineRef}!$P$2:$P,${dc(onlineRef)},${tc(onlineRef)}),0)`,
       "12.75% + $0.30 per order",
       "Online Active Orders",
-      `=IFERROR(COUNT(${onlineRef}!Q2:Q),0)`,
+      `=IFERROR(COUNTIFS(${dc(onlineRef)},${onlineRef}!$Q$2:$Q,"<>"),0)`,
       "Excl. cancelled & refunded",
       "",
     ],
+    // Row 13: Online Est. Net — date + type filter; E13 = active orders ref
     [
       "Online Est. Net Payout",
-      `=IFERROR(SUM(${onlineRef}!Q2:Q),0)`,
+      `=IFERROR(SUMIFS(${onlineRef}!$Q$2:$Q,${dc(onlineRef)},${tc(onlineRef)}),0)`,
       "Product + Ship minus Est. Fees",
       "Online Avg Order Value",
-      "=IFERROR((B8+B9)/E10,0)",
+      "=IFERROR((B10+B11)/E12,0)",
       "Product + Shipping per order",
       "",
     ],
+    // Row 14: Online Units — date + type filter
     [
       "Online Units Sold",
-      `=IFERROR(SUM(${onlineRef}!K2:K),0)`,
+      `=IFERROR(SUMIFS(${onlineRef}!$K$2:$K,${dc(onlineRef)},${tc(onlineRef)}),0)`,
       "Total online units moved",
       "Online Effective Fee %",
-      "=IFERROR(B10/(B8+B9),0)",
+      "=IFERROR(B12/(B10+B11),0)",
       "Est. fees / total collected",
       "",
     ],
     ["", "", "", "", "", "", ""],
-    // Row 14 (index 13): Weekly Velocity Table (Last 12 Weeks)
+    // Row 16 (index 15): Weekly Velocity Table header (original row 14)
     ["Week Starting", "Online Orders", "Online Units", "Online Gross", "Online Est. Net", "In-Store Gross", "Total Revenue"],
   ];
 
@@ -262,21 +294,29 @@ export function buildSummaryGrid(
   for (let w = 11; w >= 0; w--) {
     const wk = new Date(currentMon.getTime() - w * 7 * 86_400_000);
     const r  = grid.length + 1; // 1-based row number (15..26)
+    // Weekly window date conditions (fixed per row; independent of the C1/E1 pickers)
+    const wDc = (tab) =>
+      `${tab}!$A$2:$A,">="&A${r},${tab}!$A$2:$A,"<"&(A${r}+7)`;
     grid.push([
       isoDateUtc(wk),
-      `=IFERROR(COUNTIFS(${onlineRef}!$A$2:$A,">="&A${r},${onlineRef}!$A$2:$A,"<"&(A${r}+7),${onlineRef}!$Q$2:$Q,"<>"),0)`,
-      `=IFERROR(SUMIFS(${onlineRef}!$K$2:$K,${onlineRef}!$A$2:$A,">="&A${r},${onlineRef}!$A$2:$A,"<"&(A${r}+7)),0)`,
-      `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${onlineRef}!$A$2:$A,">="&A${r},${onlineRef}!$A$2:$A,"<"&(A${r}+7)),0)`,
-      `=IFERROR(SUMIFS(${onlineRef}!$Q$2:$Q,${onlineRef}!$A$2:$A,">="&A${r},${onlineRef}!$A$2:$A,"<"&(A${r}+7)),0)`,
-      `=IFERROR(SUMIFS(${inStoreRef}!$K$2:$K,${inStoreRef}!$A$2:$A,">="&A${r},${inStoreRef}!$A$2:$A,"<"&(A${r}+7)),0)`,
+      // Orders: date + type
+      `=IFERROR(COUNTIFS(${wDc(onlineRef)},${tc(onlineRef)},${onlineRef}!$Q$2:$Q,"<>"),0)`,
+      // Units: date + type
+      `=IFERROR(SUMIFS(${onlineRef}!$K$2:$K,${wDc(onlineRef)},${tc(onlineRef)}),0)`,
+      // Online Gross: date + type
+      `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${wDc(onlineRef)},${tc(onlineRef)}),0)`,
+      // Online Est. Net: date + type
+      `=IFERROR(SUMIFS(${onlineRef}!$Q$2:$Q,${wDc(onlineRef)},${tc(onlineRef)}),0)`,
+      // In-Store Gross: date only (no type column in in-store data)
+      `=IFERROR(SUMIFS(${inStoreRef}!$K$2:$K,${wDc(inStoreRef)}),0)`,
       `=D${r}+F${r}`,
     ]);
   }
 
-  grid.push(["", "", "", "", "", "", ""]); // Row 27
-  grid.push(["", "", "", "", "", "", ""]); // Row 28
+  grid.push(["", "", "", "", "", "", ""]); // Row 29 (blank, was 27)
+  grid.push(["", "", "", "", "", "", ""]); // Row 30 (blank, was 28)
 
-  // Row 29 (index 28): Online Revenue by Game
+  // Row 31 (index 30): Online Revenue by Game  (was row 29)
   grid.push(["Product Line", "Units", "Singles Rev", "Sealed Rev", "Total Rev", "Share %", ""]);
   const games = [
     ["Magic",                                         "Magic"],
@@ -285,42 +325,42 @@ export function buildSummaryGrid(
     ["Riftbound",                                     "Riftbound League of Legends Trading Card Game"],
   ];
   for (const [label, plName] of games) {
-    const r = grid.length + 1; // 30..33
+    const r = grid.length + 1; // 32..35
     grid.push([
       label,
-      `=IFERROR(SUMIFS(${onlineRef}!$K$2:$K,${onlineRef}!$E$2:$E,"${plName}"),0)`,
-      `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${onlineRef}!$E$2:$E,"${plName}",${onlineRef}!$J$2:$J,"Single"),0)`,
-      `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${onlineRef}!$E$2:$E,"${plName}",${onlineRef}!$J$2:$J,"Sealed"),0)`,
+      `=IFERROR(SUMIFS(${onlineRef}!$K$2:$K,${dc(onlineRef)},${onlineRef}!$E$2:$E,"${plName}",${tc(onlineRef)}),0)`,
+      `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${dc(onlineRef)},${onlineRef}!$E$2:$E,"${plName}",${onlineRef}!$J$2:$J,"Single"),0)`,
+      `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${dc(onlineRef)},${onlineRef}!$E$2:$E,"${plName}",${onlineRef}!$J$2:$J,"Sealed"),0)`,
       `=C${r}+D${r}`,
-      `=IFERROR(E${r}/$E$35,0)`,
+      `=IFERROR(E${r}/$E$37,0)`,
       "",
     ]);
   }
-  // Row 34: Other
+  // Row 36: Other  (was row 34)
   grid.push([
     "Other",
-    "=MAX(0,B35-SUM(B30:B33))",
-    "=MAX(0,C35-SUM(C30:C33))",
-    "=MAX(0,D35-SUM(D30:D33))",
-    "=C34+D34",
-    "=IFERROR(E34/$E$35,0)",
+    "=MAX(0,B37-SUM(B32:B35))",
+    "=MAX(0,C37-SUM(C32:C35))",
+    "=MAX(0,D37-SUM(D32:D35))",
+    "=C36+D36",
+    "=IFERROR(E36/$E$37,0)",
     "",
   ]);
-  // Row 35: Game Totals
+  // Row 37: Game Totals  (was row 35)
   grid.push([
     "Total Online",
-    `=IFERROR(SUM(${onlineRef}!$K$2:$K),0)`,
-    `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${onlineRef}!$J$2:$J,"Single"),0)`,
-    `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${onlineRef}!$J$2:$J,"Sealed"),0)`,
-    "=C35+D35",
-    "=IFERROR(SUM(F30:F34),0)",
+    `=IFERROR(SUMIFS(${onlineRef}!$K$2:$K,${dc(onlineRef)},${tc(onlineRef)}),0)`,
+    `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${dc(onlineRef)},${onlineRef}!$J$2:$J,"Single"),0)`,
+    `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${dc(onlineRef)},${onlineRef}!$J$2:$J,"Sealed"),0)`,
+    "=C37+D37",
+    "=IFERROR(SUM(F32:F36),0)",
     "",
   ]);
 
-  grid.push(["", "", "", "", "", "", ""]); // Row 36
-  grid.push(["", "", "", "", "", "", ""]); // Row 37
+  grid.push(["", "", "", "", "", "", ""]); // Row 38 (was 36)
+  grid.push(["", "", "", "", "", "", ""]); // Row 39 (was 37)
 
-  // Row 38 (index 37): Online Singles by Price Tier
+  // Row 40 (index 39): Online Singles by Price Tier  (was row 38)
   grid.push(["Online Singles Price Tier", "Units", "Revenue", "% of Singles Rev", "", "", ""]);
   const tiers = [
     ["< $1.44",     `<1.44`,  null],
@@ -330,18 +370,18 @@ export function buildSummaryGrid(
     ["> $50",       `>50`,    null],
   ];
   for (const [label, condA, condB] of tiers) {
-    const r = grid.length + 1; // 39..43
+    const r = grid.length + 1; // 41..45
     const extraB = condB ? `,${onlineRef}!$L$2:$L,"${condB}"` : "";
     grid.push([
       label,
-      `=IFERROR(SUMIFS(${onlineRef}!$K$2:$K,${onlineRef}!$J$2:$J,"Single",${onlineRef}!$L$2:$L,"${condA}"${extraB}),0)`,
-      `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${onlineRef}!$J$2:$J,"Single",${onlineRef}!$L$2:$L,"${condA}"${extraB}),0)`,
-      `=IFERROR(C${r}/$C$44,0)`,
+      `=IFERROR(SUMIFS(${onlineRef}!$K$2:$K,${dc(onlineRef)},${onlineRef}!$J$2:$J,"Single",${onlineRef}!$L$2:$L,"${condA}"${extraB}),0)`,
+      `=IFERROR(SUMIFS(${onlineRef}!$M$2:$M,${dc(onlineRef)},${onlineRef}!$J$2:$J,"Single",${onlineRef}!$L$2:$L,"${condA}"${extraB}),0)`,
+      `=IFERROR(C${r}/$C$46,0)`,
       "", "", "",
     ]);
   }
-  // Row 44: Price Tier Totals
-  grid.push(["Total Singles", "=SUM(B39:B43)", "=SUM(C39:C43)", "=IFERROR(SUM(D39:D43),0)", "", "", ""]);
+  // Row 46: Price Tier Totals  (was row 44)
+  grid.push(["Total Singles", "=SUM(B41:B45)", "=SUM(C41:C45)", "=IFERROR(SUM(D41:D45),0)", "", "", ""]);
 
   return grid;
 }
@@ -401,51 +441,88 @@ export function buildSummaryFormattingAndCharts(summarySheetId, onlineSheetId, e
     requests.push(repeatNumberFormat(onlineSheetId, 1, 20000, 14, 17, "CURRENCY", "$#,##0.00"));
   }
 
-  // Summary headers & title styling
+  // ── Filter row (row 1, index 0) ────────────────────────────────────────────
+  // Bold labels in B1 and D1
+  requests.push(repeatStyle(summarySheetId, 0, 1, 1, 2, { textFormat: { bold: true } }, "userEnteredFormat.textFormat"));
+  requests.push(repeatStyle(summarySheetId, 0, 1, 3, 4, { textFormat: { bold: true } }, "userEnteredFormat.textFormat"));
+  requests.push(repeatStyle(summarySheetId, 0, 1, 5, 6, { textFormat: { bold: true } }, "userEnteredFormat.textFormat"));
+  // Format C1 and E1 as DATE (display) + add DATE_IS_VALID validation (triggers the
+  // calendar picker widget in every Sheets client)
+  requests.push(repeatNumberFormat(summarySheetId, 0, 1, 2, 3, "DATE", "M/D/YYYY"));
+  requests.push(repeatNumberFormat(summarySheetId, 0, 1, 4, 5, "DATE", "M/D/YYYY"));
+  requests.push({
+    setDataValidation: {
+      range: gridRange(summarySheetId, 0, 1, 2, 3),
+      rule:  { condition: { type: "DATE_IS_VALID" }, showCustomUi: true, strict: false },
+    },
+  });
+  requests.push({
+    setDataValidation: {
+      range: gridRange(summarySheetId, 0, 1, 4, 5),
+      rule:  { condition: { type: "DATE_IS_VALID" }, showCustomUi: true, strict: false },
+    },
+  });
+  // Data validation dropdown for G1: All / Sealed / Singles
+  requests.push({
+    setDataValidation: {
+      range: gridRange(summarySheetId, 0, 1, 6, 7),
+      rule: {
+        condition: { type: "ONE_OF_LIST", values: [
+          { userEnteredValue: "All" },
+          { userEnteredValue: "Sealed" },
+          { userEnteredValue: "Singles" },
+        ]},
+        showCustomUi:   true,
+        strict:         true,
+      },
+    },
+  });
+
+  // ── Summary headers & title styling (all row indices shifted +2) ───────────
   const headerFmt = {
     backgroundColor: { red: 0.14, green: 0.2, blue: 0.3 },
     textFormat:      { bold: true, foregroundColor: { red: 1, green: 1, blue: 1 } },
   };
-  requests.push(repeatStyle(summarySheetId, 0, 1, 0, 7, { textFormat: { bold: true, fontSize: 13 } }, "userEnteredFormat.textFormat"));
-  requests.push(repeatStyle(summarySheetId, 1, 2, 0, 7, headerFmt, "userEnteredFormat(backgroundColor,textFormat)"));
-  requests.push(repeatStyle(summarySheetId, 13, 14, 0, 7, headerFmt, "userEnteredFormat(backgroundColor,textFormat)"));
-  requests.push(repeatStyle(summarySheetId, 28, 29, 0, 7, headerFmt, "userEnteredFormat(backgroundColor,textFormat)"));
-  requests.push(repeatStyle(summarySheetId, 37, 38, 0, 7, headerFmt, "userEnteredFormat(backgroundColor,textFormat)"));
-  requests.push(repeatStyle(summarySheetId, 34, 35, 0, 6, { textFormat: { bold: true } }, "userEnteredFormat.textFormat"));
-  requests.push(repeatStyle(summarySheetId, 43, 44, 0, 4, { textFormat: { bold: true } }, "userEnteredFormat.textFormat"));
+  requests.push(repeatStyle(summarySheetId, 2, 3, 0, 7, { textFormat: { bold: true, fontSize: 13 } }, "userEnteredFormat.textFormat"));
+  requests.push(repeatStyle(summarySheetId, 3, 4, 0, 7, headerFmt, "userEnteredFormat(backgroundColor,textFormat)"));
+  requests.push(repeatStyle(summarySheetId, 15, 16, 0, 7, headerFmt, "userEnteredFormat(backgroundColor,textFormat)"));
+  requests.push(repeatStyle(summarySheetId, 30, 31, 0, 7, headerFmt, "userEnteredFormat(backgroundColor,textFormat)"));
+  requests.push(repeatStyle(summarySheetId, 39, 40, 0, 7, headerFmt, "userEnteredFormat(backgroundColor,textFormat)"));
+  requests.push(repeatStyle(summarySheetId, 36, 37, 0, 6, { textFormat: { bold: true } }, "userEnteredFormat.textFormat"));
+  requests.push(repeatStyle(summarySheetId, 45, 46, 0, 4, { textFormat: { bold: true } }, "userEnteredFormat.textFormat"));
 
-  // Summary number formats
-  // KPI Col B (rows 3,4,6,8,9,10,11 currency; rows 5,7,12 integer)
-  requests.push(repeatNumberFormat(summarySheetId, 2, 4, 1, 2, "CURRENCY", "$#,##0.00"));
-  requests.push(repeatNumberFormat(summarySheetId, 4, 5, 1, 2, "NUMBER", "#,##0"));
-  requests.push(repeatNumberFormat(summarySheetId, 5, 6, 1, 2, "CURRENCY", "$#,##0.00"));
+  // ── Summary number formats (all row indices shifted +2) ────────────────────
+  // KPI Col B (rows 5,6,8,10,11,12,13 currency; rows 7,9,14 integer)
+  requests.push(repeatNumberFormat(summarySheetId, 4, 6, 1, 2, "CURRENCY", "$#,##0.00"));
   requests.push(repeatNumberFormat(summarySheetId, 6, 7, 1, 2, "NUMBER", "#,##0"));
-  requests.push(repeatNumberFormat(summarySheetId, 7, 11, 1, 2, "CURRENCY", "$#,##0.00"));
-  requests.push(repeatNumberFormat(summarySheetId, 11, 12, 1, 2, "NUMBER", "#,##0"));
-  // KPI Col E (rows 3,4,10 integer; rows 5,6,7,8,9,11 currency; row 12 percent)
-  requests.push(repeatNumberFormat(summarySheetId, 2, 4, 4, 5, "NUMBER", "#,##0"));
-  requests.push(repeatNumberFormat(summarySheetId, 4, 9, 4, 5, "CURRENCY", "$#,##0.00"));
-  requests.push(repeatNumberFormat(summarySheetId, 9, 10, 4, 5, "NUMBER", "#,##0"));
-  requests.push(repeatNumberFormat(summarySheetId, 10, 11, 4, 5, "CURRENCY", "$#,##0.00"));
-  requests.push(repeatNumberFormat(summarySheetId, 11, 12, 4, 5, "PERCENT", "0.0%"));
+  requests.push(repeatNumberFormat(summarySheetId, 7, 8, 1, 2, "CURRENCY", "$#,##0.00"));
+  requests.push(repeatNumberFormat(summarySheetId, 8, 9, 1, 2, "NUMBER", "#,##0"));
+  requests.push(repeatNumberFormat(summarySheetId, 9, 13, 1, 2, "CURRENCY", "$#,##0.00"));
+  requests.push(repeatNumberFormat(summarySheetId, 13, 14, 1, 2, "NUMBER", "#,##0"));
+  // KPI Col E (rows 5,6,12 integer; rows 7,8,9,10,11,13 currency; row 14 percent)
+  requests.push(repeatNumberFormat(summarySheetId, 4, 6, 4, 5, "NUMBER", "#,##0"));
+  requests.push(repeatNumberFormat(summarySheetId, 6, 11, 4, 5, "CURRENCY", "$#,##0.00"));
+  requests.push(repeatNumberFormat(summarySheetId, 11, 12, 4, 5, "NUMBER", "#,##0"));
+  requests.push(repeatNumberFormat(summarySheetId, 12, 13, 4, 5, "CURRENCY", "$#,##0.00"));
+  requests.push(repeatNumberFormat(summarySheetId, 13, 14, 4, 5, "PERCENT", "0.0%"));
   // Weekly table (B..C counts, D..G currency)
-  requests.push(repeatNumberFormat(summarySheetId, 14, 26, 1, 3, "NUMBER", "#,##0"));
-  requests.push(repeatNumberFormat(summarySheetId, 14, 26, 3, 7, "CURRENCY", "$#,##0.00"));
+  requests.push(repeatNumberFormat(summarySheetId, 16, 28, 1, 3, "NUMBER", "#,##0"));
+  requests.push(repeatNumberFormat(summarySheetId, 16, 28, 3, 7, "CURRENCY", "$#,##0.00"));
   // Game table (B units, C..E currency, F %)
-  requests.push(repeatNumberFormat(summarySheetId, 29, 35, 1, 2, "NUMBER", "#,##0"));
-  requests.push(repeatNumberFormat(summarySheetId, 29, 35, 2, 5, "CURRENCY", "$#,##0.00"));
-  requests.push(repeatNumberFormat(summarySheetId, 29, 35, 5, 6, "PERCENT", "0.0%"));
+  requests.push(repeatNumberFormat(summarySheetId, 31, 37, 1, 2, "NUMBER", "#,##0"));
+  requests.push(repeatNumberFormat(summarySheetId, 31, 37, 2, 5, "CURRENCY", "$#,##0.00"));
+  requests.push(repeatNumberFormat(summarySheetId, 31, 37, 5, 6, "PERCENT", "0.0%"));
   // Price tier table (B units, C currency, D %)
-  requests.push(repeatNumberFormat(summarySheetId, 38, 44, 1, 2, "NUMBER", "#,##0"));
-  requests.push(repeatNumberFormat(summarySheetId, 38, 44, 2, 3, "CURRENCY", "$#,##0.00"));
-  requests.push(repeatNumberFormat(summarySheetId, 38, 44, 3, 4, "PERCENT", "0.0%"));
+  requests.push(repeatNumberFormat(summarySheetId, 40, 46, 1, 2, "NUMBER", "#,##0"));
+  requests.push(repeatNumberFormat(summarySheetId, 40, 46, 2, 3, "CURRENCY", "$#,##0.00"));
+  requests.push(repeatNumberFormat(summarySheetId, 40, 46, 3, 4, "PERCENT", "0.0%"));
 
   // Auto-resize A..G on Summary
   requests.push({
     autoResizeDimensions: { dimensions: { sheetId: summarySheetId, dimension: "COLUMNS", startIndex: 0, endIndex: 7 } },
   });
 
-  // Chart 1: Weekly Revenue (Online vs In-Store Stacked Column) at I2
+  // Chart 1: Weekly Revenue (Online vs In-Store Stacked Column) at I4 (shifted +2)
   requests.push({
     addChart: {
       chart: {
@@ -460,16 +537,16 @@ export function buildSummaryFormattingAndCharts(summarySheetId, onlineSheetId, e
               { position: "BOTTOM_AXIS", title: "Week Starting" },
               { position: "LEFT_AXIS",   title: "Revenue ($)" },
             ],
-            domains: [{ domain: { sourceRange: { sources: [gridRange(summarySheetId, 13, 26, 0, 1)] } } }],
+            domains: [{ domain: { sourceRange: { sources: [gridRange(summarySheetId, 15, 28, 0, 1)] } } }],
             series:  [
-              { series: { sourceRange: { sources: [gridRange(summarySheetId, 13, 26, 3, 4)] } }, targetAxis: "LEFT_AXIS" },
-              { series: { sourceRange: { sources: [gridRange(summarySheetId, 13, 26, 5, 6)] } }, targetAxis: "LEFT_AXIS" },
+              { series: { sourceRange: { sources: [gridRange(summarySheetId, 15, 28, 3, 4)] } }, targetAxis: "LEFT_AXIS" },
+              { series: { sourceRange: { sources: [gridRange(summarySheetId, 15, 28, 5, 6)] } }, targetAxis: "LEFT_AXIS" },
             ],
           },
         },
         position: {
           overlayPosition: {
-            anchorCell:   { sheetId: summarySheetId, rowIndex: 1, columnIndex: 8 },
+            anchorCell:   { sheetId: summarySheetId, rowIndex: 3, columnIndex: 8 },
             widthPixels:  620,
             heightPixels: 340,
           },
@@ -478,7 +555,7 @@ export function buildSummaryFormattingAndCharts(summarySheetId, onlineSheetId, e
     },
   });
 
-  // Chart 2: Weekly Online Velocity (Orders & Units Line) at I20
+  // Chart 2: Weekly Online Velocity (Orders & Units Line) at I22 (shifted +2)
   requests.push({
     addChart: {
       chart: {
@@ -492,16 +569,16 @@ export function buildSummaryFormattingAndCharts(summarySheetId, onlineSheetId, e
               { position: "BOTTOM_AXIS", title: "Week Starting" },
               { position: "LEFT_AXIS",   title: "Orders / Units" },
             ],
-            domains: [{ domain: { sourceRange: { sources: [gridRange(summarySheetId, 13, 26, 0, 1)] } } }],
+            domains: [{ domain: { sourceRange: { sources: [gridRange(summarySheetId, 15, 28, 0, 1)] } } }],
             series:  [
-              { series: { sourceRange: { sources: [gridRange(summarySheetId, 13, 26, 1, 2)] } }, targetAxis: "LEFT_AXIS" },
-              { series: { sourceRange: { sources: [gridRange(summarySheetId, 13, 26, 2, 3)] } }, targetAxis: "LEFT_AXIS" },
+              { series: { sourceRange: { sources: [gridRange(summarySheetId, 15, 28, 1, 2)] } }, targetAxis: "LEFT_AXIS" },
+              { series: { sourceRange: { sources: [gridRange(summarySheetId, 15, 28, 2, 3)] } }, targetAxis: "LEFT_AXIS" },
             ],
           },
         },
         position: {
           overlayPosition: {
-            anchorCell:   { sheetId: summarySheetId, rowIndex: 19, columnIndex: 8 },
+            anchorCell:   { sheetId: summarySheetId, rowIndex: 21, columnIndex: 8 },
             widthPixels:  620,
             heightPixels: 340,
           },
@@ -510,7 +587,7 @@ export function buildSummaryFormattingAndCharts(summarySheetId, onlineSheetId, e
     },
   });
 
-  // Chart 3: Online Revenue by Game (Pie) at I38
+  // Chart 3: Online Revenue by Game (Pie) at I40 (shifted +2)
   requests.push({
     addChart: {
       chart: {
@@ -518,13 +595,13 @@ export function buildSummaryFormattingAndCharts(summarySheetId, onlineSheetId, e
           title: "Online Revenue by Game",
           pieChart: {
             legendPosition: "RIGHT_LEGEND",
-            domain: { sourceRange: { sources: [gridRange(summarySheetId, 29, 34, 0, 1)] } },
-            series: { sourceRange: { sources: [gridRange(summarySheetId, 29, 34, 4, 5)] } },
+            domain: { sourceRange: { sources: [gridRange(summarySheetId, 31, 36, 0, 1)] } },
+            series: { sourceRange: { sources: [gridRange(summarySheetId, 31, 36, 4, 5)] } },
           },
         },
         position: {
           overlayPosition: {
-            anchorCell:   { sheetId: summarySheetId, rowIndex: 37, columnIndex: 8 },
+            anchorCell:   { sheetId: summarySheetId, rowIndex: 39, columnIndex: 8 },
             widthPixels:  620,
             heightPixels: 320,
           },
@@ -628,13 +705,28 @@ export async function syncOnlineSalesAndSummary(sellerKey, {
       totalRowsWritten += chunkRows.length;
     },
   });
-  if (!ordersRes.ok) {
-    throw new Error(ordersRes.reason || "Failed to fetch online orders");
+  // Capture orders failure but don't throw yet — always update the Summary sheet
+  // first so its formulas, formatting, and validation are written even when the
+  // TCGplayer auth session has expired.
+  const ordersSyncError = ordersRes.ok ? null : (ordersRes.reason || "Failed to fetch online orders");
+  if (ordersSyncError) {
+    onProgress?.(`Orders sync failed (${ordersSyncError}) — updating Summary sheet anyway…`);
+  } else {
+    onProgress?.(`Updating ${summaryTab} KPIs and charts…`);
   }
-
-  onProgress?.(`Updating ${summaryTab} KPIs and charts…`);
   const summaryValues = buildSummaryGrid(inStoreTab, new Date(), onlineTab);
-  await writeValueRange(spreadsheetId, `${quotedSummaryTab}!A1:G${summaryValues.length}`, summaryValues, token);
+  // Write data rows only (rows 2+) so the user's date/type filter values in C1/E1/G1
+  // are never overwritten by a sync.  Labels in B1/D1/F1 are refreshed separately.
+  await writeValueRange(
+    spreadsheetId,
+    `${quotedSummaryTab}!A2:G${summaryValues.length}`,
+    summaryValues.slice(1),
+    token
+  );
+  // Refresh filter row labels without touching the value cells (C1, E1, G1)
+  for (const [col, label] of [["B1", "Start Date"], ["D1", "End Date"], ["F1", "Product Type"]]) {
+    await writeValueRange(spreadsheetId, `${quotedSummaryTab}!${col}`, [[label]], token);
+  }
 
   const batchReqs = buildSummaryFormattingAndCharts(
     summaryTabInfo.sheetId,
@@ -649,6 +741,9 @@ export async function syncOnlineSalesAndSummary(sellerKey, {
     .filter(Boolean);
   if (!visibleTabs.includes(onlineTab)) visibleTabs.push(onlineTab);
   if (!visibleTabs.includes(summaryTab)) visibleTabs.push(summaryTab);
+
+  // Now that the Summary sheet is updated, surface any orders sync failure
+  if (ordersSyncError) throw new Error(ordersSyncError);
 
   return {
     ok:                true,

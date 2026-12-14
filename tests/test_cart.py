@@ -80,6 +80,44 @@ class TestCart(POSFunctionalTestBase):
         length = s.js("window.__posTest.state.cart.length")
         run._assert("cart", "Decrement to 0 removes the row", length == 0, f"length={length}")
 
+    def test_cart__decrement_to_zero_shows_undo_toast(self, s, run):
+        """
+        When the − button reduces qty to 0 the row must be removed AND an undo
+        toast must appear — the same behaviour as the explicit remove button.
+        Regression for Bug found in QA: the dec path silently removed the row
+        with no toast shown.
+        """
+        self._clear_cart(s)
+        if not self._ensure_cart_has_item(s, run, "cart"):
+            return
+        # Force qty = 1 so the next dec removes the row
+        qty = s.js("window.__posTest.state.cart[0].qty")
+        for _ in range(qty - 1):
+            s.js("document.querySelector('[data-action=\"dec\"]')?.click()")
+            time.sleep(0.1)
+        # This decrement should both remove the row and show a toast
+        s.js("document.querySelector('[data-action=\"dec\"]')?.click()")
+        time.sleep(0.3)
+        length = s.js("window.__posTest.state.cart.length")
+        run._assert("cart", "Dec-to-0 removes the row",
+                    length == 0, f"length={length}")
+        has_toast = s.js("""
+            (function(){
+                var toasts = document.querySelectorAll('#toast-stack .undo-toast, .pos-toast.undo-toast');
+                for (var t of toasts) {
+                    var cs = window.getComputedStyle(t);
+                    if (cs.display !== 'none') return true;
+                }
+                return false;
+            })()
+        """)
+        run._assert("cart", "Dec-to-0 shows undo toast (parity with remove button)",
+                    has_toast is True)
+        undo_btn = s.js("""!!document.querySelector('.undo-toast-btn')""")
+        run._assert("cart", "Dec-to-0 undo toast has an Undo action button",
+                    undo_btn is True)
+
+
     def test_cart__remove_button(self, s, run):
         """Clicking remove (✕) must immediately remove the row."""
         self._clear_cart(s)
@@ -452,4 +490,32 @@ class TestCart(POSFunctionalTestBase):
         run._assert("cart", "Price badge shows 'Listed', 'Market', or 'Est. Market'",
                     str(badge).lower() in ("listed", "market", "est. market"),
                     f"badge='{badge}'")
+        self._clear_cart(s)
+
+    def test_cart__price_override_rejects_invalid_values(self, s, run):
+        """
+        Entering a negative or non-numeric value in the price-override input must
+        NOT store 0 (which would silently sell the item for free).  It should revert
+        to null so the row falls back to the live price.
+        Regression for Bug found in QA: cart.js stored isNaN/negative as priceOverride=0.
+        """
+        self._clear_cart(s)
+        if not self._ensure_cart_has_item(s, run, "cart"):
+            return
+        row_id = s.js("window.__posTest.state.cart[0].rowId")
+        # Open the override input
+        s.js(f"document.querySelector('[data-action=\"startOverride\"][data-id=\"{row_id}\"]')?.click()")
+        time.sleep(0.2)
+        for bad_val, label in [("-5.00", "negative"), ("abc", "non-numeric"), ("-0.01", "tiny-negative")]:
+            s.js(f"""(function(){{
+                var inp = document.querySelector('[data-action="priceOverride"][data-id="{row_id}"]');
+                if (!inp) return;
+                inp.value = {json.dumps(bad_val)};
+                inp.dispatchEvent(new Event('change', {{bubbles:true}}));
+            }})()""")
+            time.sleep(0.2)
+            override = s.js("window.__posTest.state.cart[0].priceOverride")
+            run._assert("cart", f"Price override '{label}' input ({bad_val!r}) does not store 0",
+                        override != 0,
+                        f"priceOverride={override!r} after entering {bad_val!r}")
         self._clear_cart(s)

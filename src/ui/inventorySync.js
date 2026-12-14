@@ -155,6 +155,13 @@ export function enrichInventoryWithSetCodes() {
       }
     }
 
+    // Strip trailing " Reprints" / " Kit" (TCGplayer suffix Scryfall omits)
+    const trailStripped = lc.replace(/\s+(?:reprints?|kit)$/i, "");
+    if (trailStripped !== lc) {
+      code = app.setCodeByName.get(trailStripped);
+      if (code) return code;
+    }
+
     return "";
   }
 

@@ -205,7 +205,7 @@
         </div>
         <div class="field" id="manual-set-wrap">
           <label for="manual-set">Set Code</label>
-          <input id="manual-set" type="text" placeholder="Set" maxlength="24" />
+          <input id="manual-set" type="text" placeholder="e.g. LTR" maxlength="24" />
         </div>
         <div class="field" id="manual-num-wrap">
           <label for="manual-num">Card #</label>
@@ -372,7 +372,7 @@
     </div>
     <div class="modal-body">
       <form id="verify-form" class="lookup-grid">
-        <div class="field" id="verify-set-wrap"><label>Set Code</label><input id="verify-set" type="text" placeholder="Set" maxlength="24" /></div>
+        <div class="field" id="verify-set-wrap"><label>Set Code</label><input id="verify-set" type="text" placeholder="e.g. LTR" maxlength="24" /></div>
         <div class="field"><label>Card #</label><input id="verify-num" type="text" placeholder="0046" /></div>
         <div class="field"><label>Card Name</label><input id="verify-name" type="text" placeholder="Optional" /></div>
         <div class="field"><label>Printing</label>
@@ -508,7 +508,7 @@
       <form id="pc-form" class="pc-form">
         <div class="field" id="pc-set-wrap">
           <label for="pc-set">Set Code</label>
-          <input id="pc-set" type="text" placeholder="Set" maxlength="24" />
+          <input id="pc-set" type="text" placeholder="e.g. LTR" maxlength="24" />
         </div>
         <div class="field">
           <label for="pc-num">Card #</label>
@@ -1338,6 +1338,10 @@
         <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/></svg>
         <span>Google Sheets</span>
       </button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="shopify" role="tab" aria-selected="false">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+        <span>Shopify</span>
+      </button>
     </nav>
 
     <div class="settings-body">
@@ -1596,6 +1600,96 @@
           <p class="settings-panel-desc" style="margin-top:4px;margin-bottom:0">
             Appends new TCGplayer online orders to the assigned <strong>Online Sales</strong> tab (deduplicated by Order #) and refreshes KPI formulas &amp; 3 velocity charts in the assigned <strong>Summary</strong> tab without touching In-Store Sales. Use <strong>Backfill 2 Years</strong> for historical orders (<code>LastTwoYears</code>).
           </p>
+        </div>
+      </section>
+
+      <!-- ── Panel 7: Shopify ─────────────────────────────────────── -->
+      <section class="settings-section-panel" data-settings-panel="shopify">
+        <!-- Connection -->
+        <div class="settings-card">
+          <div class="settings-section-label">Shopify Connection</div>
+          <p class="settings-panel-desc" style="margin-top:0;margin-bottom:10px">
+            Connect to your Shopify store to automatically create an order in Shopify
+            after every in-store sale. Requires a custom or public app installed on your
+            store with the <strong>write_orders</strong> scope.<br>
+            Add this URL as a redirect URI in your Shopify app settings:<br>
+            <code id="settings-shopify-redirect-uri" class="settings-panel-desc" style="font-size:11px;user-select:all"></code>
+          </p>
+          <div class="settings-row">
+            <label for="settings-shopify-enabled">Enable Shopify sync</label>
+            <label class="toggle-switch" aria-label="Enable Shopify sync">
+              <input id="settings-shopify-enabled" type="checkbox">
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+          <div class="settings-row settings-row--stacked">
+            <label for="settings-shopify-shop">Shop domain</label>
+            <input id="settings-shopify-shop" type="text" class="settings-input"
+                   placeholder="mystore.myshopify.com" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="settings-row settings-row--stacked">
+            <label for="settings-shopify-client-id">Client ID (API key)</label>
+            <input id="settings-shopify-client-id" type="text" class="settings-input"
+                   placeholder="Shopify API key" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="settings-row settings-row--stacked">
+            <label for="settings-shopify-client-secret">Client secret</label>
+            <input id="settings-shopify-client-secret" type="password" class="settings-input"
+                   placeholder="Shopify API secret key" autocomplete="new-password" spellcheck="false" />
+          </div>
+          <div class="settings-row settings-row--actions" style="margin-top:8px">
+            <button id="settings-shopify-connect-btn" type="button" class="btn-primary btn-sm">Connect / Authorize</button>
+            <button id="settings-shopify-disconnect-btn" type="button" class="btn-sm" hidden>Disconnect</button>
+            <button id="settings-shopify-test-btn" type="button" class="btn-sm" hidden>Test Connection</button>
+            <span id="settings-shopify-status" class="settings-status"></span>
+          </div>
+        </div>
+        <!-- Location (shown after connecting) -->
+        <div class="settings-card" id="settings-shopify-location-card" hidden>
+          <div class="settings-section-label">Order Location</div>
+          <p class="settings-panel-desc" style="margin-top:0;margin-bottom:10px">
+            Optional. Select the Shopify location to associate with new orders (for
+            multi-location stores). Leave blank to use Shopify's default.
+          </p>
+          <div class="settings-row settings-row--stacked">
+            <label for="settings-shopify-location-select">Location</label>
+            <select id="settings-shopify-location-select" class="settings-select settings-select--wide">
+              <option value="">— Shopify default —</option>
+            </select>
+          </div>
+          <div class="settings-row settings-row--stacked" style="margin-top:4px">
+            <label for="settings-shopify-location-id">Location ID (manual override)</label>
+            <input id="settings-shopify-location-id" type="text" class="settings-input"
+                   placeholder="numeric Shopify location ID (optional)" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="settings-row settings-row--actions" style="margin-top:4px">
+            <button id="settings-shopify-locations-load" type="button" class="btn-sm">Load Locations</button>
+          </div>
+        </div>
+        <!-- Backfill -->
+        <div class="settings-card" id="settings-shopify-backfill-card" hidden>
+          <div class="settings-section-label">Sync TCGplayer Orders to Shopify</div>
+          <p class="settings-panel-desc" style="margin-top:0;margin-bottom:10px">
+            Read all orders from the Online Sales tab and push any not yet in Shopify.
+            New orders are also synced automatically after each background TCGplayer
+            import — this button is for backfilling historical orders or retrying failures.
+            Orders already pushed are skipped. Synced order IDs are tracked in the
+            "Shopify Sync" sheet tab shared across all instances.
+          </p>
+          <div class="settings-row" style="margin-bottom:6px">
+            <span id="settings-shopify-backfill-summary" class="settings-panel-desc" style="font-style:italic"></span>
+          </div>
+          <!-- Progress bar (hidden until a sync is running) -->
+          <div id="settings-shopify-backfill-progress-wrap" hidden style="margin-bottom:8px">
+            <progress id="settings-shopify-backfill-progress" value="0" max="100" style="width:100%;height:8px"></progress>
+            <div id="settings-shopify-backfill-progress-label" style="font-size:11px;margin-top:2px;color:var(--text-secondary)"></div>
+          </div>
+          <div class="settings-row settings-row--actions">
+            <button id="settings-shopify-backfill-btn" type="button" class="btn-primary btn-sm">Sync TCGplayer Orders</button>
+            <button id="settings-shopify-backfill-cancel-btn" type="button" class="btn-sm" hidden>Cancel</button>
+            <button id="settings-shopify-backfill-reset-btn" type="button" class="btn-sm btn-danger-outline">Reset Sync History</button>
+          </div>
+          <div id="settings-shopify-backfill-errors" hidden style="margin-top:8px;font-size:11px;color:var(--color-warn)"></div>
         </div>
       </section>
 

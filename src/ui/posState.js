@@ -195,6 +195,12 @@ export const SETTINGS_DEFAULTS = {
   posAlertSpikeDollars:         2.00,
   posAlertBuyoutRatio:          1.50,
   posAlertSkipSealed:           true,
+  // Shopify sync settings
+  posShopifyEnabled:   false,
+  posShopifyShop:      "",   // e.g. "mystore.myshopify.com"
+  posShopifyClientId:  "",
+  posShopifyClientSecret: "",
+  posShopifyLocationId: "",   // optional Shopify location ID
   posFoilMults: {
     "1":  { "Foil": 1.38, "Nontraditional Foil": 1.38, "Etched Foil": 1.38 },
     "3":  { "Reverse Holofoil": 1.50, "Holofoil": 1.75 },
@@ -588,6 +594,28 @@ export const el = {
   // Settings — credit / customers tabs
   settingsSheetCreditTab:    $("settings-sheet-credit-tab"),
   settingsSheetCustomersTab: $("settings-sheet-customers-tab"),
+  // Settings — Shopify tab
+  settingsShopifyEnabled:        $("settings-shopify-enabled"),
+  settingsShopifyShop:           $("settings-shopify-shop"),
+  settingsShopifyClientId:       $("settings-shopify-client-id"),
+  settingsShopifyClientSecret:   $("settings-shopify-client-secret"),
+  settingsShopifyLocationId:     $("settings-shopify-location-id"),
+  settingsShopifyConnectBtn:     $("settings-shopify-connect-btn"),
+  settingsShopifyDisconnectBtn:  $("settings-shopify-disconnect-btn"),
+  settingsShopifyTestBtn:        $("settings-shopify-test-btn"),
+  settingsShopifyStatus:         $("settings-shopify-status"),
+  settingsShopifyLocationsLoad:  $("settings-shopify-locations-load"),
+  settingsShopifyLocationSelect: $("settings-shopify-location-select"),
+  // Settings — Shopify backfill
+  settingsShopifyBackfillCard:        $("settings-shopify-backfill-card"),
+  settingsShopifyBackfillBtn:         $("settings-shopify-backfill-btn"),
+  settingsShopifyBackfillCancelBtn:   $("settings-shopify-backfill-cancel-btn"),
+  settingsShopifyBackfillResetBtn:    $("settings-shopify-backfill-reset-btn"),
+  settingsShopifyBackfillSummary:     $("settings-shopify-backfill-summary"),
+  settingsShopifyBackfillProgressWrap:$("settings-shopify-backfill-progress-wrap"),
+  settingsShopifyBackfillProgress:    $("settings-shopify-backfill-progress"),
+  settingsShopifyBackfillProgressLbl: $("settings-shopify-backfill-progress-label"),
+  settingsShopifyBackfillErrors:      $("settings-shopify-backfill-errors"),
 };
 
 /* ── Product-line resolution & dynamic metadata merging ─────────── */

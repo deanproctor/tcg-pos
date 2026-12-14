@@ -34,9 +34,10 @@ export function showConfirmModal(
   return new Promise(resolve => {
     document.getElementById("confirm-modal-body").innerHTML    = bodyHtml;
     document.getElementById("confirm-modal-title").textContent = title;
-    const backdrop   = el.confirmModal;
-    const proceedBtn = el.confirmProceedBtn;
-    const cancelBtn  = el.confirmCancelBtn;
+    const backdrop         = el.confirmModal;
+    const proceedBtn       = el.confirmProceedBtn;
+    const cancelBtn        = el.confirmCancelBtn;
+    const previouslyFocused = document.activeElement;
     proceedBtn.textContent = proceedLabel;
     proceedBtn.className   = danger ? "btn-danger-solid" : "btn-primary";
     backdrop.classList.add("open");
@@ -50,6 +51,8 @@ export function showConfirmModal(
       cancelBtn.removeEventListener("click", onCancel);
       backdrop.removeEventListener("click", onBackdrop);
       resolve(result);
+      // Return focus to whatever opened the modal so keyboard users keep their place.
+      previouslyFocused?.focus();
     }
     const onProceed  = () => cleanup(true);
     const onCancel   = () => cleanup(false);
@@ -352,9 +355,26 @@ export function finishAndClear({ silentToast = false } = {}) {
   _pendingSaleRecord    = null;
   if (_checkoutTrapCleanup) { _checkoutTrapCleanup(); _checkoutTrapCleanup = null; }
   el.checkoutModal.classList.remove("open");
+
+  // Always reset the credit input so the next sale starts clean.
+  if (el.creditInput) {
+    el.creditInput.value = "0.00";
+    el.creditInput.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  // If checkout did not succeed, recordSaleAndClearCart was not called, so
+  // clear the cart and session-storage entry explicitly here.
+  if (!wasSuccess) {
+    state.cart = [];
+    app.priceCache?.clear();
+    chrome.storage.session.remove("posCart").catch(() => {});
+    renderCart();
+    hooks.rerenderSearchTray?.();
+  }
+
   if (!silentToast) {
     showToast(
-      wasSuccess ? "Transaction complete. Cart cleared." : "Checkout cancelled after error. Cart preserved.",
+      wasSuccess ? "Transaction complete. Cart cleared." : "Cart cleared.",
       { variant: wasSuccess ? "success" : "warn", durationMs: 2800 }
     );
   }

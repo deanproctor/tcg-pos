@@ -8,8 +8,8 @@
  */
 
 import { numMatches, productImageUrl, placeholderSvgDataUri } from "../api/httpHelpers.js";
-import { fetchUnshippedOnlineOrders } from "../api/ordersApi.js";
-import { fetchMpProductColorInfo } from "../api/qlApi.js";
+import { fetchUnshippedOnlineOrders, fetchOrderLineItemsAll } from "../api/ordersApi.js";
+import { fetchMpProductColorInfo, fetchProductSetInfo } from "../api/qlApi.js";
 import {
   MTG_COLOR_BUCKETS, loadMtgMetaCache, getMtgMeta, classifyMtgColor,
   recordTcgProductColors, syncMtgMetadataForEntries,
@@ -29,6 +29,9 @@ const COLOR_BUCKET_BY_KEY = new Map(MTG_COLOR_BUCKETS.map(b => [b.key, b]));
 
 let _pollTimer            = null;
 let _syncInFlight         = false;
+let _hydrateController    = null;   // AbortController for the in-progress line-item hydration
+let _hydratedCount        = 0;      // orders whose line items have been fetched so far
+let _hydratedTotal        = 0;      // total orders to hydrate in the current cycle
 let _modalTrapCleanup     = null;
 let _pulledOrderKeys      = new Set();
 let _pulledLoaded         = false;
@@ -109,6 +112,91 @@ function setOrderState({ items, orders = [], source, syncedAt, orderCount = null
   updateOrdersHeaderPill();
   hooks.renderCart();
   hooks.rerenderSearchTray?.();
+}
+
+/**
+ * Incrementally merge newly-fetched line items into the live order state without
+ * a full rebuild.  Called by startHydration as each order resolves.
+ */
+function mergeOrderItems(newItems) {
+  if (!newItems.length) return;
+  const store = app.unshippedOrders;
+  for (const item of newItems) {
+    if (!(item.qty > 0)) continue;
+    store.items.push(item);
+    store.totalUnits += item.qty;
+    if (item.skuId > 0) {
+      const k = String(item.skuId);
+      if (!store.bySku.has(k)) store.bySku.set(k, { qty: 0, orderNumbers: new Set(), items: [] });
+      const bucket = store.bySku.get(k);
+      bucket.qty += item.qty;
+      if (item.orderNumber) bucket.orderNumbers.add(item.orderNumber);
+      bucket.items.push(item);
+    }
+    const nameKey = (item.cardName || item.rawProductName || "").trim().toLowerCase();
+    if (nameKey) {
+      if (!store.byName.has(nameKey)) store.byName.set(nameKey, []);
+      store.byName.get(nameKey).push(item);
+    }
+  }
+}
+
+/**
+ * Start a background task that fetches line items for every order in `orders`,
+ * updating the reservation index incrementally as each one resolves.
+ * Any previously running hydration is cancelled first.
+ */
+function startHydration(orders) {
+  if (_hydrateController) _hydrateController.abort();
+  _hydrateController = new AbortController();
+  _hydratedCount     = 0;
+  _hydratedTotal     = orders.length;
+
+  if (!orders.length) return;
+
+  const { signal } = _hydrateController;
+
+  fetchOrderLineItemsAll(orders, {
+    signal,
+    onItemsFetched: (items, done, _total) => {
+      if (signal.aborted) return;
+      _hydratedCount = done;
+      mergeOrderItems(items);
+      updateOrdersHeaderPill();
+      hooks.renderCart();
+      hooks.rerenderSearchTray?.();
+      // Refresh the modal status bar if it is currently open.
+      if (el.ordersModal?.classList.contains("open")) {
+        _updateHydrationStatusBar();
+        // Full table re-render only on completion (re-rendering 45× is wasteful).
+        if (done === _hydratedTotal) {
+          renderOrdersModalBody();
+          hydrateOrderItemColors(app.unshippedOrders.items).catch(() => {});
+          hydrateOrderItemSetCodes(app.unshippedOrders.items).catch(() => {});
+        }
+      }
+    },
+  }).catch(() => {});
+}
+
+/** Write the loading-progress line into the modal status bar. */
+function _updateHydrationStatusBar() {
+  const status = el.ordersModalStatus;
+  if (!status) return;
+  const store   = app.unshippedOrders;
+  const timeStr = store?.syncedAt
+    ? new Date(store.syncedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : "";
+  if (_hydratedCount < _hydratedTotal) {
+    status.textContent =
+      `Live sync (${timeStr}): ${store.orderCount} order${store.orderCount === 1 ? "" : "s"} — ` +
+      `loading details ${_hydratedCount}\u202f/\u202f${_hydratedTotal}\u2026`;
+  } else {
+    const u = store.totalUnits;
+    status.textContent =
+      `Live sync (${timeStr}): ${store.orderCount} unshipped order${store.orderCount === 1 ? "" : "s"}, ` +
+      `${u} reserved card${u === 1 ? "" : "s"}.`;
+  }
 }
 
 /**
@@ -239,12 +327,15 @@ export function updateOrdersHeaderPill() {
  */
 function extractOrderItemNumber(name) {
   if (!name) return "";
-  // Trailing parenthesised number, possibly with /total: (251) or (025/198)
+  // Trailing parenthesised pure-digit number: (251) or (025/198)
   const mp = name.match(/\((\d[\d/]*)\)\s*$/);
   if (mp) return mp[1];
-  // Trailing " - 027/298" or " - #027/298" (TCGplayer sometimes doubles with #-prefix)
-  const md = name.match(/ - #?(\d[\d/]+)\s*$/);
+  // Trailing " - 027/298" or " - #6" (single digit, [\d/]* not +)
+  const md = name.match(/ - #?(\d[\d/]*)\s*$/);
   if (md) return md[1];
+  // Trailing " - #EB03-041" style alphanumeric collector ID (# required to avoid false matches)
+  const mda = name.match(/ - #([A-Za-z]\w*[-/]\w+)\s*$/);
+  if (mda) return mda[1];
   return "";
 }
 
@@ -254,8 +345,73 @@ function extractOrderItemNumber(name) {
  * (populated at inventory load time) keyed by the parsed set name.
  */
 function resolveOrderSetDisplay(it, invMatch) {
-  const num = invMatch?.number || it.number || extractOrderItemNumber(it.rawProductName) || "";
+  const num = invMatch?.number || it.number
+    || extractOrderItemNumber(it.rawProductName)
+    || extractOrderItemNumber(it.cardName) || "";
   return num || "—";
+}
+
+/**
+ * Resolves the set code (e.g. "LCI", "MH3") for an order line item.
+ *
+ * Priority:
+ *  1. _setCode / _tcgSetCode already resolved on the inventory entry
+ *  2. Each of setCodeByName and catalogSetCodeByName tried against a cascade of
+ *     normalised variants of the set name (both invMatch.setName and it.setName).
+ *
+ * Normalisations applied to each raw set name:
+ *  "Universes Beyond: X"  → "X"
+ *  "Commander: X"         → "X Commander"  (Scryfall format for Commander precon sets)
+ *  "Promo Pack: X"        → "X Promos"
+ *  "X Reprints" / "X Kit" → "X"            (e.g. "The List Reprints" → "The List")
+ *  "X"                    → "Magic X"      (e.g. "Origins" → "Magic Origins")
+ */
+// TCGplayer set names that differ from Scryfall's canonical name in ways that
+// cannot be derived by rule (e.g. numeric ordinal vs. written ordinal).
+const _TCG_SET_ALIASES = {
+  "10th edition": "tenth edition",
+  "media promos": "media and collaboration promos",
+};
+
+function resolveOrderSetCode(it, invMatch) {
+  // Fastest path: set by hydrateOrderItemSetCodes after the API call.
+  if (it.setCode) return it.setCode.toUpperCase();
+  const code = invMatch?._setCode || invMatch?._tcgSetCode || "";
+  if (code) return code.toUpperCase();
+
+  function candidates(raw) {
+    if (!raw) return [];
+    const lc = raw.toLowerCase().trim();
+    const list = [lc];
+    // Known TCGplayer → Scryfall renames
+    if (_TCG_SET_ALIASES[lc]) list.push(_TCG_SET_ALIASES[lc]);
+    // "Universes Beyond: X" → "X"
+    const ubs = lc.replace(/^universes beyond:\s*/, "");
+    if (ubs !== lc) list.push(ubs);
+    // "Commander: X" → "X Commander"
+    const cmdStripped = lc.replace(/^commander:\s*/, "");
+    if (cmdStripped !== lc) list.push(cmdStripped + " commander");
+    // "Promo Pack: X" → "X Promos"
+    const ppStripped = lc.replace(/^promo pack:\s*/, "");
+    if (ppStripped !== lc) list.push(ppStripped + " promos");
+    // Strip trailing " Reprints" / " Kit"
+    const trailStripped = lc.replace(/\s+(?:reprints?|kit)$/i, "");
+    if (trailStripped !== lc) list.push(trailStripped);
+    // Strip colons (e.g. "EB03: Extra Booster…" → "eb03 extra booster…" in catalogSetCodeByName)
+    const noColon = lc.replace(/:\s*/g, " ").replace(/\s+/g, " ").trim();
+    if (noColon !== lc) list.push(noColon);
+    // "X" → "Magic X"
+    list.push("magic " + lc);
+    return list;
+  }
+
+  for (const rawName of [invMatch?.setName, it.setName]) {
+    for (const c of candidates(rawName)) {
+      const v = app.setCodeByName.get(c) || app.catalogSetCodeByName.get(c) || "";
+      if (v) return v.toUpperCase();
+    }
+  }
+  return "";
 }
 
 /** Resolves display unit price for an unshipped order line item. */
@@ -406,6 +562,43 @@ async function hydrateOrderItemColors(items) {
   if (el.ordersModal?.classList.contains("open")) renderOrdersModalBody();
 }
 
+/**
+ * Populates `it.setCode` and fills gaps in `it.number` for every order item by
+ * calling the mp-search-api product-details endpoint.
+ *
+ * This runs alongside hydrateOrderItemColors; because both use the same
+ * _productColorInfoCache via fetchMpProductColorInfo, sold-out items (the main
+ * source of missing set codes) have their response already cached by the colour
+ * hydration pass and cost zero extra network requests here.
+ */
+async function hydrateOrderItemSetCodes(items) {
+  if (!Array.isArray(items) || !items.length) return;
+  const work = [];
+  for (const it of items) {
+    if (it.setCode) continue;             // already resolved (e.g. from a prior run)
+    // Items matched in inventory already have _setCode set by enrichInventoryWithSetCodes;
+    // skip them to avoid redundant rate-limited API calls that compete with colour hydration.
+    const invMatch = it.skuId ? app.inventory?.get?.(String(it.skuId)) : null;
+    const hasInvCode = !!(invMatch?._setCode || invMatch?._tcgSetCode);
+    if (hasInvCode) {
+      it.setCode = (invMatch._setCode || invMatch._tcgSetCode).toUpperCase();
+      if (!it.number && invMatch.number) it.number = invMatch.number;
+      continue;
+    }
+    const pid = Math.round(Number(it.productId)) || 0;
+    if (pid > 0) work.push(it);
+  }
+  if (!work.length) return;
+  await Promise.all(work.map(async it => {
+    try {
+      const info = await fetchProductSetInfo(it.productId);
+      if (!info) return;
+      if (info.setCode)              it.setCode = info.setCode;
+      if (!it.number && info.number) it.number  = info.number;
+    } catch { /* non-fatal */ }
+  }));
+}
+
 export function renderOrdersModalBody() {
   const store  = app.unshippedOrders;
   const status = el.ordersModalStatus;
@@ -417,9 +610,8 @@ export function renderOrdersModalBody() {
     : "";
 
   if (store?.source === "live") {
-    status.textContent =
-      `Live sync (${timeStr}): ${store.orderCount} unshipped order${store.orderCount === 1 ? "" : "s"}, ` +
-      `${store.totalUnits} reserved card${store.totalUnits === 1 ? "" : "s"}.`;
+    // Show loading progress while hydration is still running.
+    _updateHydrationStatusBar();
   } else if (store?.error) {
     status.textContent = `Live order sync unavailable (${store.error}).`;
   } else {
@@ -488,6 +680,9 @@ export function renderOrdersModalBody() {
           const invMatch    = it.skuId ? app.inventory.get(String(it.skuId)) : null;
           const displayName = invMatch?.cardName || it.cardName || it.rawProductName;
           const displaySet  = resolveOrderSetDisplay(it, invMatch);
+          const displayCode = resolveOrderSetCode(it, invMatch);
+          const displaySetNum = displayCode && !displaySet.toUpperCase().startsWith(displayCode)
+            ? `${displayCode} ${displaySet}` : displaySet;
           const pid         = it.productId || (invMatch?.tcgplayerId || 0);
           const plId        = getRowProductLineId(invMatch || it) || 0;
           const tSrc        = pid > 0 ? productImageUrl(pid) : placeholderSvgDataUri("TCG");
@@ -503,8 +698,8 @@ export function renderOrdersModalBody() {
           <tr class="${isPulled ? "orders-row--pulled" : ""}">
             <td><input type="checkbox" class="orders-pull-chk" data-pull-key="${esc(pullKey)}" ${isPulled ? "checked" : ""} aria-label="Mark ${esc(displayName)} pulled" /></td>
             <td style="padding:2px 4px 2px 2px"><img class="orders-thumb card-img-fallback" data-plid="${plId}" src="${esc(tSrc)}" alt="" loading="lazy" /></td>
-            <td>${tcgUrl ? `<a href="${esc(tcgUrl)}" target="_blank" rel="noreferrer" class="orders-card-link"><strong>${esc(displayName)}</strong></a>` : `<strong>${esc(displayName)}</strong>`}${it.skuId ? `<div style="font-size:10px;color:var(--muted)">SKU ${it.skuId}</div>` : ""}</td>
-            <td style="color:var(--muted);white-space:nowrap;font-size:11px">${esc(displaySet)}</td>
+            <td>${tcgUrl ? `<a href="${esc(tcgUrl)}" target="_blank" rel="noreferrer" class="orders-card-link"><strong>${esc(displayName)}</strong></a>` : `<strong>${esc(displayName)}</strong>`}</td>
+            <td style="color:var(--muted);white-space:nowrap;font-size:11px">${esc(displaySetNum)}</td>
             <td>${colorCell}</td>
             <td>${renderConditionBadge(it.condition)} <span style="font-size:11px;color:var(--muted)">${esc(it.foilType || "Normal")}</span></td>
             <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:700">${price > 0 ? fmt(price) : "—"}</td>
@@ -521,7 +716,13 @@ export async function openOrdersModal() {
   renderOrdersModalBody();
   el.ordersModal.classList.add("open");
   _modalTrapCleanup = trapFocus(el.ordersModal);
-  hydrateOrderItemColors(app.unshippedOrders?.items).catch(() => {});
+  // If hydration is already complete, kick off color/set enrichment immediately.
+  // If still running, startHydration's completion callback handles it.
+  if (_hydratedCount >= _hydratedTotal && _hydratedTotal > 0) {
+    const _items = app.unshippedOrders?.items || [];
+    hydrateOrderItemColors(_items).catch(() => {});
+    hydrateOrderItemSetCodes(_items).catch(() => {});
+  }
 }
 
 export function closeOrdersModal() {
@@ -554,15 +755,19 @@ export async function refreshUnshippedOrders() {
 
     const res = await fetchUnshippedOnlineOrders(sellerKey);
     if (res.ok) {
+      // Set state with an empty items list; line items are hydrated lazily.
       setOrderState({
-        items:      res.items,
+        items:      [],
         orders:     res.orders || [],
         orderCount: res.orderCount,
         source:     "live",
         syncedAt:   Date.now(),
         error:      "",
       });
-      hydrateOrderItemColors(res.items).catch(() => {});
+      // startHydration fires fetchOrderLineItemsAll in the background, updating
+      // the reservation index incrementally without blocking the UI.  Color and
+      // set-code hydration run when all line items have been fetched.
+      startHydration(res.orders || []);
     } else {
       setOrderState({
         items:    [],
@@ -642,10 +847,15 @@ function buildOrdersPrintHtml() {
     const invMatch = it.skuId ? app.inventory.get(String(it.skuId)) : null;
     const name     = invMatch?.cardName || it.cardName || it.rawProductName;
     const num      = resolveOrderSetDisplay(it, invMatch);
+    const setCode  = resolveOrderSetCode(it, invMatch);
+    // Skip prepending the code when the number already encodes it (e.g. "OP05-112")
+    const setNum   = setCode && !num.toUpperCase().startsWith(setCode)
+      ? `${setCode} ${num}` : num;
     const price    = resolveOrderItemPrice(it, invMatch);
     const color    = resolveOrderItemColor(it, invMatch, _extraColorByPid);
     const pid      = it.productId || (invMatch?.tcgplayerId || 0);
     const tcgUrl   = buildTcgUrl(pid, { condition: it.condition, foilType: it.foilType });
+    const imgSrc   = pid > 0 ? productImageUrl(pid, "50x70") : "";
     const dotColor = color.key !== "unclassified" ? (_PRINT_DOT_COLOR[color.key] || "#94a3b8") : null;
     const colorCell = dotColor
       ? `<td><span style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap">` +
@@ -656,11 +866,15 @@ function buildOrdersPrintHtml() {
     const nameCell = tcgUrl
       ? `<a href="${esc(tcgUrl)}" style="color:inherit;text-decoration:underline"><strong>${esc(name)}</strong></a>`
       : `<strong>${esc(name)}</strong>`;
+    const thumbCell = imgSrc
+      ? `<td class="orders-print-thumb"><img src="${esc(imgSrc)}" alt="" /></td>`
+      : `<td class="orders-print-thumb"></td>`;
     return `
       <tr>
         <td style="text-align:right;color:#64748b">${rowNum}</td>
+        ${thumbCell}
         <td>${nameCell}</td>
-        <td style="font-variant-numeric:tabular-nums">${esc(num)}</td>
+        <td style="font-variant-numeric:tabular-nums;white-space:nowrap">${esc(setNum)}</td>
         ${colorCell}
         <td>${esc(it.condition)}${it.foilType && it.foilType !== "Normal" ? ` <em style="color:#64748b">${esc(it.foilType)}</em>` : ""}</td>
         <td style="text-align:right;font-variant-numeric:tabular-nums">${price > 0 ? fmt(price) : "—"}</td>
@@ -681,7 +895,7 @@ function buildOrdersPrintHtml() {
     return `
       <tbody>
         <tr class="print-order-hdr">
-          <td colspan="7">
+          <td colspan="8">
             <strong>Order ${esc(o.orderNumber)}</strong>${o.buyerName ? ` — ${esc(o.buyerName)}` : ""}
             <span style="font-weight:normal;margin-left:8px">${totalQty} card${totalQty === 1 ? "" : "s"} · ${fmt(totalVal)}</span>
           </td>
@@ -700,8 +914,9 @@ function buildOrdersPrintHtml() {
     <table class="print-table orders-print-table">
       <colgroup>
         <col style="width:28px">
+        <col style="width:36px">
         <col>
-        <col style="width:44px">
+        <col style="width:66px">
         <col style="width:80px">
         <col style="width:110px">
         <col style="width:52px">
@@ -710,8 +925,9 @@ function buildOrdersPrintHtml() {
       <thead>
         <tr>
           <th style="text-align:right">#</th>
+          <th></th>
           <th>Card</th>
-          <th>#</th>
+          <th>Set / #</th>
           <th>Color</th>
           <th>Cond / Print</th>
           <th style="text-align:right">Price</th>
@@ -725,7 +941,19 @@ function buildOrdersPrintHtml() {
 function printOrdersModal() {
   if (!el.ordersPrintRoot) return;
   el.ordersPrintRoot.innerHTML = buildOrdersPrintHtml();
-  window.print();
+  // Wait for all card thumbnails to load (or fail) before opening the print
+  // dialog — Chrome opens it synchronously, so images not yet decoded show blank.
+  const imgs = [...el.ordersPrintRoot.querySelectorAll("img")];
+  const ready = imgs.length
+    ? Promise.all(imgs.map(img =>
+        img.complete
+          ? Promise.resolve()
+          : new Promise(res => { img.onload = res; img.onerror = res; })
+      ))
+    : Promise.resolve();
+  // 3-second safety cap so a blocked CDN image never hangs the button forever.
+  Promise.race([ready, new Promise(res => setTimeout(res, 3000))])
+    .then(() => window.print());
 }
 
 export function initOrderConflictsUI() {

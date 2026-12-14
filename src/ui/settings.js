@@ -4,15 +4,24 @@
  */
 import {
   setSheetConfig, testSheetConnection, fetchVisibleSheetTabs, getAuthToken,
+  getSheetConfig, sheetsReadTab,
 } from "./sheetsIntegration.js";
 import { syncOnlineSalesAndSummary } from "./sheetsAnalytics.js";
 import {
   app, el, hooks, PRODUCT_LINE_CONFIGS, SETTINGS_DEFAULTS,
-  foilTypesByPl, getFoilTypesForProductLine, esc,
+  foilTypesByPl, getFoilTypesForProductLine, esc, showToast,
 } from "./posState.js";
 import { renderCart, updateTotals } from "./cart.js";
 import { loadInventory, syncMissingInventoryImages } from "./inventorySync.js";
 import { isToolHelpOpen } from "./toolHelp.js";
+import {
+  setShopifyRuntimeConfig, loadShopifyTokenData, loadShopifyAccessToken,
+  shopifyConnect, shopifyDisconnect, testShopifyConnection, fetchShopifyLocations,
+  parseOnlineOrderRowsToOrders, syncOnlineOrdersToShopify,
+} from "../api/shopifyApi.js";
+import {
+  readShopifySyncedIds, appendShopifySyncEntry, clearShopifySyncRecords,
+} from "./sheetsIntegration.js";
 
 let _settingsUIInited    = false;
 let _rebuildMultsUiFn    = null;
@@ -58,7 +67,10 @@ export function updateSettingsFoilOptions(plId) {
   const foilMap = getFoilTypesForProductLine(plId);
   el.settingsDefaultFoil.innerHTML =
     `<option value="">Any</option>` +
-    Object.keys(foilMap).map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join("");
+    Object.keys(foilMap).map(k => {
+      const label = k.startsWith("- ") ? k.slice(2) : k;
+      return `<option value="${esc(k)}">${esc(label)}</option>`;
+    }).join("");
   el.settingsDefaultFoil.value = (app.settingsCfg.posDefaultFoil || {})[String(plId)] ?? "";
 }
 
@@ -682,4 +694,350 @@ export function initSettingsUI() {
     closeSettings();
     hooks.openAlertsModal?.();
   });
+
+  /* ── Shopify settings ──────────────────────────────────────────── */
+  initShopifySettingsUI(cfg);
+}
+
+/* ── Shopify settings block (called by initSettingsUI) ──────────────── */
+
+async function initShopifySettingsUI(cfg) {
+  // Show the extension ID in the redirect URI hint.
+  const redirectUriEl = document.getElementById("settings-shopify-redirect-uri");
+  if (redirectUriEl) {
+    redirectUriEl.textContent = `https://${chrome.runtime.id}.chromiumapp.org/`;
+  }
+
+  // Restore persisted values into form fields.
+  if (el.settingsShopifyEnabled)    el.settingsShopifyEnabled.checked   = Boolean(cfg.posShopifyEnabled);
+  if (el.settingsShopifyShop)       el.settingsShopifyShop.value        = cfg.posShopifyShop || "";
+  if (el.settingsShopifyClientId)   el.settingsShopifyClientId.value    = cfg.posShopifyClientId || "";
+  if (el.settingsShopifyClientSecret) el.settingsShopifyClientSecret.value = cfg.posShopifyClientSecret || "";
+  if (el.settingsShopifyLocationId) el.settingsShopifyLocationId.value  = cfg.posShopifyLocationId || "";
+
+  // Load the full token record and configure the runtime module with all
+  // credentials so auto-refresh has what it needs.
+  const tokenData = await loadShopifyTokenData();
+  setShopifyRuntimeConfig({
+    shop:         cfg.posShopifyShop         || "",
+    clientId:     cfg.posShopifyClientId     || "",
+    clientSecret: cfg.posShopifyClientSecret || "",
+    tokenData:    tokenData || undefined,
+    locationId:   cfg.posShopifyLocationId   || "",
+  });
+
+  // Show/hide buttons based on current auth state.
+  const updateAuthUI = (isConnected) => {
+    if (el.settingsShopifyConnectBtn)    el.settingsShopifyConnectBtn.hidden    = isConnected;
+    if (el.settingsShopifyDisconnectBtn) el.settingsShopifyDisconnectBtn.hidden = !isConnected;
+    if (el.settingsShopifyTestBtn)       el.settingsShopifyTestBtn.hidden       = !isConnected;
+    const locationCard = document.getElementById("settings-shopify-location-card");
+    if (locationCard) locationCard.hidden = !isConnected;
+  };
+
+  const isConnected = Boolean(tokenData?.accessToken);
+  updateAuthUI(isConnected);
+
+  if (isConnected && cfg.posShopifyShop) {
+    // Show expiry info so the user knows when re-auth is needed.
+    if (tokenData.refreshTokenExpiresAt) {
+      const days = Math.round((tokenData.refreshTokenExpiresAt - Date.now()) / 86_400_000);
+      setShopifyStatus(days > 0 ? `Connected (re-auth in ~${days} days)` : "Connected", "ok");
+    } else {
+      setShopifyStatus("Connected", "ok");
+    }
+  }
+
+  function setShopifyStatus(msg, variant = "") {
+    if (!el.settingsShopifyStatus) return;
+    el.settingsShopifyStatus.textContent = msg;
+    el.settingsShopifyStatus.className   =
+      "settings-status" + (variant ? ` settings-status--${variant}` : "");
+  }
+
+  // Persist text field changes immediately.
+  el.settingsShopifyEnabled?.addEventListener("change", () => {
+    const v = Boolean(el.settingsShopifyEnabled.checked);
+    app.settingsCfg.posShopifyEnabled = v;
+    saveSettings({ posShopifyEnabled: v });
+  });
+
+  el.settingsShopifyShop?.addEventListener("change", () => {
+    const v = el.settingsShopifyShop.value.trim()
+      .replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    el.settingsShopifyShop.value = v;
+    app.settingsCfg.posShopifyShop = v;
+    saveSettings({ posShopifyShop: v });
+    setShopifyRuntimeConfig({ shop: v,
+      clientId:     app.settingsCfg.posShopifyClientId     || "",
+      clientSecret: app.settingsCfg.posShopifyClientSecret || "" });
+  });
+
+  el.settingsShopifyClientId?.addEventListener("change", () => {
+    const v = el.settingsShopifyClientId.value.trim();
+    app.settingsCfg.posShopifyClientId = v;
+    saveSettings({ posShopifyClientId: v });
+  });
+
+  el.settingsShopifyClientSecret?.addEventListener("change", () => {
+    const v = el.settingsShopifyClientSecret.value.trim();
+    app.settingsCfg.posShopifyClientSecret = v;
+    saveSettings({ posShopifyClientSecret: v });
+  });
+
+  el.settingsShopifyLocationId?.addEventListener("change", () => {
+    const v = el.settingsShopifyLocationId.value.trim();
+    app.settingsCfg.posShopifyLocationId = v;
+    saveSettings({ posShopifyLocationId: v });
+    setShopifyRuntimeConfig({ locationId: v,
+      shop:         app.settingsCfg.posShopifyShop         || "",
+      clientId:     app.settingsCfg.posShopifyClientId     || "",
+      clientSecret: app.settingsCfg.posShopifyClientSecret || "" });
+  });
+
+  // Sync location select → manual ID field.
+  el.settingsShopifyLocationSelect?.addEventListener("change", () => {
+    const v = el.settingsShopifyLocationSelect.value;
+    if (el.settingsShopifyLocationId) el.settingsShopifyLocationId.value = v;
+    app.settingsCfg.posShopifyLocationId = v;
+    saveSettings({ posShopifyLocationId: v });
+    setShopifyRuntimeConfig({ locationId: v,
+      shop:         app.settingsCfg.posShopifyShop         || "",
+      clientId:     app.settingsCfg.posShopifyClientId     || "",
+      clientSecret: app.settingsCfg.posShopifyClientSecret || "" });
+  });
+
+  // Connect button: run OAuth flow.
+  el.settingsShopifyConnectBtn?.addEventListener("click", async () => {
+    const shop         = el.settingsShopifyShop?.value.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    const clientId     = el.settingsShopifyClientId?.value.trim();
+    const clientSecret = el.settingsShopifyClientSecret?.value.trim();
+
+    if (!shop)         { setShopifyStatus("Enter your shop domain first.", "err"); return; }
+    if (!clientId)     { setShopifyStatus("Enter the Client ID first.", "err"); return; }
+    if (!clientSecret) { setShopifyStatus("Enter the Client Secret first.", "err"); return; }
+
+    setShopifyStatus("Authorizing…");
+    el.settingsShopifyConnectBtn.disabled = true;
+    try {
+      const newTokenData = await shopifyConnect({ shop, clientId, clientSecret });
+      // Runtime config already updated inside shopifyConnect; persist settings.
+      app.settingsCfg.posShopifyShop         = shop;
+      app.settingsCfg.posShopifyClientId     = clientId;
+      app.settingsCfg.posShopifyClientSecret = clientSecret;
+      saveSettings({ posShopifyShop: shop, posShopifyClientId: clientId, posShopifyClientSecret: clientSecret });
+      updateAuthUI(true);
+      const days = Math.round((newTokenData.refreshTokenExpiresAt - Date.now()) / 86_400_000);
+      setShopifyStatus(`Authorized ✓ (re-auth in ~${days} days)`, "ok");
+      showToast("Shopify connected successfully.", { variant: "ok" });
+    } catch (err) {
+      setShopifyStatus(`Authorization failed: ${err.message}`, "err");
+    } finally {
+      el.settingsShopifyConnectBtn.disabled = false;
+    }
+  });
+
+  // Disconnect button.
+  el.settingsShopifyDisconnectBtn?.addEventListener("click", async () => {
+    await shopifyDisconnect();
+    updateAuthUI(false);
+    setShopifyStatus("Disconnected.");
+    showToast("Shopify disconnected.", { variant: "info" });
+  });
+
+  // Test connection button.
+  el.settingsShopifyTestBtn?.addEventListener("click", async () => {
+    setShopifyStatus("Testing…");
+    el.settingsShopifyTestBtn.disabled = true;
+    try {
+      const name = await testShopifyConnection();
+      setShopifyStatus(`Connected to: ${name}`, "ok");
+    } catch (err) {
+      setShopifyStatus(`Connection failed: ${err.message}`, "err");
+    } finally {
+      el.settingsShopifyTestBtn.disabled = false;
+    }
+  });
+
+  // Load locations button.
+  el.settingsShopifyLocationsLoad?.addEventListener("click", async () => {
+    el.settingsShopifyLocationsLoad.disabled = true;
+    el.settingsShopifyLocationsLoad.textContent = "Loading…";
+    try {
+      const locations = await fetchShopifyLocations();
+      if (!el.settingsShopifyLocationSelect) return;
+      el.settingsShopifyLocationSelect.innerHTML =
+        `<option value="">— Shopify default —</option>` +
+        locations.map(loc =>
+          `<option value="${esc(String(loc.id))}">${esc(loc.name)}</option>`
+        ).join("");
+      const savedLocId = app.settingsCfg.posShopifyLocationId || "";
+      if (savedLocId) el.settingsShopifyLocationSelect.value = savedLocId;
+    } catch (err) {
+      setShopifyStatus(`Failed to load locations: ${err.message}`, "err");
+    } finally {
+      el.settingsShopifyLocationsLoad.disabled = false;
+      el.settingsShopifyLocationsLoad.textContent = "Load Locations";
+    }
+  });
+
+  /* ── Backfill section ──────────────────────────────────────────────── */
+
+  // Helper: show the backfill card only when connected.
+  const refreshBackfillCard = async () => {
+    const isConn = Boolean((await loadShopifyTokenData())?.accessToken);
+    if (el.settingsShopifyBackfillCard) el.settingsShopifyBackfillCard.hidden = !isConn;
+    if (isConn) await refreshBackfillSummary();
+  };
+
+  const refreshBackfillSummary = async () => {
+    if (!el.settingsShopifyBackfillSummary) return;
+    try {
+      const token = await getAuthToken(false);
+      if (!token) {
+        el.settingsShopifyBackfillSummary.textContent =
+          "Google Sheets not authorized — connect Sheets first to see sync status.";
+        return;
+      }
+      const syncedMap = await readShopifySyncedIds(token);
+      el.settingsShopifyBackfillSummary.textContent =
+        syncedMap.size > 0
+          ? `${syncedMap.size} sale${syncedMap.size === 1 ? "" : "s"} already synced to Shopify (tracked in "Shopify Sync" sheet tab).`
+          : `No sales synced yet. Sync history is stored in the "Shopify Sync" sheet tab.`;
+    } catch {
+      el.settingsShopifyBackfillSummary.textContent = "Could not read sync status from sheet.";
+    }
+  };
+
+  await refreshBackfillCard();
+
+  // Keep a cancel controller so the user can abort mid-run.
+  let _backfillAbort = null;
+
+  el.settingsShopifyBackfillBtn?.addEventListener("click", async () => {
+    el.settingsShopifyBackfillBtn.disabled = true;
+    if (el.settingsShopifyBackfillCancelBtn) el.settingsShopifyBackfillCancelBtn.hidden = false;
+    if (el.settingsShopifyBackfillProgressWrap) el.settingsShopifyBackfillProgressWrap.hidden = false;
+    if (el.settingsShopifyBackfillErrors)      el.settingsShopifyBackfillErrors.hidden = true;
+    if (el.settingsShopifyBackfillProgress)    el.settingsShopifyBackfillProgress.value = 0;
+    if (el.settingsShopifyBackfillProgressLbl) el.settingsShopifyBackfillProgressLbl.textContent = "Reading sheet…";
+
+    _backfillAbort = new AbortController();
+
+    try {
+      // 1. Get a Google auth token.
+      const token = await getAuthToken(false);
+      if (!token) throw new Error("Google Sheets not authorized — re-connect in the Sheets tab first.");
+
+      // 2. Read the Online Sales tab.
+      const { onlineTab } = getSheetConfig();
+      const rows = await sheetsReadTab(onlineTab || "Online Sales", token, { allowMissing: true });
+      if (!rows.length) {
+        setShopifyStatus("No rows found in the Online Sales tab.", "");
+        return;
+      }
+
+      // 3. Read the Shopify Sync tab to find already-synced order numbers.
+      const syncedMap = await readShopifySyncedIds(token);
+
+      // 4. Parse rows into order objects.
+      const orders = parseOnlineOrderRowsToOrders(rows);
+      if (!orders.length) {
+        setShopifyStatus("No valid orders found in the Online Sales tab.", "");
+        return;
+      }
+
+      if (el.settingsShopifyBackfillProgressLbl) {
+        const pending = orders.filter(o => !syncedMap.has(String(o.orderNumber))).length;
+        el.settingsShopifyBackfillProgressLbl.textContent =
+          `${orders.length} order${orders.length === 1 ? "" : "s"} in sheet, `
+          + `${syncedMap.size} already synced, ${pending} to push. Starting…`;
+      }
+
+      // 5. Sync to Shopify with live progress updates.
+      const result = await syncOnlineOrdersToShopify({
+        orders,
+        syncedIds: syncedMap,
+        signal: _backfillAbort.signal,
+        async onSynced(orderNumber, shopifyOrderNum, shopifyOrderId) {
+          await appendShopifySyncEntry(orderNumber, shopifyOrderNum, token, shopifyOrderId);
+        },
+        onProgress({ done, total, synced, failed, skipped, currentId }) {
+          const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+          if (el.settingsShopifyBackfillProgress) {
+            el.settingsShopifyBackfillProgress.value = pct;
+            el.settingsShopifyBackfillProgress.max   = 100;
+          }
+          const skippedNote = skipped > 0 ? `, ${skipped} already synced` : "";
+          if (el.settingsShopifyBackfillProgressLbl) {
+            el.settingsShopifyBackfillProgressLbl.textContent = done < total
+              ? `Syncing ${done + 1} of ${total}${skippedNote}…`
+              : `Done — ${synced} synced, ${failed} failed${skippedNote}.`;
+          }
+        },
+      });
+
+      // 4. Show results.
+      const aborted = _backfillAbort.signal.aborted;
+      const parts = [
+        `${result.synced} sale${result.synced === 1 ? "" : "s"} synced`,
+        result.skipped ? `${result.skipped} already synced (skipped)` : null,
+        result.failed  ? `${result.failed} failed`                    : null,
+        aborted        ? "— cancelled"                                : null,
+      ].filter(Boolean).join(", ");
+
+      setShopifyStatus(parts, result.failed ? "warn" : "ok");
+      showToast(`Shopify backfill complete: ${parts}.`,
+        { variant: result.failed ? "warn" : "ok", durationMs: 7000 });
+
+      if (result.errors.length) {
+        const lines = result.errors.slice(0, 10)
+          .map(e => `• Sale ${e.id}: ${e.error}`).join("\n");
+        if (el.settingsShopifyBackfillErrors) {
+          el.settingsShopifyBackfillErrors.textContent =
+            `Failed sales:\n${lines}${result.errors.length > 10 ? `\n…and ${result.errors.length - 10} more` : ""}`;
+          el.settingsShopifyBackfillErrors.hidden = false;
+        }
+      }
+
+      await refreshBackfillSummary();
+
+    } catch (err) {
+      setShopifyStatus(`Backfill error: ${err.message}`, "err");
+      showToast(`Shopify backfill failed: ${err.message}`, { variant: "warn", durationMs: 7000 });
+    } finally {
+      _backfillAbort = null;
+      el.settingsShopifyBackfillBtn.disabled = false;
+      if (el.settingsShopifyBackfillCancelBtn) el.settingsShopifyBackfillCancelBtn.hidden = true;
+    }
+  });
+
+  el.settingsShopifyBackfillCancelBtn?.addEventListener("click", () => {
+    _backfillAbort?.abort();
+    if (el.settingsShopifyBackfillCancelBtn) el.settingsShopifyBackfillCancelBtn.hidden = true;
+    if (el.settingsShopifyBackfillProgressLbl) {
+      el.settingsShopifyBackfillProgressLbl.textContent += " (cancelling…)";
+    }
+  });
+
+  el.settingsShopifyBackfillResetBtn?.addEventListener("click", async () => {
+    if (!confirm(
+      'Clear the "Shopify Sync" sheet tab? The next backfill will re-push all sheet sales to Shopify.\n\n'
+      + 'Note: this will not delete any orders already created in Shopify.'
+    )) return;
+    try {
+      const token = await getAuthToken(false);
+      if (!token) { setShopifyStatus("Google Sheets not authorized.", "err"); return; }
+      await clearShopifySyncRecords(token);
+      await refreshBackfillSummary();
+      setShopifyStatus('Sync history cleared — "Shopify Sync" tab reset.', "");
+    } catch (err) {
+      setShopifyStatus(`Reset failed: ${err.message}`, "err");
+    }
+  });
+
+  // Also refresh the backfill card whenever the user connects or disconnects.
+  const _watchConnect = new MutationObserver(() => refreshBackfillCard());
+  if (el.settingsShopifyConnectBtn)    _watchConnect.observe(el.settingsShopifyConnectBtn,    { attributes: true });
+  if (el.settingsShopifyDisconnectBtn) _watchConnect.observe(el.settingsShopifyDisconnectBtn, { attributes: true });
 }

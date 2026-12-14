@@ -13,6 +13,8 @@ const SHEET_ONLINE_TAB_DEFAULT  = "Online Sales";
 const SHEET_SUMMARY_TAB_DEFAULT = "Summary";
 const CREDIT_TAB_DEFAULT        = "Store Credit";
 const CUSTOMERS_TAB_DEFAULT     = "Customers";
+const SHOPIFY_SYNC_TAB          = "Shopify Sync";
+const SHOPIFY_SYNC_COLS         = ["Sale ID", "Shopify Order #", "Synced At", "Shopify Order ID"];
 export const SHEETS_RETRY_QUEUE_KEY = "posSheetsRetryQueue";
 /** Convert a 1-based column number to a Sheets column letter (e.g. 13 → "M"). */
 function colLetter(n) {
@@ -220,7 +222,8 @@ async function sheetsAppend(rows, token) {
 /** Read all data rows from any named tab (skips header). Returns array of row arrays. */
 export async function sheetsReadTab(tabName, token, { allowMissing = false } = {}) {
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
-    + encodeURIComponent(quoteSheetTab(tabName));
+    + encodeURIComponent(quoteSheetTab(tabName))
+    + "?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING";
   const resp = await fetchWithRetry(
     url,
     { headers: { "Authorization": `Bearer ${token}` }, cache: "no-store" },
@@ -835,3 +838,159 @@ export async function setCustomerDisabled(customerId, rowIndex, disabled) {
   if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
   if (!resp.ok) throw new Error(`Sheets API HTTP ${resp.status}`);
 }
+
+/* ── Shopify Sync tab ───────────────────────────────────────────────── */
+//
+// A lightweight tab that serves as the shared source of truth for which
+// in-store sales have been pushed to Shopify.  All extension instances read
+// and write this tab, so no two instances will create duplicate Shopify orders
+// for the same sale.
+//
+// Tab name  : "Shopify Sync"
+// Columns   : Sale ID | Shopify Order # | Synced At
+//
+
+let _shopifySyncHeaderEnsured = false;
+
+/** Create a new sheet tab using the batchUpdate API. */
+async function addSheetTab(tabName, token) {
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}:batchUpdate`;
+  const resp = await fetchWithRetry(
+    url,
+    {
+      method:  "POST",
+      headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+      body:    JSON.stringify({ requests: [{ addSheet: { properties: { title: tabName } } }] }),
+    },
+    { timeoutMs: 15_000, maxRetries: 1 }
+  );
+  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  // 400 here usually means the tab already exists (race condition) — treat as OK.
+  if (!resp.ok && resp.status !== 400) throw new Error(`Sheets API HTTP ${resp.status} creating tab "${tabName}"`);
+}
+
+async function ensureShopifySyncHeader(token) {
+  if (_shopifySyncHeaderEnsured) return;
+
+  // Try to read A1 — tells us whether the tab exists and has the right header.
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
+    + encodeURIComponent(`${quoteSheetTab(SHOPIFY_SYNC_TAB)}!A1`);
+  const resp = await fetchWithRetry(
+    url,
+    { headers: { "Authorization": `Bearer ${token}` } },
+    { timeoutMs: 12_000, maxRetries: 1 }
+  );
+
+  if (resp.ok) {
+    const a1 = ((await resp.json()).values?.[0]?.[0] || "").toString().trim();
+    if (a1 === "Sale ID") { _shopifySyncHeaderEnsured = true; return; }
+    // Tab exists but header is missing or wrong — write it now.
+    await sheetsAppendToTab([SHOPIFY_SYNC_COLS], SHOPIFY_SYNC_TAB, token);
+    _shopifySyncHeaderEnsured = true;
+    return;
+  }
+
+  // 400 means the tab doesn't exist yet — create it, then write the header.
+  if (resp.status === 400) {
+    await addSheetTab(SHOPIFY_SYNC_TAB, token);
+    await sheetsAppendToTab([SHOPIFY_SYNC_COLS], SHOPIFY_SYNC_TAB, token);
+    _shopifySyncHeaderEnsured = true;
+    return;
+  }
+
+  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  throw new Error(`Sheets API HTTP ${resp.status} reading "${SHOPIFY_SYNC_TAB}" tab`);
+}
+
+/**
+ * Read all synced sale IDs from the "Shopify Sync" tab.
+ * Returns a Map<saleId, shopifyOrderNumber> for the caller to use as a
+ * deduplication set.  Missing or empty tab returns an empty Map.
+ *
+ * @param {string} token - Google OAuth access token
+ * @returns {Promise<Map<string, string>>}
+ */
+/**
+ * Read the Shopify Sync tab.
+ * Returns Map<tcgOrderId, { shopifyOrderNum, syncedAt, shopifyOrderId }>.
+ * shopifyOrderId (col 3) may be absent in older rows — will be empty string.
+ */
+export async function readShopifySyncedIds(token) {
+  try {
+    await ensureShopifySyncHeader(token);
+    const rows = await sheetsReadTab(SHOPIFY_SYNC_TAB, token, { allowMissing: true });
+    const map = new Map();
+    for (const row of rows) {
+      const saleId = String(row[0] ?? "").trim();
+      if (saleId && saleId !== "Sale ID") {
+        map.set(saleId, {
+          shopifyOrderNum: String(row[1] ?? "").trim(),
+          syncedAt:        String(row[2] ?? "").trim(),
+          shopifyOrderId:  String(row[3] ?? "").trim(),
+        });
+      }
+    }
+    return map;
+  } catch (err) {
+    console.warn("[Shopify Sync tab] readShopifySyncedIds error:", err.message);
+    return new Map();
+  }
+}
+
+/**
+ * Append one record to the "Shopify Sync" tab after a successful Shopify
+ * order creation.
+ *
+ * @param {string} saleId          - The POS sale ID
+ * @param {string|number} orderNum - Shopify order number (e.g. 1023)
+ * @param {string} token           - Google OAuth access token
+ */
+/**
+ * @param {string}        saleId         - TCGplayer order # / POS sale ID
+ * @param {string|number} orderNum       - Shopify display order number (e.g. 1023)
+ * @param {string}        token
+ * @param {string|number} [shopifyOrderId] - Shopify numeric order ID (for future deletes)
+ */
+export async function appendShopifySyncEntry(saleId, orderNum, token, shopifyOrderId = "") {
+  try {
+    await ensureShopifySyncHeader(token);
+    const syncedAt = new Date().toLocaleString("en-US", {
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hour12: true,
+    });
+    await sheetsAppendToTab(
+      [[String(saleId), String(orderNum), syncedAt, String(shopifyOrderId)]],
+      SHOPIFY_SYNC_TAB, token
+    );
+  } catch (err) {
+    console.warn("[Shopify Sync tab] appendShopifySyncEntry error:", err.message);
+  }
+}
+
+/**
+ * Clear all data rows from the "Shopify Sync" tab (keeps the header row).
+ * Used by the "Reset Sync History" action so the next backfill re-pushes
+ * all sales from scratch.
+ *
+ * @param {string} token - Google OAuth access token
+ */
+export async function clearShopifySyncRecords(token) {
+  // Clear the whole tab, then re-write the header.
+  const range = quoteSheetTab(SHOPIFY_SYNC_TAB);
+  const clearUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
+    + `${encodeURIComponent(range)}:clear`;
+  const resp = await fetchWithRetry(
+    clearUrl,
+    {
+      method:  "POST",
+      headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+      body:    "{}",
+    },
+    { timeoutMs: 15_000, maxRetries: 1 }
+  );
+  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  if (!resp.ok && resp.status !== 400) throw new Error(`Sheets API HTTP ${resp.status}`);
+  _shopifySyncHeaderEnsured = false; // force header re-write on next operation
+  await ensureShopifySyncHeader(token);
+}
+

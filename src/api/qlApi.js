@@ -378,12 +378,26 @@ export async function fetchMpProductColorInfo(productId, { signal = null } = {})
     const res = {
       info:     extractProductColorInfo(d?.customAttributes),
       mtgCodes: normalizeTcgColors(d?.customAttributes?.color),
+      // Set identity — stored here so hydrateOrderItemSetCodes can piggyback
+      // on the same fetch without extra network requests.
+      setCode:  typeof d.setCode === "string" ? d.setCode.trim().toUpperCase() : "",
+      number:   typeof d.customAttributes?.number === "string" ? d.customAttributes.number.trim() : "",
     };
     _productColorInfoCache.set(pid, res);
     return res;
   } catch {
     return null;
   }
+}
+
+/**
+ * Returns `{ setCode, number }` for a product, sharing the cache populated by
+ * fetchMpProductColorInfo / hydrateOrderItemColors so no extra requests are made.
+ */
+export async function fetchProductSetInfo(productId, { signal = null } = {}) {
+  const res = await fetchMpProductColorInfo(productId, { signal });
+  if (!res) return null;
+  return { setCode: res.setCode || "", number: res.number || "" };
 }
 
 /**

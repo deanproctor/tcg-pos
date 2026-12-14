@@ -4,6 +4,10 @@ POS CDP debug helper
 Quick-start script for diagnosing POS search / fetch behaviour via Chrome
 remote debugging.  Import or run directly.
 
+⚠️  Before debugging, read: tests/cdp_session_skill.md
+    It documents the common failure modes (app not on window, reload doesn't
+    pick up code changes, ERR_BLOCKED_BY_CLIENT, data polling, etc.).
+
 Usage (interactive):
     python3 tests/cdp_debug.py
 

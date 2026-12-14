@@ -115,7 +115,10 @@ function updateConditionSelects() {
 
 function updateFoilSelects() {
   const opts = `<option value="">Any</option>` +
-    Object.keys(app.foilTypes).map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join("");
+    Object.keys(app.foilTypes).map(f => {
+      const label = f.startsWith("- ") ? f.slice(2) : f;
+      return `<option value="${esc(f)}">${esc(label)}</option>`;
+    }).join("");
   const prevManual = el.manualFoil.value;
   const prevVerify = el.verifyFoil.value;
   el.manualFoil.innerHTML = opts;
@@ -750,6 +753,8 @@ if (window.__POS_TEST_MODE) {
     get buildStockAdjustmentCSV()        { return buildStockAdjustmentCSV; },
     get getOrderConflict()               { return getOrderConflict; },
     get unshippedOrders()                { return app.unshippedOrders; },
+    get scanProductLineId()              { return app.scanProductLineId; },
+    set scanProductLineId(v)             { app.scanProductLineId = v; },
     get getUniqueInventoryEntries()      { return getUniqueInventoryEntries; },
     get analyzeInventorySpikes()         { return analyzeInventorySpikes; },
     get analyzeInventoryBanlist()        { return analyzeInventoryBanlist; },

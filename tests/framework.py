@@ -44,7 +44,7 @@ from cdp import CDPSession, CDPError
 
 CDP_HOST       = "172.31.192.1"
 CDP_PORT       = 19222
-POS_TAB_TITLE  = "TCGplayer POS"
+POS_TAB_TITLE  = "Magickal POS"
 RELOAD_WAIT_S  = 8      # seconds to allow after a forced reload for init IIFE
 SEARCH_WAIT_S  = 12     # max seconds to wait for a search to complete
 MANIFEST_PATH  = os.path.join(os.path.dirname(__file__), "..", "manifest.json")

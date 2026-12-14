@@ -4,8 +4,16 @@
 
 import { fetchUnshippedOrderCount } from "./api/ordersApi.js";
 import { downloadLiveExportCSV } from "./api/pricingApi.js";
-import { flushPendingSaleQueue, loadSavedSheetConfig } from "./ui/sheetsIntegration.js";
+import {
+  flushPendingSaleQueue, loadSavedSheetConfig, getSheetConfig,
+  getAuthToken, sheetsReadTab,
+  readShopifySyncedIds, appendShopifySyncEntry,
+} from "./ui/sheetsIntegration.js";
 import { syncOnlineSalesAndSummary, syncInventoryAgeFromCsv } from "./ui/sheetsAnalytics.js";
+import {
+  loadShopifyTokenData, setShopifyRuntimeConfig,
+  parseOnlineOrderRowsToOrders, syncOnlineOrdersToShopify,
+} from "./api/shopifyApi.js";
 
 export const ALARM_RETRY_SHEETS     = "pos-retry-sheets";
 export const ALARM_UNSHIPPED_BADGE  = "pos-unshipped-badge";
@@ -91,6 +99,68 @@ async function autoSyncOnlineSalesTask() {
   } catch (err) {
     console.warn("[POS][Alarm] Background inventory age sync skipped/failed:", err?.message || err);
   }
+
+  // After TCGplayer orders are written to the sheet, push any new ones to Shopify.
+  await autoSyncShopifyOnlineOrders();
+}
+
+async function autoSyncShopifyOnlineOrders() {
+  try {
+    // Check whether Shopify sync is enabled.
+    const cfg = await chrome.storage.local.get([
+      "posShopifyEnabled", "posShopifyShop",
+      "posShopifyClientId", "posShopifyClientSecret", "posShopifyLocationId",
+    ]);
+    if (!cfg.posShopifyEnabled || !cfg.posShopifyShop) return;
+
+    // Load and configure the token.
+    const tokenData = await loadShopifyTokenData();
+    if (!tokenData?.accessToken) return;
+
+    setShopifyRuntimeConfig({
+      shop:         cfg.posShopifyShop         || "",
+      clientId:     cfg.posShopifyClientId     || "",
+      clientSecret: cfg.posShopifyClientSecret || "",
+      tokenData,
+      locationId:   cfg.posShopifyLocationId   || "",
+    });
+
+    // Get a valid Google auth token (non-interactive — background context).
+    const token = await getAuthToken(false);
+    if (!token) return;
+
+    // Read the Online Sales tab.
+    const { onlineTab } = getSheetConfig();
+    const rows = await sheetsReadTab(onlineTab || "Online Sales", token, { allowMissing: true });
+    if (!rows.length) return;
+
+    // Parse into order objects and fetch already-synced IDs from the Sheet.
+    const orders    = parseOnlineOrderRowsToOrders(rows);
+    const syncedMap = await readShopifySyncedIds(token);
+
+    const pending = orders.filter(o => !syncedMap.has(String(o.orderNumber)));
+    if (!pending.length) return;
+
+    console.info(`[Shopify] Syncing ${pending.length} new TCGplayer order(s) to Shopify…`);
+
+    const result = await syncOnlineOrdersToShopify({
+      orders,
+      syncedIds: syncedMap,
+      async onSynced(orderNumber, shopifyOrderNum, shopifyOrderId) {
+        await appendShopifySyncEntry(orderNumber, shopifyOrderNum, token, shopifyOrderId);
+      },
+    });
+
+    console.info(
+      `[Shopify] Background sync complete — ` +
+      `${result.synced} synced, ${result.failed} failed, ${result.skipped} skipped.`
+    );
+    if (result.errors.length) {
+      console.warn("[Shopify] Sync errors:", result.errors);
+    }
+  } catch (err) {
+    console.warn("[Shopify] Background sync error:", err?.message || err);
+  }
 }
 
 export async function handleBackgroundAlarm(alarm) {
@@ -143,6 +213,77 @@ chrome.runtime.onMessage?.addListener((msg, _sender, respond) => {
     flushPendingSaleQueue({ interactive: false })
       .then(res => respond(res))
       .catch(err => respond({ ok: false, error: err?.message || "" }));
+    return true;
+  }
+
+  // Exchange a Shopify OAuth authorization code for an access token.
+  // We do this in the service worker so the POST is fully CORS-exempt.
+  if (msg.type === "SHOPIFY_EXCHANGE_TOKEN") {
+    const { shop, clientId, clientSecret, code } = msg;
+    if (!shop || !clientId || !clientSecret || !code) {
+      respond({ error: "Missing required fields for token exchange" });
+      return true;
+    }
+    fetch(`https://${shop}/admin/oauth/access_token`, {
+      method:  "POST",
+      headers: { "Content-Type": "application/json" },
+      // expiring=1 is required — Shopify now mandates expiring offline tokens.
+      body:    JSON.stringify({ client_id: clientId, client_secret: clientSecret, code, expiring: 1 }),
+    })
+      .then(res => res.ok
+        ? res.json()
+        : res.json().then(j => Promise.reject(new Error(j?.error_description || j?.error || `HTTP ${res.status}`)))
+      )
+      .then(data => {
+        if (!data?.access_token) throw new Error("No access_token in response");
+        respond({
+          accessToken:           data.access_token,
+          refreshToken:          data.refresh_token          || "",
+          expiresIn:             data.expires_in             || 3600,
+          refreshTokenExpiresIn: data.refresh_token_expires_in || 7776000,
+          scope:                 data.scope                  || "",
+        });
+      })
+      .catch(err => respond({ error: err.message || String(err) }));
+    return true;
+  }
+
+  if (msg.type === "SHOPIFY_REFRESH_TOKEN") {
+    const { shop, clientId, clientSecret, refreshToken } = msg;
+    if (!shop || !clientId || !clientSecret || !refreshToken) {
+      respond({ error: "Missing required fields for token refresh" });
+      return true;
+    }
+    fetch(`https://${shop}/admin/oauth/access_token`, {
+      method:  "POST",
+      headers: { "Content-Type": "application/json" },
+      body:    JSON.stringify({
+        client_id:     clientId,
+        client_secret: clientSecret,
+        grant_type:    "refresh_token",
+        refresh_token: refreshToken,
+      }),
+    })
+      .then(res => {
+        if (res.status === 401) {
+          return res.json().then(j =>
+            Promise.reject(new Error(j?.error_description || j?.error || "invalid_request"))
+          );
+        }
+        return res.ok
+          ? res.json()
+          : res.json().then(j => Promise.reject(new Error(j?.error_description || j?.error || `HTTP ${res.status}`)));
+      })
+      .then(data => {
+        if (!data?.access_token) throw new Error("No access_token in refresh response");
+        respond({
+          accessToken:           data.access_token,
+          refreshToken:          data.refresh_token          || "",
+          expiresIn:             data.expires_in             || 3600,
+          refreshTokenExpiresIn: data.refresh_token_expires_in || 7776000,
+        });
+      })
+      .catch(err => respond({ error: err.message || String(err) }));
     return true;
   }
 

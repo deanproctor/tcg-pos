@@ -145,10 +145,13 @@ export function parseOrderDetailProduct(prod, orderNumber, buyerName = "") {
   // Extract the collector number that TCGplayer appends to the product name
   // before the condition suffix, e.g. "Xander's Lounge - 260" or "Plains (251)".
   let number = "";
-  const mp = rawProductName.match(/\((\d[\d/]*)\)\s*$/);
-  const md = !mp ? rawProductName.match(/ - #?(\d[\d/]+)\s*$/) : null;
-  if (mp) number = mp[1];
-  else if (md) number = md[1];
+  const mp  = rawProductName.match(/\((\d[\d/]*)\)\s*$/);
+  // Allow single-digit trailing numbers ([\d/]* not +) and #-prefixed alphanumeric IDs
+  const md  = !mp ? rawProductName.match(/ - #?(\d[\d/]*)\s*$/) : null;
+  const mda = !mp && !md ? rawProductName.match(/ - #([A-Za-z]\w*[-/]\w+)\s*$/) : null;
+  if (mp)  number = mp[1];
+  else if (md)  number = md[1];
+  else if (mda) number = mda[1];
 
   const cardName = cleanCatalogName(rawProductName, number) || rawProductName;
 
@@ -298,18 +301,35 @@ export async function fetchUnshippedOnlineOrders(sellerKey = "", { signal = null
     return { ok: true, orders: [], items: [], orderCount: 0, source: "live", authFailed: false, reason: "" };
   }
 
-  const itemLists = await Promise.all(
-    readyOrders.slice(0, 40).map(ord => fetchOrderLineItems(ord.orderNumber, ord.buyerName, { signal }))
-  );
+  // Line items are NOT fetched here — they are hydrated lazily via
+  // fetchOrderLineItemsAll so there is no cap and page load is not blocked.
   return {
     ok:         true,
     orders:     readyOrders,
-    items:      itemLists.flat(),
+    items:      [],
     orderCount: readyOrders.length,
     source:     "live",
     authFailed: false,
     reason:     "",
   };
+}
+
+/**
+ * Progressively fetch line items for every order in `orders`, calling
+ * `onItemsFetched(items, done, total)` as each one resolves.  Concurrency
+ * is managed by ordersLimiter (defined on fetchOrderLineItems).  Passes
+ * `signal` through so callers can cancel in-flight requests.
+ */
+export async function fetchOrderLineItemsAll(orders, { onItemsFetched = null, signal = null } = {}) {
+  const total = orders.length;
+  let done = 0;
+  await Promise.all(
+    orders.map(async ord => {
+      const items = await fetchOrderLineItems(ord.orderNumber, ord.buyerName, { signal });
+      done += 1;
+      if (!signal?.aborted) onItemsFetched?.(items, done, total);
+    })
+  );
 }
 
 function normalizeOrderIsoDate(orderDateStr) {

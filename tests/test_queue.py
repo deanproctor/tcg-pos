@@ -27,10 +27,10 @@ class TestQueue(POSFunctionalTestBase):
         Pressing Space (when no modal is open and no input focused) must
         add one frame to the queue and update the counter.
         """
-        # Ensure queue is empty
-        s.js("window.__posTest.state.queue = []; document.activeElement?.blur();")
+        # Ensure queue is empty; uncollapse the scanner so the Space guard passes.
+        s.js("window.__posTest.state.queue = []; window.__posTest.state.scannerCollapsed = false; window.__posTest.scanProductLineId = 1; document.activeElement?.blur();")
         time.sleep(0.1)
-        s.js("""document.dispatchEvent(
+        s.js("""document.body.dispatchEvent(
             new KeyboardEvent('keydown', {code:'Space', bubbles:true}))""")
         time.sleep(0.3)
         count_txt = s.js("document.getElementById('queue-count')?.textContent || ''")
@@ -43,9 +43,9 @@ class TestQueue(POSFunctionalTestBase):
 
     def test_queue__send_batch_enabled_after_capture(self, s, run):
         """Send Batch and Clear buttons must be enabled once the queue is non-empty."""
-        s.js("window.__posTest.state.queue = []; document.activeElement?.blur();")
+        s.js("window.__posTest.state.queue = []; window.__posTest.state.scannerCollapsed = false; window.__posTest.scanProductLineId = 1; document.activeElement?.blur();")
         time.sleep(0.1)
-        s.js("""document.dispatchEvent(
+        s.js("""document.body.dispatchEvent(
             new KeyboardEvent('keydown', {code:'Space', bubbles:true}))""")
         time.sleep(0.3)
         send_dis  = s.js("document.getElementById('send-batch-btn')?.disabled")
@@ -57,7 +57,9 @@ class TestQueue(POSFunctionalTestBase):
 
     def test_queue__space_blocked_when_input_focused(self, s, run):
         """Space key inside a text input must NOT add a frame to the queue."""
-        s.js("window.__posTest.state.queue = [];")
+        # Set scannerCollapsed = false so we're testing the "input focused" guard,
+        # not the "scanner collapsed" guard.
+        s.js("window.__posTest.state.queue = []; window.__posTest.state.scannerCollapsed = false; window.__posTest.scanProductLineId = 1;")
         time.sleep(0.1)
         s.js("""
             (function(){
@@ -74,12 +76,13 @@ class TestQueue(POSFunctionalTestBase):
 
     def test_queue__space_blocked_when_modal_open(self, s, run):
         """Space key while a modal is open must NOT add a frame."""
-        s.js("window.__posTest.state.queue = [];")
+        # Set scannerCollapsed = false so we're testing the "modal open" guard.
+        s.js("window.__posTest.state.queue = []; window.__posTest.state.scannerCollapsed = false; window.__posTest.scanProductLineId = 1;")
         time.sleep(0.1)
         # Open checkout modal manually (bypass the pipeline — just add class)
         s.js("""
             document.getElementById('checkout-modal').classList.add('open');
-            document.dispatchEvent(
+            document.body.dispatchEvent(
                 new KeyboardEvent('keydown', {code:'Space', bubbles:true}));
             document.getElementById('checkout-modal').classList.remove('open');
         """)
@@ -90,10 +93,10 @@ class TestQueue(POSFunctionalTestBase):
 
     def test_queue__clear_button_empties_queue(self, s, run):
         """Clicking Clear Queue must reset the queue to 0."""
-        # Add a few frames
-        s.js("window.__posTest.state.queue = []; document.activeElement?.blur();")
+        # Add a few frames; uncollapse scanner so Space is not blocked.
+        s.js("window.__posTest.state.queue = []; window.__posTest.state.scannerCollapsed = false; window.__posTest.scanProductLineId = 1; document.activeElement?.blur();")
         for _ in range(3):
-            s.js("""document.dispatchEvent(
+            s.js("""document.body.dispatchEvent(
                 new KeyboardEvent('keydown', {code:'Space', bubbles:true}))""")
             time.sleep(0.15)
         s.js("document.getElementById('clear-queue-btn')?.click()")
@@ -110,11 +113,11 @@ class TestQueue(POSFunctionalTestBase):
         Attempting to capture more than 20 frames must stop at 20 and show
         a 'queue full' message.
         """
-        s.js("window.__posTest.state.queue = []; document.activeElement?.blur();")
+        s.js("window.__posTest.state.queue = []; window.__posTest.state.scannerCollapsed = false; window.__posTest.scanProductLineId = 1; document.activeElement?.blur();")
         time.sleep(0.1)
         # Push 21 Space presses
         for _ in range(21):
-            s.js("""document.dispatchEvent(
+            s.js("""document.body.dispatchEvent(
                 new KeyboardEvent('keydown', {code:'Space', bubbles:true}))""")
             time.sleep(0.05)
         queue_len = s.js("window.__posTest.state.queue.length")
@@ -134,11 +137,11 @@ class TestQueue(POSFunctionalTestBase):
         the cart, clear the queue, and restore the Send Batch button label.
         """
         self._clear_cart(s)
-        s.js("window.__posTest.state.queue = []; document.activeElement?.blur();")
+        s.js("window.__posTest.state.queue = []; window.__posTest.state.scannerCollapsed = false; window.__posTest.scanProductLineId = 1; document.activeElement?.blur();")
         time.sleep(0.1)
         # Queue 2 simulated frames
         for _ in range(2):
-            s.js("""document.dispatchEvent(
+            s.js("""document.body.dispatchEvent(
                 new KeyboardEvent('keydown', {code:'Space', bubbles:true}))""")
             time.sleep(0.1)
         s.js("document.getElementById('send-batch-btn')?.click()")

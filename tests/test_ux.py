@@ -97,10 +97,11 @@ class TestUX(POSFunctionalTestBase):
             };
         })()""")
         run._assert("ux", "pl-quick-tabs wrapper exists",           result.get("hasTabsWrap") is True)
-        run._assert("ux", "pl-quick-tabs has 4 product-line tabs",  result.get("tabCount") == 4, str(result.get("tabCount")))
+        # 5 tabs: All (0), MTG (1), PKM (3), ONE (4), RFT (89)
+        run._assert("ux", "pl-quick-tabs has 5 product-line tabs",  result.get("tabCount") == 5, str(result.get("tabCount")))
         run._assert("ux", "legacy header dropdown removed",         result.get("noLegacyDropdown") is True)
         run._assert("ux", "pl-quick-tabs have correct product-line IDs",
-                    sorted(result.get("plids", [])) == [1, 3, 4, 89],
+                    sorted(result.get("plids", [])) == [0, 1, 3, 4, 89],
                     str(result.get("plids")))
 
     def test_ux__product_line_dropdown_opens_on_click(self, s, run):
@@ -576,3 +577,34 @@ class TestUX(POSFunctionalTestBase):
             run._assert("ux", "#cart-col is positioned to the right of #search-col",
                         layout["cartLeft"] >= layout["searchRight"] - 2,
                         f"searchRight={layout['searchRight']}, cartLeft={layout['cartLeft']}")
+
+    def test_ux__confirm_modal_restores_focus(self, s, run):
+        """
+        After the checkout confirm modal is dismissed (Cancel or Escape), focus
+        must return to the element that opened it (#checkout-btn), not remain on
+        a hidden element inside the now-closed modal.
+        Regression for Bug found in QA: activeElement was left as #confirm-proceed-btn
+        (hidden inside the closed modal) after every dismiss path.
+        """
+        self._clear_cart(s)
+        if not self._ensure_cart_has_item(s, run, "cart"):
+            return
+        for method, dismiss_js in [
+            ("Cancel button", "document.getElementById('confirm-cancel-btn').click()"),
+            ("Escape key",    "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))"),
+        ]:
+            s.js("document.getElementById('checkout-btn').focus()")
+            time.sleep(0.1)
+            s.js("document.getElementById('checkout-btn').click()")
+            time.sleep(0.5)
+            confirm_open = s.js("document.getElementById('confirm-modal').classList.contains('open')")
+            if not confirm_open:
+                run._skip("ux", f"Confirm modal focus restore via {method} (modal didn't open)", "")
+                continue
+            s.js(dismiss_js)
+            time.sleep(0.2)
+            focused_id = s.js("document.activeElement.id")
+            run._assert("ux", f"Focus returned to #checkout-btn after {method}",
+                        focused_id == "checkout-btn",
+                        f"activeElement.id={focused_id!r}")
+        self._clear_cart(s)

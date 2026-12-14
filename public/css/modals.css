@@ -986,6 +986,8 @@ pre.csv-preview {
 
   /* Orders pull-sheet single-table layout */
   .orders-print-table { table-layout: fixed; }
+  .orders-print-thumb { padding: 2px 3px; vertical-align: middle; }
+  .orders-print-thumb img { display: block; width: 30px; height: auto; border-radius: 2px; }
   .print-order-hdr td {
     padding: 6px 6px 4px;
     font-size: 12px;

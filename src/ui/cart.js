@@ -337,8 +337,30 @@ export function initCartEvents() {
     if (action === "dec") {
       state.cart[idx].qty -= 1;
       if (state.cart[idx].qty <= 0) {
-        invalidateRowPriceCache(state.cart[idx].rowId);
-        state.cart.splice(idx, 1);
+        const removed = state.cart.splice(idx, 1)[0];
+        invalidateRowPriceCache(removed.rowId);
+        persistCart();
+        renderCart();
+        hooks.rerenderSearchTray?.();
+        showToast(
+          `Removed <strong>${esc(removed.name)}</strong>`,
+          {
+            variant:     "warn",
+            durationMs:  4500,
+            extraClass:  "undo-toast",
+            isHtml:      true,
+            actionLabel: "Undo",
+            actionClass: "undo-toast-btn",
+            onAction: () => {
+              removed.qty = 1;
+              state.cart.splice(idx, 0, removed);
+              persistCart();
+              renderCart();
+              hooks.rerenderSearchTray?.();
+            },
+          }
+        );
+        return;
       }
       persistCart();
       renderCart();
@@ -414,7 +436,9 @@ export function initCartEvents() {
     if (tgt.dataset.action === "foilType")  item.foilType  = tgt.value;
     if (tgt.dataset.action === "priceOverride") {
       const v = parseFloat(tgt.value);
-      item.priceOverride = isNaN(v) || v < 0 ? 0 : +v.toFixed(2);
+      // Invalid or non-positive input reverts to null (falls back to live price)
+      // rather than storing 0, which would silently sell the item for free.
+      item.priceOverride = (isNaN(v) || v <= 0) ? null : +v.toFixed(2);
     }
     persistCart();
     renderCart();

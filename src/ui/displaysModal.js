@@ -2,8 +2,8 @@
  * displaysModal.js — Card Displays tool UI.
  *
  * Shows in-stock cards ordered most expensive to least expensive for each
- * product line, with Magic: The Gathering separated into Black, White, Blue,
- * Green, Red, Multi-Color, and Colorless lists.
+ * product line, with Magic: The Gathering separated into sections that can be
+ * filtered by colour, card type, or set depending on the chosen section mode.
  */
 import { placeholderSvgDataUri } from "../api/httpHelpers.js";
 import { getUniqueInventoryEntries } from "../api/pricingApi.js";
@@ -15,6 +15,9 @@ import { syncMissingInventoryImages } from "./inventorySync.js";
 import {
   discoverInventoryProductLines, buildProductDisplayList, buildDisplayCsv,
 } from "../api/displaysEngine.js";
+import {
+  getEdhrecStapleNames,
+} from "../api/edhrecApi.js";
 import {
   app, el, hooks, PRODUCT_LINE_CONFIGS,
   renderConditionBadge, getRowProductLineId,
@@ -32,14 +35,29 @@ const COLOR_DOT_CLASSES = {
   land:       "display-color-pill--land",
 };
 
-let _trapCleanup     = null;
-let _productLines    = [];
-let _selectedPlKey   = "1";
-let _colorFilter     = "all";
-let _expandedKeys    = new Set();
-let _lastResult      = null;
-let _isSyncingColors = false;
-let _colorSyncAbort  = null;
+/** Dot accent classes for type-mode section pills. */
+const TYPE_DOT_CLASSES = {
+  planeswalker: "display-color-pill--type-planeswalker",
+  artifact:     "display-color-pill--type-artifact",
+  enchantment:  "display-color-pill--type-enchantment",
+  creature:     "display-color-pill--type-creature",
+  instant:      "display-color-pill--type-instant",
+  sorcery:      "display-color-pill--type-sorcery",
+  land:         "display-color-pill--type-land",
+  other:        "display-color-pill--type-other",
+};
+
+let _trapCleanup      = null;
+let _productLines     = [];
+let _selectedPlKey    = "1";
+let _colorFilter      = "all";
+let _expandedKeys     = new Set();
+let _lastResult       = null;
+let _isSyncingColors  = false;
+let _colorSyncAbort   = null;
+let _lastSectionMode  = "color";   // tracks section-mode so we can reset the filter on change
+let _edhrecData       = null;      // null = not loaded, Map<name, {rank,inclusion}> = loaded
+let _isSyncingStaples = false;
 
 function getSelectedProductLineObj() {
   return _productLines.find(p => p.key === _selectedPlKey)
@@ -76,22 +94,51 @@ function renderPlTabs() {
   }).join("");
 }
 
+/** Returns the CSS modifier key for a section (strips set: prefix, keeps others). */
+function getSectionCssKey(secKey) {
+  return String(secKey).startsWith("set:") ? "set" : secKey;
+}
+
 function renderColorPills(result) {
   if (!el.displaysColorPills) return;
+  const mode       = result?.sectionMode || "color";
+
+  // No sections — hide the pills row entirely
+  if (mode === "none") {
+    el.displaysColorPills.innerHTML = "";
+    el.displaysColorPills.style.display = "none";
+    return;
+  }
+  el.displaysColorPills.style.display = "";
+
   const totalCount = result?.summary?.skuCount || 0;
-  const allActive = _colorFilter === "all" ? " active" : "";
+  const allActive  = _colorFilter === "all" ? " active" : "";
+
+  const allLabel = mode === "type" ? `All Types (${totalCount.toLocaleString()})`
+                 : mode === "set"  ? `All Sets (${totalCount.toLocaleString()})`
+                 : `All Colors (${totalCount.toLocaleString()})`;
+
   const pills = [
-    `<button type="button" class="display-color-pill${allActive}" data-color-filter="all">All Colors (${totalCount.toLocaleString()})</button>`,
+    `<button type="button" class="display-color-pill${allActive}" data-color-filter="all">${allLabel}</button>`,
   ];
   for (const sec of result?.sections || []) {
     const active = _colorFilter === sec.key ? " active" : "";
-    const cls = COLOR_DOT_CLASSES[sec.key] || "";
+    let dotCls;
+    if (mode === "type") {
+      dotCls = TYPE_DOT_CLASSES[sec.key] || "display-color-pill--type-other";
+    } else if (mode === "set") {
+      dotCls = "display-color-pill--type-set";
+    } else {
+      dotCls = COLOR_DOT_CLASSES[sec.key] || "";
+    }
     pills.push(`
-      <button type="button" class="display-color-pill ${cls}${active}" data-color-filter="${esc(sec.key)}">
+      <button type="button" class="display-color-pill ${dotCls}${active}" data-color-filter="${esc(sec.key)}">
         <span class="display-color-dot"></span>
         <span>${esc(sec.label)} (${sec.skuCount.toLocaleString()})</span>
       </button>`);
   }
+  el.displaysColorPills.setAttribute("aria-label",
+    mode === "type" ? "Card type filter" : mode === "set" ? "Set filter" : "Magic colour filter");
   el.displaysColorPills.innerHTML = pills.join("");
 }
 
@@ -114,6 +161,9 @@ function renderDisplayTable(items, key, limit) {
         return `https://www.tcgplayer.com/search/${slug}/product?q=${encodeURIComponent(q)}&view=grid`;
       })();
     const mktDiffers = it.marketPrice > 0 && Math.abs(it.marketPrice - it.listedPrice) >= 0.01;
+    const pctBadge = it.edhrecInclusion != null
+      ? ` <span class="edhrec-pct-badge" title="EDHREC inclusion">${it.edhrecInclusion}%</span>`
+      : "";
     return `
       <tr>
         <td style="width:40px;color:var(--muted);font-variant-numeric:tabular-nums">#${idx + 1}</td>
@@ -124,7 +174,7 @@ function renderDisplayTable(items, key, limit) {
             </a>
             <div style="min-width:0">
               <a class="display-card-link" href="${esc(tcgUrl)}" target="_blank" rel="noopener noreferrer" title="View on TCGplayer">
-                <strong>${esc(it.cardName)}</strong> <span class="display-link-arrow" aria-hidden="true">↗</span>
+                <strong>${esc(it.cardName)}</strong>${pctBadge} <span class="display-link-arrow" aria-hidden="true">↗</span>
               </a>
               <span style="display:block;font-size:11px;color:var(--muted)">${esc(it.setName)}${it.setCode ? ` (${esc(it.setCode)})` : ""}${it.number ? ` #${esc(it.number)}` : ""} · SKU ${it.skuId}</span>
             </div>
@@ -163,6 +213,41 @@ function renderDisplayTable(items, key, limit) {
     ${showAllBtn}`;
 }
 
+/**
+ * Loads (or force-refreshes) the EDHREC staples list.
+ * Updates the staples status chip and sets `_edhrecData`.
+ */
+async function loadEdhrecStaples({ force = false } = {}) {
+  if (_isSyncingStaples) return;
+  _isSyncingStaples = true;
+
+  const setStatus = msg => {
+    if (el.displaysStaplesStatus) el.displaysStaplesStatus.textContent = msg;
+  };
+
+  try {
+    setStatus("Loading…");
+    _edhrecData = await getEdhrecStapleNames({
+      forceRefresh: force,
+      onProgress: ({ done, total }) => setStatus(`Loading… ${done}/${total}`),
+    });
+    const count = _edhrecData?.size ?? 0;
+    if (count > 0) {
+      setStatus(`${count} staples`);
+    } else {
+      // Fetches succeeded but parser found nothing — the wire format may have changed.
+      // Don't uncheck the toggle; leave the status as a warning so the user can
+      // open DevTools and share the [edhrecApi] debug output.
+      setStatus("⚠ 0 cards parsed — check console for debug output");
+    }
+  } catch (err) {
+    setStatus(`Error: ${err?.message || "fetch failed"}`);
+    if (el.displaysStaplesToggle) el.displaysStaplesToggle.checked = false;
+  } finally {
+    _isSyncingStaples = false;
+  }
+}
+
 function renderDisplaysBody() {
   const entries = getUniqueInventoryEntries(app.inventory, { inStockOnly: true });
   _productLines = discoverInventoryProductLines(entries, PRODUCT_LINE_CONFIGS);
@@ -173,22 +258,35 @@ function renderDisplaysBody() {
   }
 
   renderPlTabs();
-  const pl = getSelectedProductLineObj();
-  const sortBy        = el.displaysSort?.value || "listed";
-  const minPrice      = Number(el.displaysMinPrice?.value) || 0;
-  const excludeSealed = Boolean(el.displaysExcludeSealed?.checked ?? true);
-  const searchQuery   = el.displaysSearch?.value || "";
-  const mtgColorMode  = el.displaysColorMode?.value || "color";
+  const pl             = getSelectedProductLineObj();
+  const sortBy         = el.displaysSort?.value || "listed";
+  const minPrice       = Number(el.displaysMinPrice?.value) || 0;
+  const excludeSealed  = Boolean(el.displaysExcludeSealed?.checked ?? true);
+  const searchQuery    = el.displaysSearch?.value || "";
+  const mtgSectionMode = el.displaysColorMode?.value || "color";
 
+  // Reset section-filter when the user switches section modes
+  if (mtgSectionMode !== _lastSectionMode) {
+    _colorFilter = "all";
+    _lastSectionMode = mtgSectionMode;
+  }
+
+  // Staples filter only makes sense for the MTG product line
+  const isMtgPl     = Number(pl.plId) === 1 || String(pl.productLineName || "").toLowerCase().startsWith("magic");
+  const staplesOnly = el.displaysStaplesToggle?.checked && isMtgPl && _edhrecData instanceof Map;
+  // Pass edhrecData even when "staples only" is off so rows still show inclusion %
+  // and so popularity sort works across the full MTG inventory.
+  const edhrecDataForPl = isMtgPl && _edhrecData instanceof Map ? _edhrecData : null;
   const result = buildProductDisplayList(entries, {
-    productLineId:   pl.plId,
-    productLineName: pl.productLineName,
+    productLineId:    pl.plId,
+    productLineName:  pl.productLineName,
     sortBy,
     minPrice,
     excludeSealed,
     searchQuery,
-    mtgMetaByKey:    getAllMtgMetaMap(),
-    mtgColorMode,
+    mtgMetaByKey:     getAllMtgMetaMap(),
+    mtgSectionMode,
+    edhrecData:       staplesOnly ? edhrecDataForPl : (sortBy === "popularity" ? edhrecDataForPl : null),
   });
   _lastResult = result;
 
@@ -201,6 +299,14 @@ function renderDisplaysBody() {
 
   if (el.displaysMtgBar) {
     el.displaysMtgBar.style.display = result.isMtg ? "flex" : "none";
+  }
+
+  // Update staples status chip to reflect current cached state
+  if (el.displaysStaplesStatus && !_isSyncingStaples) {
+    el.displaysStaplesStatus.textContent =
+      (_edhrecData instanceof Map && _edhrecData.size > 0)
+        ? `${_edhrecData.size} staples`
+        : "";
   }
   if (result.isMtg) {
     if (_colorFilter !== "all" && !result.sections.some(s => s.key === _colorFilter)) {
@@ -241,7 +347,7 @@ function renderDisplaysBody() {
   el.displaysContent.innerHTML = sectionsToRender.map(sec => {
     const isOpen = _colorFilter !== "all" || sec.skuCount > 0;
     return `
-      <details class="display-color-section display-color-section--${esc(sec.key)}" ${isOpen ? "open" : ""}>
+      <details class="display-color-section display-color-section--${esc(getSectionCssKey(sec.key))}" ${isOpen ? "open" : ""}>
         <summary>
           <span>${esc(sec.label)} <span style="color:var(--muted);font-weight:500">(${sec.skuCount.toLocaleString()} SKUs · ${sec.totalQty.toLocaleString()} cards)</span></span>
           <span style="font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums">
@@ -493,6 +599,27 @@ export function initDisplaysUI() {
 
   el.displaysColorMode?.addEventListener("change", renderDisplaysBody);
   el.displaysSyncColorsBtn?.addEventListener("click", () => syncMtgColorsIfNeeded({ force: true }));
+
+  // ── EDHREC staples ────────────────────────────────────────────────────────
+  el.displaysStaplesToggle?.addEventListener("change", async () => {
+    if (!el.displaysStaplesToggle.checked) {
+      renderDisplaysBody();
+      return;
+    }
+    // If we already have names loaded (and they are fresh enough), just render
+    if (_edhrecData instanceof Map && _edhrecData.size > 0) {
+      renderDisplaysBody();
+      return;
+    }
+    await loadEdhrecStaples({ force: false });
+    renderDisplaysBody();
+  });
+
+  el.displaysSyncStaplesBtn?.addEventListener("click", async () => {
+    await loadEdhrecStaples({ force: true });
+    renderDisplaysBody();
+  });
+
   el.displaysSearch?.addEventListener("input", renderDisplaysBody);
   el.displaysSort?.addEventListener("change", renderDisplaysBody);
   el.displaysExcludeSealed?.addEventListener("change", renderDisplaysBody);

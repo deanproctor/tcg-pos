@@ -50,7 +50,7 @@ const CHAR_TO_LEGAL = {
   n: "not_legal",
 };
 
-const STORE_VERSION = 4;
+const STORE_VERSION = 5;
 
 function makeEmptyStore() {
   return {
@@ -84,7 +84,7 @@ export function extractScryfallColors(sfCard) {
   return [];
 }
 
-/** Packs a Scryfall card object into a compact 4-string tuple `[colors, identity, legalities, typeFlags]`. */
+/** Packs a Scryfall card into a compact 5-element tuple `[colors, identity, legalities, typeFlags, typeLine]`. */
 export function packScryfallTuple(sfCard) {
   const colors = extractScryfallColors(sfCard)
     .map(c => String(c || "").toUpperCase())
@@ -103,10 +103,11 @@ export function packScryfallTuple(sfCard) {
     [...new Set(identity)].join(""),
     legalStr,
     typeFlags,
+    typeLine,       // tuple[4] — full type line for themed displays & subtype search
   ];
 }
 
-/** Unpacks a 4-string tuple `[colors, identity, legalities, typeFlags]` into a metadata object. */
+/** Unpacks a 5-element tuple `[colors, identity, legalities, typeFlags, typeLine]` into a metadata object. */
 export function unpackMetaTuple(tuple) {
   if (!Array.isArray(tuple) || tuple.length < 3) return null;
   const parseCodes = s => String(s || "").split("").filter(c => VALID_CODES.has(c));
@@ -120,6 +121,7 @@ export function unpackMetaTuple(tuple) {
     colorIdentity: parseCodes(tuple[1]),
     legalities,
     isLand:        tuple[3] === "L",
+    typeLine:      String(tuple[4] || ""),   // full Scryfall type_line
   };
 }
 

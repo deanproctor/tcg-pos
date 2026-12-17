@@ -580,6 +580,9 @@ export const el = {
   displaysPrintBtn:             $("displays-print-btn"),
   displaysExportBtn:            $("displays-export-btn"),
   displaysPrintRoot:            $("displays-print-root"),
+  displaysStaplesToggle:        $("displays-staples-toggle"),
+  displaysSyncStaplesBtn:       $("displays-sync-staples-btn"),
+  displaysStaplesStatus:        $("displays-staples-status"),
   // Manage Customers modal
   manageCustomersBtn: $("manage-customers-btn"),
   customersModal:     $("customers-modal"),

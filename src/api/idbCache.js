@@ -16,6 +16,7 @@ export const IDB_KEYS = {
   MTG_CARD_META:   "mtgCardMetaSnapshot",
   PRICE_BASELINE:  "priceBaselineSnapshot",
   BANLIST_CHANGES: "banlistChangesSnapshot",
+  EDHREC_STAPLES:  "edhrecStaplesSnapshot",
 };
 
 let _dbPromise = null;

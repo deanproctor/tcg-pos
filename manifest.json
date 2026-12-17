@@ -18,7 +18,8 @@
     "https://cards.scryfall.io/*",
     "https://data.scryfall.io/*",
     "https://sheets.googleapis.com/*",
-    "https://*.myshopify.com/*"
+    "https://*.myshopify.com/*",
+    "https://edhrec.com/*"
   ],
 
   "background": {
@@ -84,7 +85,8 @@
       "src/api/mtgMetaCache.js",
       "src/api/alertsEngine.js",
       "src/api/displaysEngine.js",
-      "src/api/shopifyApi.js"
+      "src/api/shopifyApi.js",
+      "src/api/edhrecApi.js"
     ],
     "matches": ["chrome-extension://*/*"]
   }]

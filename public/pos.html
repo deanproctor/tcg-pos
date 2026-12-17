@@ -1199,24 +1199,40 @@
     <div class="modal-body">
       <div id="displays-pl-tabs" class="displays-pl-tabs" role="tablist" aria-label="Display product lines"></div>
 
-      <!-- Magic-specific color breakdown controls -->
+      <!-- Magic-specific sectioning controls -->
       <div id="displays-mtg-bar" class="displays-mtg-bar" style="display:none">
-        <div id="displays-color-pills" class="displays-color-pills" role="tablist" aria-label="Magic color filter"></div>
+        <div id="displays-color-pills" class="displays-color-pills" role="tablist" aria-label="Magic colour filter"></div>
         <div class="displays-mtg-actions">
-          <select id="displays-color-mode" aria-label="Magic color classification" style="width:auto">
-            <option value="color">Card Color</option>
-            <option value="identity">Color Identity</option>
+          <label style="font-size:12px;white-space:nowrap;color:var(--muted)">Section by</label>
+          <select id="displays-color-mode" aria-label="Magic section mode" style="width:auto">
+            <option value="none">No Sections</option>
+            <optgroup label="By Colour">
+              <option value="color">Card Colour</option>
+              <option value="identity">Colour Identity</option>
+            </optgroup>
+            <optgroup label="By Theme">
+              <option value="type">Card Type</option>
+              <option value="set">Set</option>
+            </optgroup>
           </select>
           <button type="button" id="displays-sync-colors-btn" class="btn-sm">Sync MTG Colors</button>
+          <span style="color:var(--border);margin:0 2px">|</span>
+          <label class="alerts-check-label" title="Show only cards on EDHREC's top-played Commander staples list">
+            <input type="checkbox" id="displays-staples-toggle" />
+            <span>EDHREC Staples</span>
+          </label>
+          <button type="button" id="displays-sync-staples-btn" class="btn-sm" title="Refresh EDHREC staple list (cached 7 days)">↻</button>
+          <span id="displays-staples-status" style="font-size:11px;color:var(--muted);white-space:nowrap"></span>
         </div>
       </div>
 
       <!-- Search, sort & min-price filter toolbar -->
       <div class="displays-toolbar">
-        <input id="displays-search" type="text" placeholder="Filter by card name, set, #, or SKU…" style="flex:1;min-width:170px" />
+        <input id="displays-search" type="text" placeholder="Filter by name, set, #, SKU — or type:dragon to match type line only" style="flex:1;min-width:170px" />
         <select id="displays-sort" aria-label="Sort price field" style="width:auto">
           <option value="listed">Listed Price ↓</option>
           <option value="market">Market Price ↓</option>
+          <option value="popularity">Popularity (EDHREC) ↓</option>
         </select>
         <div id="displays-min-presets" class="displays-min-presets" role="group" aria-label="Minimum price presets">
           <button type="button" class="btn-sm active" data-min="0">All</button>

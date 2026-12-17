@@ -2,12 +2,44 @@
  * displaysEngine.js — Pure domain logic for the Card Displays tool.
  *
  * Orders in-stock inventory from most expensive to least expensive per product
- * line, and partitions Magic: The Gathering inventory into the 7 requested
- * color sections: Black, White, Blue, Green, Red, Multi-Color, and Colorless.
+ * line, and partitions Magic: The Gathering inventory into sections by colour,
+ * card type, or set depending on the chosen section mode.
  */
 import {
   MTG_COLOR_BUCKETS, classifyMtgColor, lookupMtgMeta,
 } from "./mtgMetaCache.js";
+
+/**
+ * Card-type buckets used when sectionMode === "type".
+ * Priority order: Planeswalker > Artifact > Enchantment > Creature > Instant > Sorcery > Land > Other.
+ * Artifact creatures go into Artifact; enchantment creatures go into Enchantment.
+ */
+export const MTG_TYPE_BUCKETS = [
+  { key: "planeswalker", label: "Planeswalker", code: "PW" },
+  { key: "artifact",     label: "Artifact",     code: "A"  },
+  { key: "enchantment",  label: "Enchantment",  code: "E"  },
+  { key: "creature",     label: "Creature",     code: "CR" },
+  { key: "instant",      label: "Instant",      code: "I"  },
+  { key: "sorcery",      label: "Sorcery",      code: "S"  },
+  { key: "land",         label: "Land",         code: "L"  },
+  { key: "other",        label: "Other",        code: "?"  },
+];
+
+/**
+ * Classifies a card's typeLine into one of the MTG_TYPE_BUCKETS keys.
+ * @param {string} typeLine  e.g. "Legendary Artifact Creature — Dragon"
+ */
+export function classifyMtgType(typeLine) {
+  const t = String(typeLine || "").toLowerCase();
+  if (t.includes("planeswalker")) return "planeswalker";
+  if (t.includes("artifact"))     return "artifact";
+  if (t.includes("enchantment"))  return "enchantment";
+  if (t.includes("creature"))     return "creature";
+  if (t.includes("instant"))      return "instant";
+  if (t.includes("sorcery"))      return "sorcery";
+  if (t.includes("land"))         return "land";
+  return "other";
+}
 
 function roundCents(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
@@ -75,9 +107,17 @@ export function discoverInventoryProductLines(entries, configuredProductLines = 
 }
 
 /**
- * Builds an ordered list (most expensive -> least expensive) for the selected
- * product line. When Magic: The Gathering is selected, splits items into
- * Black, White, Blue, Green, Red, Multi-Color, and Colorless sections.
+ * Builds an ordered list (most expensive → least expensive) for the selected
+ * product line.  For Magic: The Gathering the list can be sectioned by:
+ *   "color"    — Black / White / Blue / Green / Red / Multi-Color / Colorless (default)
+ *   "identity" — by colour identity instead of card colour
+ *   "type"     — Planeswalker / Artifact / Enchantment / Creature / Instant / Sorcery / Land / Other
+ *   "set"      — one section per set, sorted by total section value
+ *
+ * @param {Array}  entries
+ * @param {object} opts
+ * @param {string} [opts.mtgColorMode="color"]   legacy alias; still accepted
+ * @param {string} [opts.mtgSectionMode=null]    overrides mtgColorMode when set
  */
 export function buildProductDisplayList(
   entries,
@@ -89,9 +129,18 @@ export function buildProductDisplayList(
     excludeSealed   = true,
     searchQuery     = "",
     mtgMetaByKey    = null,
-    mtgColorMode    = "color",
+    mtgColorMode    = "color",   // legacy – still works
+    mtgSectionMode  = null,      // new: "color" | "identity" | "type" | "set"
+    edhrecData      = null,      // Map<name, {rank, inclusion}> from edhrecApi; null = no filter
+    edhrecStapleNames = null,    // legacy alias kept for compatibility
   } = {}
 ) {
+  // Legacy alias: edhrecStapleNames (old Set) is accepted alongside new edhrecData Map
+  const _edhrecData = edhrecData ?? edhrecStapleNames ?? null;
+  // Resolve the effective section mode; new param wins over legacy
+  const sectionMode  = mtgSectionMode ?? mtgColorMode ?? "color";
+  const isColorBased = sectionMode === "color" || sectionMode === "identity";
+
   const targetPlLow = String(productLineName || "").trim().toLowerCase();
   const isMtg = Number(productLineId) === 1 || targetPlLow.startsWith("magic");
   const minP = Math.max(0, Number(minPrice) || 0);
@@ -127,42 +176,78 @@ export function buildProductDisplayList(
     const number   = e.number || "";
     const skuId    = Number(e.skuId) || 0;
 
-    if (q) {
-      const hay = `${cardName} ${setName} ${setCode} ${number} ${skuId}`.toLowerCase();
-      if (!hay.includes(q)) continue;
+    // Look up MTG metadata early so we can include typeLine in the search hay.
+    // For TCGplayer-only entries (tokens etc.) Scryfall typeLine is absent, but
+    // meta.isLand is still set, so synthesise a minimal stand-in.
+    const meta     = isMtg ? lookupMtgMeta(mtgMetaByKey, { cardName, tcgplayerId: e.tcgplayerId }) : null;
+    const typeLine = meta?.typeLine || (meta?.isLand ? "Land" : "");
+
+    // ── EDHREC staples filter ──────────────────────────────────────────────
+    // Accepts either the new Map<name,{rank,inclusion}> or the old Set<name>.
+    if (_edhrecData != null && _edhrecData.size > 0) {
+      if (!_edhrecData.has(cardName.trim().toLowerCase())) continue;
     }
 
-    const meta = isMtg ? lookupMtgMeta(mtgMetaByKey, { cardName, tcgplayerId: e.tcgplayerId }) : null;
-    const colorBucket = isMtg ? classifyMtgColor(meta, { mode: mtgColorMode }) : "";
+    // ── Text search ───────────────────────────────────────────────────────
+    if (q) {
+      // Prefix syntax: "type:dragon" searches only the type line;
+      // plain text searches name + set + type line + number + SKU.
+      let match;
+      if (q.startsWith("type:")) {
+        const typeQ = q.slice(5).trimStart();
+        match = typeQ === "" || typeLine.toLowerCase().includes(typeQ);
+      } else {
+        const hay = `${cardName} ${setName} ${setCode} ${number} ${skuId} ${typeLine}`.toLowerCase();
+        match = hay.includes(q);
+      }
+      if (!match) continue;
+    }
+
+    const colorBucket  = isMtg ? classifyMtgColor(meta, { mode: isColorBased ? sectionMode : "color" }) : "";
+    const edhrecEntry  = (_edhrecData instanceof Map) ? (_edhrecData.get(cardName.trim().toLowerCase()) ?? null) : null;
 
     items.push({
       skuId,
       cardName,
-      rawProductName: e.rawProductName || cardName,
-      productLine:    plName,
+      rawProductName:  e.rawProductName || cardName,
+      productLine:     plName,
       setName,
       setCode,
       number,
-      condition:      cond,
-      foilType:       e.foilType || "Normal",
+      condition:       cond,
+      foilType:        e.foilType || "Normal",
       qty,
       listedPrice,
       marketPrice,
       displayPrice,
       colorBucket,
-      typeLine:       meta?.typeLine || "",
-      img:            e.img || "",
-      tcgplayerId:    e.tcgplayerId || 0,
+      typeLine,
+      img:             e.img || "",
+      tcgplayerId:     e.tcgplayerId || 0,
+      edhrecRank:      edhrecEntry?.rank      ?? null,
+      edhrecInclusion: edhrecEntry?.inclusion ?? null,
     });
   }
 
-  items.sort((a, b) => {
-    if (b.displayPrice !== a.displayPrice) return b.displayPrice - a.displayPrice;
-    if (b.marketPrice !== a.marketPrice)   return b.marketPrice - a.marketPrice;
-    const nameCmp = a.cardName.localeCompare(b.cardName);
-    if (nameCmp !== 0) return nameCmp;
-    return a.skuId - b.skuId;
-  });
+  if (sortBy === "popularity" && (_edhrecData instanceof Map) && _edhrecData.size > 0) {
+    // Sort by EDHREC rank ascending (rank 1 = most popular).
+    // Items not in the staples list (rank null) fall to the end, broken by price.
+    items.sort((a, b) => {
+      const ar = a.edhrecRank ?? 999999;
+      const br = b.edhrecRank ?? 999999;
+      if (ar !== br) return ar - br;
+      if (b.displayPrice !== a.displayPrice) return b.displayPrice - a.displayPrice;
+      return a.cardName.localeCompare(b.cardName);
+    });
+  } else {
+    items.sort((a, b) => {
+      if (b.displayPrice !== a.displayPrice) return b.displayPrice - a.displayPrice;
+      if (b.marketPrice !== a.marketPrice)   return b.marketPrice - a.marketPrice;
+      const nameCmp = a.cardName.localeCompare(b.cardName);
+      if (nameCmp !== 0) return nameCmp;
+      return a.skuId - b.skuId;
+    });
+  }
 
   const totalQty   = items.reduce((s, it) => s + it.qty, 0);
   const totalValue = roundCents(items.reduce((s, it) => s + it.displayPrice * it.qty, 0));
@@ -171,6 +256,7 @@ export function buildProductDisplayList(
   if (!isMtg) {
     return {
       isMtg: false,
+      sectionMode: null,
       items,
       sections: [],
       summary: {
@@ -181,14 +267,6 @@ export function buildProductDisplayList(
         unclassifiedCount: 0,
       },
     };
-  }
-
-  const bucketItems = new Map(MTG_COLOR_BUCKETS.map(b => [b.key, []]));
-  const unclassifiedItems = [];
-
-  for (const it of items) {
-    if (bucketItems.has(it.colorBucket)) bucketItems.get(it.colorBucket).push(it);
-    else unclassifiedItems.push(it);
   }
 
   const makeSection = (key, label, code, list) => ({
@@ -202,6 +280,67 @@ export function buildProductDisplayList(
     topPrice:   list.length ? list[0].displayPrice : 0,
   });
 
+  // ── None mode — single flat list, no bucketing ────────────────────────────
+  if (sectionMode === "none") {
+    return {
+      isMtg: true,
+      sectionMode: "none",
+      items,
+      sections: [ makeSection("all", "All Cards", "", items) ],
+      summary: { skuCount: items.length, totalQty, totalValue, topPrice, unclassifiedCount: 0 },
+    };
+  }
+
+  // ── Type mode ──────────────────────────────────────────────────────────────
+  if (sectionMode === "type") {
+    const bucketItems = new Map(MTG_TYPE_BUCKETS.map(b => [b.key, []]));
+    for (const it of items) {
+      const tk = classifyMtgType(it.typeLine);
+      (bucketItems.get(tk) ?? bucketItems.get("other")).push(it);
+    }
+    const sections = MTG_TYPE_BUCKETS
+      .map(b => makeSection(b.key, b.label, b.code, bucketItems.get(b.key) || []))
+      .filter(s => s.skuCount > 0);   // hide empty type buckets
+    return {
+      isMtg: true,
+      sectionMode: "type",
+      items,
+      sections,
+      summary: { skuCount: items.length, totalQty, totalValue, topPrice, unclassifiedCount: 0 },
+    };
+  }
+
+  // ── Set mode ───────────────────────────────────────────────────────────────
+  if (sectionMode === "set") {
+    const setMap = new Map();
+    for (const it of items) {
+      const key = it.setName || "Unknown Set";
+      if (!setMap.has(key)) setMap.set(key, []);
+      setMap.get(key).push(it);
+    }
+    const sections = [...setMap.entries()]
+      .map(([setLabel, list]) =>
+        makeSection(`set:${setLabel}`, setLabel, list[0]?.setCode || "", list)
+      )
+      .sort((a, b) => b.totalValue - a.totalValue || a.label.localeCompare(b.label));
+    return {
+      isMtg: true,
+      sectionMode: "set",
+      items,
+      sections,
+      summary: { skuCount: items.length, totalQty, totalValue, topPrice, unclassifiedCount: 0 },
+    };
+  }
+
+  // ── Colour mode (default) ──────────────────────────────────────────────────
+  const bucketItems = new Map(MTG_COLOR_BUCKETS.map(b => [b.key, []]));
+  const unclassifiedItems = [];
+
+  for (const it of items) {
+    if (bucketItems.has(it.colorBucket)) bucketItems.get(it.colorBucket).push(it);
+    else unclassifiedItems.push(it);
+  }
+
   const sections = MTG_COLOR_BUCKETS.map(b =>
     makeSection(b.key, b.label, b.code, bucketItems.get(b.key) || [])
   );
@@ -212,6 +351,7 @@ export function buildProductDisplayList(
 
   return {
     isMtg: true,
+    sectionMode: sectionMode === "identity" ? "identity" : "color",
     items,
     sections,
     summary: {
@@ -229,8 +369,13 @@ export function buildProductDisplayList(
  */
 export function buildDisplayCsv(result, { colorFilter = "all" } = {}) {
   const isMtg = Boolean(result?.isMtg);
+  // Label the section column according to the mode used to build this result
+  const sectionColLabel =
+    result?.sectionMode === "type" ? "Type"
+    : result?.sectionMode === "set"  ? "Set"
+    : "Color";
   const headers = isMtg
-    ? ["Rank", "Color", "Product Line", "Card Name", "Set", "Set Code", "Number", "Condition", "Printing", "Qty", "Listed Price", "Market Price", "SKU"]
+    ? ["Rank", sectionColLabel, "Product Line", "Card Name", "Set", "Set Code", "Number", "Condition", "Printing", "Qty", "Listed Price", "Market Price", "SKU"]
     : ["Rank", "Product Line", "Card Name", "Set", "Set Code", "Number", "Condition", "Printing", "Qty", "Listed Price", "Market Price", "SKU"];
 
   const lines = [headers.map(escapeCsvCell).join(",")];

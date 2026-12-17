@@ -854,6 +854,17 @@ pre.csv-preview {
 .display-color-pill--dragon .display-color-dot     { background: #d97706; }
 .display-color-pill--fairy .display-color-dot      { background: #ec4899; }
 
+/* Theme-mode pill dot accents */
+.display-color-pill--type-planeswalker .display-color-dot { background: #f59e0b; }
+.display-color-pill--type-artifact     .display-color-dot { background: #94a3b8; }
+.display-color-pill--type-enchantment  .display-color-dot { background: #22d3ee; }
+.display-color-pill--type-creature     .display-color-dot { background: #22c55e; }
+.display-color-pill--type-instant      .display-color-dot { background: #3b82f6; }
+.display-color-pill--type-sorcery      .display-color-dot { background: #a855f7; }
+.display-color-pill--type-land         .display-color-dot { background: #92754f; }
+.display-color-pill--type-other        .display-color-dot { background: #64748b; }
+.display-color-pill--type-set          .display-color-dot { background: #0ea5e9; }
+
 .orders-color-chip {
   display: inline-flex;
   align-items: center;
@@ -928,7 +939,18 @@ pre.csv-preview {
 .display-color-section--green > summary      { border-left-color: #22c55e; }
 .display-color-section--red > summary        { border-left-color: #ef4444; }
 .display-color-section--multicolor > summary { border-left-color: #eab308; }
-.display-color-section--colorless > summary  { border-left-color: #94a3b8; }
+.display-color-section--colorless   > summary { border-left-color: #94a3b8; }
+/* Type-mode section accents */
+.display-color-section--planeswalker > summary { border-left-color: #f59e0b; }
+.display-color-section--artifact     > summary { border-left-color: #94a3b8; }
+.display-color-section--enchantment  > summary { border-left-color: #22d3ee; }
+.display-color-section--creature     > summary { border-left-color: #22c55e; }
+.display-color-section--instant      > summary { border-left-color: #3b82f6; }
+.display-color-section--sorcery      > summary { border-left-color: #a855f7; }
+.display-color-section--land         > summary { border-left-color: #92754f; }
+.display-color-section--other        > summary { border-left-color: #64748b; }
+/* Set-mode section accent (all sets share one accent colour) */
+.display-color-section--set          > summary { border-left-color: #0ea5e9; }
 .display-section-body { padding: 0; overflow-x: auto; }
 .display-thumb {
   width: 28px;
@@ -949,6 +971,18 @@ pre.csv-preview {
 }
 .display-card-link:hover { color: var(--accent); text-decoration: underline; }
 .display-link-arrow { font-size: 11px; color: var(--accent); opacity: 0.8; }
+.edhrec-pct-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+  margin-left: 4px;
+  vertical-align: middle;
+  letter-spacing: 0.03em;
+}
 
 #displays-print-root { display: none; }
 #orders-print-root   { display: none; }

@@ -282,6 +282,7 @@ export async function deleteScanBatch(batchId) {
   return qlFetch(`/batch/${batchId}`, { method: "DELETE" });
 }
 
+
 /* ═══════════════════════════════════════════════════════════════════
    PER-SKU MARKET PRICING & PRODUCT DETAILS
    ═══════════════════════════════════════════════════════════════════ */

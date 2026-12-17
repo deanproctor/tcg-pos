@@ -6,6 +6,7 @@ import { toPosFoilType } from "../api/httpHelpers.js";
 import {
   createScanBatch, getUploadUrls, uploadFileToS3,
   getBatchStatus, getMatchedBatchItems, getUnidentifiedBatchItems,
+  deleteScanBatch,
 } from "../api/qlApi.js";
 import {
   app, state, el, hooks, MAX_QUEUE, PRODUCT_LINE_CONFIGS,
@@ -200,7 +201,10 @@ export async function sendBatchToRocaVision() {
         options: scanBatchOpt,
         name: "POS Scan",
       });
-      app.pendingBatchIds.push(batch.id);
+      // externalId is the UUID used by DELETE /batch/:id; batch.id is the
+      // numeric ID used by every other endpoint (status, search, upload).
+      const batchDeleteId = batch.externalId ?? batch.id;
+      app.pendingBatchIds.push(batchDeleteId);
       el.scannerStatus.textContent = `Batch ${batch.id} created. Uploading frames to S3…`;
 
       const realFiles = frames.map(f => f.file || new File(
@@ -246,6 +250,8 @@ export async function sendBatchToRocaVision() {
         getMatchedBatchItems(batch.id, { pageSize: 100 }),
         getUnidentifiedBatchItems(batch.id),
       ]);
+      // Delete the scan batch now that we have the results — fire-and-forget.
+      deleteScanBatch(batchDeleteId).catch(() => {});
       const matched      = matchedResp.results      || [];
       const unidentified = unidentifiedResp.results || [];
 

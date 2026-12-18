@@ -46,10 +46,6 @@ export function initCustomersModal() {
 
   $cm("cm-new-customer-btn")?.addEventListener("click", _openNewForm);
 
-  // Edit form
-  $cm("cm-edit-save-btn")?.addEventListener("click", _saveEdit);
-  $cm("cm-edit-cancel-btn")?.addEventListener("click", () => _closeEditForm());
-
   // New customer form
   $cm("cm-new-save-btn")?.addEventListener("click", _saveNew);
   $cm("cm-new-cancel-btn")?.addEventListener("click", () => _closeNewForm());
@@ -62,16 +58,28 @@ export function initCustomersModal() {
     _renderList();
   });
 
-  // Delegate Edit, Store Credit, Disable, and Enable button clicks in the table body
-  $cm("cm-tbody")?.addEventListener("click", e => {
+  // Delegate inline row actions
+  const tbody = $cm("cm-tbody");
+  tbody?.addEventListener("click", e => {
     const editBtn    = e.target.closest("[data-cm-edit]");
+    const saveBtn    = e.target.closest("[data-cm-save]");
+    const cancelBtn  = e.target.closest("[data-cm-cancel]");
     const creditBtn  = e.target.closest("[data-cm-credit]");
     const disableBtn = e.target.closest("[data-cm-disable]");
     const enableBtn  = e.target.closest("[data-cm-enable]");
     if (editBtn)         _openEditForm(editBtn.dataset.cmEdit);
+    else if (saveBtn)    _saveEdit();
+    else if (cancelBtn)  _closeEditForm();
     else if (creditBtn)  _openCreditForCustomer(creditBtn.dataset.cmCredit);
     else if (disableBtn) _toggleDisabled(disableBtn.dataset.cmDisable, true);
     else if (enableBtn)  _toggleDisabled(enableBtn.dataset.cmEnable, false);
+  });
+
+  // Keyboard shortcuts inside the editing row
+  tbody?.addEventListener("keydown", e => {
+    if (!_editingId) return;
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); _saveEdit(); }
+    if (e.key === "Escape")               { e.preventDefault(); _closeEditForm(); }
   });
 }
 
@@ -168,24 +176,44 @@ function _renderList() {
     const { balance } = _ledger
       ? computeCustomerBalance(_ledger, c.name, c.phone, c.id)
       : { balance: 0 };
-    const balClass  = balance > 0.001 ? " cm-balance--pos" : "";
-    const isEditing = _editingId === c.id;
-    const notesText = c.notes ? esc(c.notes.length > 50 ? c.notes.slice(0, 50) + "…" : c.notes) : `<span class="cm-muted">—</span>`;
+    const balClass    = balance > 0.001 ? " cm-balance--pos" : "";
+    const isEditing   = _editingId === c.id;
     const disabledRow = c.disabled ? " cm-row--disabled" : "";
+
+    if (isEditing) {
+      return `
+<tr class="cm-row cm-row--editing" data-cid="${esc(c.id)}">
+  <td class="cm-td-name"><input type="text"  class="cm-inline-input cm-inline-name"  value="${esc(c.name  || "")}" placeholder="Full name" /></td>
+  <td class="cm-td-phone"><input type="tel"   class="cm-inline-input cm-inline-phone" value="${esc(c.phone || "")}" placeholder="Phone" /></td>
+  <td class="cm-td-email"><input type="email" class="cm-inline-input cm-inline-email" value="${esc(c.email || "")}" placeholder="Email" /></td>
+  <td class="cm-td-notes"><input type="text"  class="cm-inline-input cm-inline-notes" value="${esc(c.notes || "")}" placeholder="Notes" /></td>
+  <td class="cm-td-balance${balClass}">${_ledger ? fmt(Math.max(0, balance)) : `<span class="cm-muted">—</span>`}</td>
+  <td class="cm-td-actions">
+    <div class="cm-actions-wrap">
+      <button type="button" class="btn-sm btn-primary cm-btn-save" data-cm-save="${esc(c.id)}">Save</button>
+      <button type="button" class="btn-sm cm-btn-cancel" data-cm-cancel="${esc(c.id)}">Cancel</button>
+    </div>
+  </td>
+</tr>`;
+    }
+
+    const notesText = c.notes ? esc(c.notes.length > 50 ? c.notes.slice(0, 50) + "…" : c.notes) : `<span class="cm-muted">—</span>`;
     return `
-<tr class="cm-row${isEditing ? " cm-row--editing" : ""}${disabledRow}" data-cid="${esc(c.id)}">
+<tr class="cm-row${disabledRow}" data-cid="${esc(c.id)}">
   <td class="cm-td-name">${esc(c.name || "(no name)")}${c.disabled ? ` <span class="cm-disabled-badge">disabled</span>` : ""}</td>
   <td class="cm-td-phone">${c.phone ? esc(c.phone) : `<span class="cm-muted">—</span>`}</td>
   <td class="cm-td-email">${c.email ? esc(c.email) : `<span class="cm-muted">—</span>`}</td>
   <td class="cm-td-notes">${notesText}</td>
   <td class="cm-td-balance${balClass}">${_ledger ? fmt(Math.max(0, balance)) : `<span class="cm-muted">—</span>`}</td>
   <td class="cm-td-actions">
-    <button type="button" class="btn-sm cm-btn-action" data-cm-edit="${esc(c.id)}" title="Edit customer profile">Edit</button>
-    ${c.disabled
-      ? `<button type="button" class="btn-sm cm-btn-enable"  data-cm-enable="${esc(c.id)}"  title="Re-enable this customer">Enable</button>`
-      : `<button type="button" class="btn-sm cm-btn-credit"  data-cm-credit="${esc(c.id)}"  title="Open Store Credit for this customer">Store Credit</button>
-         <button type="button" class="btn-sm cm-btn-disable" data-cm-disable="${esc(c.id)}" title="Disable this customer">Disable</button>`
-    }
+    <div class="cm-actions-wrap">
+      <button type="button" class="btn-sm cm-btn-action" data-cm-edit="${esc(c.id)}" title="Edit customer profile">Edit</button>
+      ${c.disabled
+        ? `<button type="button" class="btn-sm cm-btn-enable"  data-cm-enable="${esc(c.id)}"  title="Re-enable this customer">Enable</button>`
+        : `<button type="button" class="btn-sm cm-btn-credit"  data-cm-credit="${esc(c.id)}"  title="Open Store Credit for this customer">Store Credit</button>
+           <button type="button" class="btn-sm cm-btn-disable" data-cm-disable="${esc(c.id)}" title="Disable this customer">Disable</button>`
+      }
+    </div>
   </td>
 </tr>`;
   }).join("");
@@ -194,52 +222,42 @@ function _renderList() {
 /* ── Edit form ───────────────────────────────────────────────────────── */
 
 function _openEditForm(id) {
-  const c = _customersData?.customers.find(c => c.id === id);
-  if (!c) return;
-
-  _editingId = id;
+  if (!_customersData?.customers.find(c => c.id === id)) return;
+  _editingId   = id;
   _newFormOpen = false;
-  $cm("cm-new-form-section").style.display  = "none";
-
-  $cm("cm-edit-name").value  = c.name  || "";
-  $cm("cm-edit-phone").value = c.phone || "";
-  $cm("cm-edit-email").value = c.email || "";
-  $cm("cm-edit-notes").value = c.notes || "";
-  $cm("cm-edit-form-section").style.display = "";
+  $cm("cm-new-form-section").style.display = "none";
   _setStatus("", "");
   _renderList();
-
-  // Scroll row into view, then focus the first field
   setTimeout(() => {
-    document.querySelector(`[data-cid="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
-    $cm("cm-edit-form-section")?.scrollIntoView({ block: "nearest" });
-    $cm("cm-edit-name")?.focus();
+    const tr = $cm("cm-tbody")?.querySelector(`[data-cid="${CSS.escape(id)}"]`);
+    tr?.scrollIntoView({ block: "nearest" });
+    tr?.querySelector(".cm-inline-name")?.focus();
   }, 30);
 }
 
 function _closeEditForm(restoreFocus = true) {
   if (!_editingId) return;
   _editingId = null;
-  $cm("cm-edit-form-section").style.display = "none";
   _renderList();
   if (restoreFocus) $cm("cm-search")?.focus();
 }
 
 async function _saveEdit() {
   if (!_editingId) return;
-  const id    = _editingId;
-  const name  = ($cm("cm-edit-name")?.value  || "").trim();
-  const phone = ($cm("cm-edit-phone")?.value || "").trim();
-  const email = ($cm("cm-edit-email")?.value || "").trim();
-  const notes = ($cm("cm-edit-notes")?.value || "").trim();
+  const id = _editingId;
+  const tr = $cm("cm-tbody")?.querySelector(`[data-cid="${CSS.escape(id)}"]`);
+  const name  = (tr?.querySelector(".cm-inline-name")?.value  || "").trim();
+  const phone = (tr?.querySelector(".cm-inline-phone")?.value || "").trim();
+  const email = (tr?.querySelector(".cm-inline-email")?.value || "").trim();
+  const notes = (tr?.querySelector(".cm-inline-notes")?.value || "").trim();
 
   if (!name && !phone) {
     _setStatus("Please enter at least a name or phone number.", "warn");
     return;
   }
 
-  const btn = $cm("cm-edit-save-btn");
-  if (btn) btn.disabled = true;
+  const saveBtn = tr?.querySelector(".cm-btn-save");
+  if (saveBtn) saveBtn.disabled = true;
   _setStatus("Saving…", "");
 
   try {
@@ -247,20 +265,16 @@ async function _saveEdit() {
     if (!rowIndex) throw new Error("Row not found — please Refresh and try again.");
     await updateCustomerInSheet(id, { name, phone, email, notes }, rowIndex);
 
-    // Update in-memory record
     const c = _customersData.customers.find(c => c.id === id);
     if (c) Object.assign(c, { name, phone, email, notes });
 
-    // Bust the Store Credit modal's caches so it re-reads the updated profile
     invalidateStoreCreditCaches();
-
     showToast(`Customer "${name || phone}" updated.`, { variant: "success", durationMs: 2500 });
     _setStatus("", "");
     _closeEditForm(true);
   } catch (err) {
+    if (saveBtn) saveBtn.disabled = false;
     _setStatus(`Save failed: ${err.message}`, "err");
-  } finally {
-    if (btn) btn.disabled = false;
   }
 }
 
@@ -338,7 +352,7 @@ function _openCreditForCustomer(id) {
     : { balance: 0, entries: [] };
 
   closeCustomersModal();
-  openStoreCreditForCustomer({ ...c, balance, entries });
+  openStoreCreditForCustomer({ ...c, balance, entries }, { onClose: openCustomersModal });
 }
 
 /* ── Disable / Enable customer ───────────────────────────────────────── */

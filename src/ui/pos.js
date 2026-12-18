@@ -609,7 +609,7 @@ initVerifyModal();
 initCheckoutEvents();
 initHistoryModal(
   trapFocus,
-  () => app.settingsCfg.posHistPageSize || 10,
+  () => app.settingsCfg.posHistPageSize || 15, // fallback matches SETTINGS_DEFAULTS
   connected => {
     if (connected) markSheetsConnected();
     else markSheetsDisconnected("Google Sheets authorization required.");

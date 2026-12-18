@@ -21,6 +21,8 @@ let _currentCustomer = null; // null | { id, name, phone, email, notes, balance,
 /** The customer the create/edit form was opened for.  null = creating new. */
 let _formTarget      = null; // null | customer object
 let _trapCleanup     = null;
+/** Optional callback to run once when the modal next closes (used for back-navigation). */
+let _onCloseCallback = null;
 
 /** Ledger rows — refreshed on every doLookup() and modal open. */
 let _ledgerCache   = null;
@@ -121,7 +123,9 @@ export function openStoreCreditModal() {
 export function closeStoreCreditModal() {
   $sc("store-credit-modal")?.classList.remove("open");
   if (_trapCleanup) { _trapCleanup(); _trapCleanup = null; }
-  el.storeCreditBtn?.focus();
+  const cb = _onCloseCallback;
+  _onCloseCallback = null;
+  if (cb) { cb(); } else { el.storeCreditBtn?.focus(); }
 }
 
 /**
@@ -129,9 +133,10 @@ export function closeStoreCreditModal() {
  * Pass the full customer (with balance & entries already computed) to skip
  * the network lookup that openStoreCreditModal() normally performs.
  */
-export function openStoreCreditForCustomer({ id, name, phone, email = "", notes = "", balance = 0, entries = [] }) {
+export function openStoreCreditForCustomer({ id, name, phone, email = "", notes = "", balance = 0, entries = [] }, { onClose = null } = {}) {
   _currentCustomer = { id, name, phone, email, notes, balance, entries };
   app.storeCreditCustomer = { id, name, phone };
+  _onCloseCallback = onClose;
   openStoreCreditModal();
 }
 

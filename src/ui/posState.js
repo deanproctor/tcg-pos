@@ -173,7 +173,7 @@ export const SETTINGS_DEFAULTS = {
   posDefaultFoil:          { "0": "", "1": "", "3": "", "4": "", "89": "" },
   posDefaultPL:            0,
   posScanPL:               1,
-  posHistPageSize:         10,
+  posHistPageSize:         15,
   posSellerKey:                 "",
   posRepriceCost:               0.55,
   posRepriceProfit:             0.40,

@@ -3,7 +3,7 @@
  *
  * Shows in-stock cards ordered most expensive to least expensive for each
  * product line, with Magic: The Gathering separated into sections that can be
- * filtered by colour, card type, or set depending on the chosen section mode.
+ * filtered by color, card type, or set depending on the chosen section mode.
  */
 import { placeholderSvgDataUri } from "../api/httpHelpers.js";
 import { getUniqueInventoryEntries } from "../api/pricingApi.js";
@@ -138,7 +138,7 @@ function renderColorPills(result) {
       </button>`);
   }
   el.displaysColorPills.setAttribute("aria-label",
-    mode === "type" ? "Card type filter" : mode === "set" ? "Set filter" : "Magic colour filter");
+    mode === "type" ? "Card type filter" : mode === "set" ? "Set filter" : "Magic color filter");
   el.displaysColorPills.innerHTML = pills.join("");
 }
 
@@ -334,7 +334,7 @@ function renderDisplaysBody() {
   if (!result.isMtg) {
     el.displaysContent.innerHTML = `
       <div class="display-section-body" style="border:1px solid var(--border);border-radius:8px;background:var(--panel)">
-        ${renderDisplayTable(result.items, `pl:${pl.key}`, 150)}
+        ${renderDisplayTable(result.items, `pl:${pl.key}`, 30)}
       </div>`;
     return;
   }
@@ -343,7 +343,7 @@ function renderDisplaysBody() {
     ? result.sections
     : result.sections.filter(s => s.key === _colorFilter);
 
-  const rowLimit = _colorFilter === "all" ? 50 : 150;
+  const rowLimit = 30;
   el.displaysContent.innerHTML = sectionsToRender.map(sec => {
     const isOpen = _colorFilter !== "all" || sec.skuCount > 0;
     return `
@@ -473,6 +473,7 @@ function buildPrintHtml(result, plLabel) {
       </tbody>
     </table>`;
 
+  const PRINT_LIMIT = 30;
   let bodyHtml = "";
   if (result.isMtg) {
     const sections = result.sections.filter(s =>
@@ -481,10 +482,10 @@ function buildPrintHtml(result, plLabel) {
     bodyHtml = sections.map(sec => `
       <div class="print-section">
         <h3>${esc(sec.label)} — ${sec.skuCount} SKUs (${sec.totalQty} cards · ${fmt(sec.totalValue)})</h3>
-        ${makeTable(sec.items)}
+        ${makeTable(sec.items.slice(0, PRINT_LIMIT))}
       </div>`).join("");
   } else {
-    bodyHtml = `<div class="print-section">${makeTable(result.items)}</div>`;
+    bodyHtml = `<div class="print-section">${makeTable(result.items.slice(0, PRINT_LIMIT))}</div>`;
   }
 
   return `
@@ -669,6 +670,8 @@ export function initDisplaysUI() {
 
   el.displaysPrintBtn?.addEventListener("click", () => {
     if (!_lastResult?.items?.length || !el.displaysPrintRoot) return;
+    if (el.ordersPrintRoot) el.ordersPrintRoot.innerHTML = "";
+    if (el.prunePrintRoot)  el.prunePrintRoot.innerHTML  = "";
     const pl = getSelectedProductLineObj();
     el.displaysPrintRoot.innerHTML = buildPrintHtml(_lastResult, pl.label);
     window.print();

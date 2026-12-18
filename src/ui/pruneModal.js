@@ -150,22 +150,20 @@ function renderTable(list) {
     : "";
 
   return `
-    <div style="max-height:48vh;overflow-y:auto">
-      <table class="pc-table">
-        <thead>
-          <tr>
-            <th style="width:38px"></th>
-            <th>Card</th>
-            <th>#</th>
-            <th style="text-align:right">Market</th>
-            <th>Cond / Print</th>
-            <th style="text-align:right">Listed</th>
-            <th style="text-align:right;width:36px">Qty</th>
-          </tr>
-        </thead>
-        <tbody>${rows}${overflow}</tbody>
-      </table>
-    </div>`;
+    <table class="pc-table">
+      <thead>
+        <tr>
+          <th style="width:38px"></th>
+          <th>Card</th>
+          <th>#</th>
+          <th style="text-align:right">Market</th>
+          <th>Cond / Print</th>
+          <th style="text-align:right">Listed</th>
+          <th style="text-align:right;width:36px">Qty</th>
+        </tr>
+      </thead>
+      <tbody>${rows}${overflow}</tbody>
+    </table>`;
 }
 
 // ── Print pull sheet ──────────────────────────────────────────────────────────
@@ -255,6 +253,8 @@ function buildPrunePrintHtml() {
 
 function printPrune() {
   if (!el.prunePrintRoot || !_matches.length) return;
+  if (el.ordersPrintRoot)   el.ordersPrintRoot.innerHTML   = "";
+  if (el.displaysPrintRoot) el.displaysPrintRoot.innerHTML = "";
   el.prunePrintRoot.innerHTML = buildPrunePrintHtml();
   const imgs = [...el.prunePrintRoot.querySelectorAll("img")];
   const ready = imgs.length

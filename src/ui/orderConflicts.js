@@ -931,6 +931,8 @@ function buildOrdersPrintHtml() {
 
 function printOrdersModal() {
   if (!el.ordersPrintRoot) return;
+  if (el.prunePrintRoot)    el.prunePrintRoot.innerHTML    = "";
+  if (el.displaysPrintRoot) el.displaysPrintRoot.innerHTML = "";
   el.ordersPrintRoot.innerHTML = buildOrdersPrintHtml();
   // Wait for all card thumbnails to load (or fail) before opening the print
   // dialog — Chrome opens it synchronously, so images not yet decoded show blank.

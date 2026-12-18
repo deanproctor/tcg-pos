@@ -433,7 +433,7 @@
 
 <!-- ── Sale Confirm Modal ──────────────────────────────────────────── -->
 <div id="confirm-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
-  <div class="modal" style="max-width:440px">
+  <div class="modal">
     <div class="modal-header">
       <strong id="confirm-modal-title">Confirm Sale</strong>
     </div>
@@ -448,7 +448,7 @@
 
 <!-- ── Sales History Modal ────────────────────────────────────────── -->
 <div id="history-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="history-modal-title">
-  <div class="modal" style="max-width:920px">
+  <div class="modal">
     <div class="modal-header">
       <div class="tool-title-group">
         <strong id="history-modal-title">Sales History</strong>
@@ -486,7 +486,7 @@
 
 <!-- ── Quick Price-Check Modal (Alt+P) ───────────────────────────── -->
 <div id="price-check-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="price-check-title">
-  <div class="modal" style="max-width:960px">
+  <div class="modal">
     <div class="modal-header">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <strong id="price-check-title">Quick Price Check</strong>
@@ -536,7 +536,7 @@
 
 <!-- ── Edit Inventory Modal ─────────────────────────────────────── -->
 <div id="stock-adjust-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stock-adjust-title">
-  <div class="modal" style="max-width:540px">
+  <div class="modal">
     <div class="modal-header">
       <div class="tool-title-group">
         <strong id="stock-adjust-title">Edit Inventory</strong>
@@ -628,7 +628,7 @@
 
 <!-- ── Unshipped Online Orders Modal ─────────────────────────────── -->
 <div id="orders-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="orders-modal-title">
-  <div class="modal" style="max-width:860px">
+  <div class="modal orders-modal-inner">
     <div class="modal-header">
       <div class="tool-title-group">
         <strong id="orders-modal-title">Unshipped Online Orders (Conflict Guard)</strong>
@@ -636,7 +636,7 @@
           <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
         </button>
       </div>
-      <button id="close-orders-btn" class="btn-sm">Close</button>
+      <button id="close-orders-btn" class="btn-sm">Close (Esc)</button>
     </div>
     <div class="modal-body">
       <div class="orders-toolbar">
@@ -650,7 +650,7 @@
         <button type="button" id="orders-print-btn" class="btn-sm" title="Print pull sheet" style="margin-left:auto">🖨 Print</button>
       </div>
       <div id="orders-modal-status" class="status-line">Checking unshipped Seller Portal orders…</div>
-      <div id="orders-modal-list" style="max-height:48vh;overflow-y:auto">
+      <div id="orders-modal-list">
         <div class="history-empty">No unshipped online order items active.</div>
       </div>
     </div>
@@ -784,16 +784,18 @@
           <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
         </button>
       </div>
-      <div class="cm-header-actions">
-        <input id="cm-search" type="search" class="cm-search-input" placeholder="Search by name, phone, or email…" autocomplete="off" />
-        <span id="cm-count" class="cm-count-badge" aria-live="polite"></span>
-        <button id="close-customers-modal-btn" type="button" class="btn-sm">Close (Esc)</button>
-      </div>
+      <button id="close-customers-modal-btn" type="button" class="btn-sm">Close (Esc)</button>
     </div>
     <div class="modal-body cm-modal-body">
 
       <!-- Status / error line -->
       <div id="cm-status" class="cm-status" aria-live="polite"></div>
+
+      <!-- Search toolbar -->
+      <div class="cm-toolbar">
+        <input id="cm-search" type="search" class="cm-search-input" placeholder="Search by name, phone, or email…" autocomplete="off" />
+        <span id="cm-count" class="cm-count-badge" aria-live="polite"></span>
+      </div>
 
       <!-- Customer table -->
       <div class="cm-table-wrap">
@@ -812,27 +814,6 @@
             <tr><td colspan="6" class="cm-empty">Loading…</td></tr>
           </tbody>
         </table>
-      </div>
-
-      <!-- Edit customer form (shown when a row's Edit button is clicked) -->
-      <div id="cm-edit-form-section" class="cm-form-section" style="display:none">
-        <div class="cm-form-section-header">
-          <strong class="cm-form-section-title">Edit Customer</strong>
-        </div>
-        <div class="cm-form-grid">
-          <label for="cm-edit-name">Name</label>
-          <input id="cm-edit-name" type="text" class="sc-input" autocomplete="off" placeholder="Full name" />
-          <label for="cm-edit-phone">Phone</label>
-          <input id="cm-edit-phone" type="tel" class="sc-input" autocomplete="off" placeholder="Phone number" />
-          <label for="cm-edit-email">Email</label>
-          <input id="cm-edit-email" type="email" class="sc-input" autocomplete="off" placeholder="Email address" />
-          <label for="cm-edit-notes">Notes</label>
-          <textarea id="cm-edit-notes" class="sc-input cm-textarea" rows="2" placeholder="Internal notes"></textarea>
-        </div>
-        <div class="cm-form-actions">
-          <button type="button" id="cm-edit-save-btn" class="btn-primary btn-sm">Save Changes</button>
-          <button type="button" id="cm-edit-cancel-btn" class="btn-sm">Cancel</button>
-        </div>
       </div>
 
       <!-- New customer form (shown when New Customer is clicked) -->
@@ -866,7 +847,7 @@
 
 <!-- ── Keyboard Shortcuts Help Modal (?) ─────────────────────────── -->
 <div id="help-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
-  <div class="modal" style="max-width:540px">
+  <div class="modal">
     <div class="modal-header">
       <strong id="help-modal-title">Keyboard Shortcuts &amp; Tips</strong>
       <button id="close-help-btn" class="btn-sm">Close (Esc)</button>
@@ -1000,7 +981,7 @@
 
 <!-- ── Inventory Reprice Preview & Apply Modal ──────────────────── -->
 <div id="reprice-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reprice-modal-title">
-  <div class="modal" style="max-width:1120px">
+  <div class="modal">
     <div class="modal-header">
       <div style="display:flex;align-items:center;gap:10px">
         <strong id="reprice-modal-title">Inventory Repricing</strong>
@@ -1042,7 +1023,7 @@
 
 <!-- ── Confirm & Live Apply Reprice Modal ─────────────────────────── -->
 <div id="reprice-apply-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reprice-apply-title">
-  <div class="modal" style="max-width:520px">
+  <div class="modal">
     <div class="modal-header">
       <strong id="reprice-apply-title">Confirm Live Reprice</strong>
       <button type="button" id="reprice-apply-close-x" class="btn-sm">Close</button>
@@ -1077,7 +1058,7 @@
   </div>
 </div>
 <div id="displays-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="displays-modal-title">
-  <div class="modal" style="max-width:1120px">
+  <div class="modal">
     <div class="modal-header">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <strong id="displays-modal-title">Card Displays</strong>
@@ -1093,14 +1074,14 @@
 
       <!-- Magic-specific sectioning controls -->
       <div id="displays-mtg-bar" class="displays-mtg-bar" style="display:none">
-        <div id="displays-color-pills" class="displays-color-pills" role="tablist" aria-label="Magic colour filter"></div>
+        <div id="displays-color-pills" class="displays-color-pills" role="tablist" aria-label="Magic color filter"></div>
         <div class="displays-mtg-actions">
           <label style="font-size:12px;white-space:nowrap;color:var(--muted)">Section by</label>
           <select id="displays-color-mode" aria-label="Magic section mode" style="width:auto">
             <option value="none">No Sections</option>
-            <optgroup label="By Colour">
-              <option value="color">Card Colour</option>
-              <option value="identity">Colour Identity</option>
+            <optgroup label="By Color">
+              <option value="color" selected>Card Color</option>
+              <option value="identity">Color Identity</option>
             </optgroup>
             <optgroup label="By Theme">
               <option value="type">Card Type</option>
@@ -1158,7 +1139,7 @@
 
 <!-- ── Blocking Connection Gate Modal (shown only when disconnected) ── -->
 <div id="connection-gate-modal" class="modal-backdrop gate-backdrop" role="dialog" aria-modal="true" aria-labelledby="connection-gate-title">
-  <div class="modal" style="max-width:540px">
+  <div class="modal">
     <div class="modal-header">
       <strong id="connection-gate-title">Connection Required Before Using POS</strong>
     </div>
@@ -1574,7 +1555,7 @@
 
 <!-- ── Prune Inventory Modal ─────────────────────────────────────── -->
 <div id="prune-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="prune-modal-title" hidden>
-  <div class="modal" style="max-width:900px">
+  <div class="modal">
     <div class="modal-header">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <strong id="prune-modal-title">Prune Inventory</strong>
@@ -1610,6 +1591,7 @@
           <input type="checkbox" id="prune-no-price-chk" />
           Include cards with no market price data
         </label>
+        <button type="button" id="prune-print-btn" class="btn-sm" title="Print prune list" style="margin-left:auto" disabled>🖨 Print</button>
       </div>
 
       <!-- Summary line -->
@@ -1621,7 +1603,6 @@
     </div>
     <div class="modal-footer">
       <span id="prune-status" style="flex:1;font-size:12px;color:var(--muted)"></span>
-      <button type="button" id="prune-print-btn" class="btn-sm" title="Print prune list" disabled>🖨 Print</button>
       <button type="button" id="prune-export-btn" class="btn-sm" disabled>Download CSV</button>
       <button type="button" id="prune-remove-btn" class="btn-primary btn-sm" style="background:var(--error,#c0392b)" disabled>
         Remove 0 SKUs from inventory

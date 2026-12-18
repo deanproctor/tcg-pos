@@ -646,55 +646,6 @@ export function initSettingsUI() {
     hooks.openRepriceModal?.({ autoRun: true });
   });
 
-  /* ── Price-Spike & Banlist Alert settings ──────────────────────── */
-  function syncAlertInputs() {
-    const c = app.settingsCfg;
-    if (el.settingsAlertMinMarket)    el.settingsAlertMinMarket.value    = Number(c.posAlertMinMarket ?? SETTINGS_DEFAULTS.posAlertMinMarket).toFixed(2);
-    if (el.settingsAlertSpikePct)     el.settingsAlertSpikePct.value     = String(c.posAlertSpikePct ?? SETTINGS_DEFAULTS.posAlertSpikePct);
-    if (el.settingsAlertSpikeDollars) el.settingsAlertSpikeDollars.value = Number(c.posAlertSpikeDollars ?? SETTINGS_DEFAULTS.posAlertSpikeDollars).toFixed(2);
-    if (el.settingsAlertBuyoutRatio)  el.settingsAlertBuyoutRatio.value  = Number(c.posAlertBuyoutRatio ?? SETTINGS_DEFAULTS.posAlertBuyoutRatio).toFixed(2);
-    if (el.settingsAlertSkipSealed)   el.settingsAlertSkipSealed.checked = Boolean(c.posAlertSkipSealed ?? SETTINGS_DEFAULTS.posAlertSkipSealed);
-  }
-  syncAlertInputs();
-
-  const bindAlertNum = (inputEl, key, opts) => {
-    bindNumSetting(inputEl, key, opts);
-    inputEl?.addEventListener("change", () => {
-      hooks.onInventoryLoaded?.({ isCached: true });
-    });
-  };
-
-  bindAlertNum(el.settingsAlertMinMarket,    "posAlertMinMarket",    { min: 0.25, max: 1000, decimals: 2 });
-  bindAlertNum(el.settingsAlertSpikePct,     "posAlertSpikePct",     { min: 5, max: 500, decimals: 0 });
-  bindAlertNum(el.settingsAlertSpikeDollars, "posAlertSpikeDollars", { min: 0.25, max: 500, decimals: 2 });
-  bindAlertNum(el.settingsAlertBuyoutRatio,  "posAlertBuyoutRatio",  { min: 1.1, max: 10, decimals: 2 });
-
-  el.settingsAlertSkipSealed?.addEventListener("change", () => {
-    const v = Boolean(el.settingsAlertSkipSealed.checked);
-    app.settingsCfg.posAlertSkipSealed = v;
-    saveSettings({ posAlertSkipSealed: v });
-    hooks.onInventoryLoaded?.({ isCached: true });
-  });
-
-  el.settingsAlertReset?.addEventListener("click", () => {
-    const patch = {
-      posAlertMinMarket:    SETTINGS_DEFAULTS.posAlertMinMarket,
-      posAlertSpikePct:     SETTINGS_DEFAULTS.posAlertSpikePct,
-      posAlertSpikeDollars: SETTINGS_DEFAULTS.posAlertSpikeDollars,
-      posAlertBuyoutRatio:  SETTINGS_DEFAULTS.posAlertBuyoutRatio,
-      posAlertSkipSealed:   SETTINGS_DEFAULTS.posAlertSkipSealed,
-    };
-    Object.assign(app.settingsCfg, patch);
-    saveSettings(patch);
-    syncAlertInputs();
-    hooks.onInventoryLoaded?.({ isCached: true });
-  });
-
-  el.settingsAlertOpenBtn?.addEventListener("click", () => {
-    closeSettings();
-    hooks.openAlertsModal?.();
-  });
-
   /* ── Shopify settings ──────────────────────────────────────────── */
   initShopifySettingsUI(cfg);
 }

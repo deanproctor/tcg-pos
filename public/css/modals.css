@@ -618,7 +618,20 @@ pre.csv-preview {
   font-size: 12px;
 }
 .orders-pulled-count { font-size: 12px; color: var(--muted); font-weight: 600; }
-.orders-row--pulled td { opacity: 0.48; text-decoration: line-through; }
+.orders-modal-order-hdr td {
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--panel-alt);
+  border-top: 2px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  letter-spacing: .03em;
+  text-transform: uppercase;
+}
+.orders-modal-order-hdr:first-child td { border-top: none; }
+.orders-row--multi td { background: rgba(251, 191, 36, 0.07); }
+[data-theme="light"] .orders-row--multi td { background: rgba(251, 191, 36, 0.12); }
 .orders-card-link,
 .orders-card-link:visited { color: inherit; text-decoration: none; }
 .orders-card-link:hover   { text-decoration: underline; }
@@ -677,94 +690,6 @@ pre.csv-preview {
 }
 
 /* ── Price-Spike & Banlist Alerts Modal ── */
-#alerts-modal .modal-body { overflow: hidden; }
-.alerts-panel { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
-.alerts-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }
-.alerts-toolbar input[type="text"],
-.alerts-toolbar select,
-.alerts-watchlist-form input[type="text"],
-.alerts-watchlist-form select {
-  height: 33px;
-  padding: 0 9px;
-  border-radius: 7px;
-  border: 1px solid var(--border);
-  background-color: var(--panel-alt);
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-}
-.alerts-toolbar select,
-.alerts-watchlist-form select {
-  padding-right: 26px;
-}
-.alerts-check-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.alerts-watchlist-form {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-  padding: 8px 10px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
-  background: var(--panel-alt);
-}
-.alerts-watchlist-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0; }
-.alert-watch-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: 11px;
-  border: 1px solid var(--border);
-  background: var(--panel-alt);
-  color: var(--text);
-}
-.alert-watch-chip button {
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  padding: 0 2px;
-  font-size: 13px;
-  line-height: 1;
-}
-.alert-watch-chip button:hover { color: var(--red); background: transparent; }
-
-.alert-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 700;
-  border: 1px solid var(--border);
-  white-space: nowrap;
-}
-.alert-badge--critical { background: rgba(239, 68, 68, 0.18); color: #fca5a5; border-color: rgba(239, 68, 68, 0.5); }
-.alert-badge--high     { background: rgba(245, 158, 11, 0.18); color: #fcd34d; border-color: rgba(245, 158, 11, 0.45); }
-.alert-badge--buyout   { background: rgba(168, 85, 247, 0.18); color: #d8b4fe; border-color: rgba(168, 85, 247, 0.45); }
-.alert-badge--spike    { background: rgba(59, 130, 246, 0.16); color: #93c5fd; border-color: rgba(59, 130, 246, 0.42); }
-.alert-badge--banned   { background: rgba(239, 68, 68, 0.18); color: #fca5a5; border-color: rgba(239, 68, 68, 0.48); }
-.alert-badge--unbanned { background: rgba(34, 197, 94, 0.16); color: #86efac; border-color: rgba(34, 197, 94, 0.42); }
-.alert-badge--watch    { background: rgba(245, 158, 11, 0.15); color: #fcd34d; border-color: rgba(245, 158, 11, 0.42); }
-[data-theme="light"] .alert-badge--critical,
-[data-theme="light"] .alert-badge--banned   { background: rgba(220, 38, 38, 0.1); color: #b91c1c; border-color: rgba(220, 38, 38, 0.35); }
-[data-theme="light"] .alert-badge--high,
-[data-theme="light"] .alert-badge--watch    { background: rgba(217, 119, 6, 0.1); color: #b45309; border-color: rgba(217, 119, 6, 0.35); }
-[data-theme="light"] .alert-badge--buyout   { background: rgba(147, 51, 234, 0.1); color: #7e22ce; border-color: rgba(147, 51, 234, 0.32); }
-[data-theme="light"] .alert-badge--spike    { background: rgba(37, 99, 235, 0.1); color: #1d4ed8; border-color: rgba(37, 99, 235, 0.32); }
-[data-theme="light"] .alert-badge--unbanned { background: rgba(22, 163, 74, 0.1); color: #15803d; border-color: rgba(22, 163, 74, 0.35); }
-
 /* ── Card Displays Modal ── */
 #displays-modal .modal-body { overflow: hidden; }
 .displays-pl-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0; }

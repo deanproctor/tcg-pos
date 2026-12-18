@@ -56,19 +56,6 @@ export const TOOL_HELP_CONTENT = {
     ],
     tip: "Conflict badges automatically appear on search results, cart rows, Price Check rows, and the checkout confirmation dialog whenever an item overlaps an unshipped order.",
   },
-  "alerts": {
-    title: "Price-Spike & Banlist Alerts",
-    shortcut: "Alt+A",
-    summary:
-      "Monitors in-stock inventory for underpriced listings vs. Market Price, buyout risks (Low > Market), baseline price jumps, MTG format banlist changes, and custom watchlist cards.",
-    howTo: [
-      "Use the Price Spikes & Buyouts tab to filter by game, signal type, or search query, and review suggested target prices.",
-      "Check alert rows and click Reprice Selected to Suggested to update live TCGplayer prices, or Export CSV for offline review.",
-      "Click Reset Baseline to snapshot current Market Prices as your new comparison baseline, or Alert Rules to tune thresholds.",
-      "Switch to Banlist & Watchlist to click Check MTG Banlist (Scryfall) or add custom watch rules across any supported game.",
-    ],
-    tip: "The Alerts pill in the top bar highlights automatically when critical price spikes, buyout risks, or recent banlist changes affect your stock.",
-  },
   "reprice": {
     title: "Inventory Repricing",
     shortcut: "Alt+R",

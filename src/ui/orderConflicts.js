@@ -22,7 +22,6 @@ import {
 import { resolvePrice } from "./pricing.js";
 
 const POLL_INTERVAL_MS    = 5 * 60 * 1000; // 5 minutes
-const PULLED_STORAGE_KEY  = "posPulledOrderItems";
 
 const COLOR_SORT_RANK = new Map(MTG_COLOR_BUCKETS.map((b, i) => [b.key, i]));
 const COLOR_BUCKET_BY_KEY = new Map(MTG_COLOR_BUCKETS.map(b => [b.key, b]));
@@ -33,30 +32,7 @@ let _hydrateController    = null;   // AbortController for the in-progress line-
 let _hydratedCount        = 0;      // orders whose line items have been fetched so far
 let _hydratedTotal        = 0;      // total orders to hydrate in the current cycle
 let _modalTrapCleanup     = null;
-let _pulledOrderKeys      = new Set();
-let _pulledLoaded         = false;
 const _extraColorByPid    = new Map();
-
-function orderItemPullKey(it) {
-  return `${it.orderNumber || ""}|${it.skuId || 0}|${(it.cardName || it.rawProductName || "").toLowerCase()}`;
-}
-
-async function ensurePulledKeysLoaded() {
-  if (_pulledLoaded) return;
-  _pulledLoaded = true;
-  try {
-    const saved = await chrome.storage.session.get(PULLED_STORAGE_KEY);
-    if (Array.isArray(saved?.[PULLED_STORAGE_KEY])) {
-      _pulledOrderKeys = new Set(saved[PULLED_STORAGE_KEY]);
-    }
-  } catch { /* ignore */ }
-}
-
-function savePulledKeys() {
-  try {
-    chrome.storage.session.set({ [PULLED_STORAGE_KEY]: [..._pulledOrderKeys] }).catch(() => {});
-  } catch { /* ignore */ }
-}
 
 /* ── Index builders & O(1) conflict lookup ───────────────────────────────── */
 
@@ -458,9 +434,9 @@ export function resolveOrderItemColor(it, invMatch = null, extraColorByPid = _ex
   return { key: "unclassified", label: "—" };
 }
 
-/** Sorts unshipped order items by `price_color` (default), `pullsheet`, or `order`. */
+/** Sorts unshipped order items by `color` (default), `price_color`, `pullsheet`, or `order`. */
 export function sortOrderItems(items, {
-  sortMode        = "price_color",
+  sortMode        = "color",
   inventory       = app.inventory,
   extraColorByPid = _extraColorByPid,
 } = {}) {
@@ -468,6 +444,20 @@ export function sortOrderItems(items, {
   if (sortMode === "order") return list;
 
   const invGet = sku => (sku && inventory?.get ? inventory.get(String(sku)) : null);
+
+  if (sortMode === "color") {
+    return [...list].sort((a, b) => {
+      const invA  = invGet(a.skuId);
+      const invB  = invGet(b.skuId);
+      const colA  = resolveOrderItemColor(a, invA, extraColorByPid);
+      const colB  = resolveOrderItemColor(b, invB, extraColorByPid);
+      const rankA = colA.key === "unclassified" ? 999 : (COLOR_SORT_RANK.get(colA.key) ?? 100);
+      const rankB = colB.key === "unclassified" ? 999 : (COLOR_SORT_RANK.get(colB.key) ?? 100);
+      if (rankA !== rankB) return rankA - rankB;
+      if (colA.label !== colB.label) return colA.label.localeCompare(colB.label);
+      return (invA?.cardName || a.cardName || "").localeCompare(invB?.cardName || b.cardName || "");
+    });
+  }
 
   if (sortMode === "pullsheet") {
     return [...list].sort((a, b) => {
@@ -605,10 +595,6 @@ export function renderOrdersModalBody() {
   const body   = el.ordersModalList;
   if (!status || !body) return;
 
-  const timeStr = store?.syncedAt
-    ? new Date(store.syncedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-    : "";
-
   if (store?.source === "live") {
     // Show loading progress while hydration is still running.
     _updateHydrationStatusBar();
@@ -652,20 +638,49 @@ export function renderOrdersModalBody() {
     return;
   }
 
-  if (el.ordersPulledCount) {
-    const totalCount  = store?.items?.length || 0;
-    const pulledCount = (store?.items || []).filter(it => _pulledOrderKeys.has(orderItemPullKey(it))).length;
-    el.ordersPulledCount.textContent = totalCount > 0 ? `Pulled: ${pulledCount} / ${totalCount}` : "";
+  const sortMode    = el.ordersSortSelect?.value || "color";
+  const sortedItems = sortOrderItems(store.items, { sortMode });
+
+  // Group by order number, preserving the chosen sort within each group
+  const byOrder = new Map();
+  for (const it of sortedItems) {
+    const k = it.orderNumber || "Online";
+    if (!byOrder.has(k)) byOrder.set(k, { orderNumber: k, buyerName: it.buyerName || "", items: [] });
+    byOrder.get(k).items.push(it);
   }
 
-  const sortMode = el.ordersSortSelect?.value || "price_color";
-  const sortedItems = sortOrderItems(store.items, { sortMode });
+  const makeItemRow = it => {
+    const invMatch    = it.skuId ? app.inventory.get(String(it.skuId)) : null;
+    const displayName = invMatch?.cardName || it.cardName || it.rawProductName;
+    const displaySet  = resolveOrderSetDisplay(it, invMatch);
+    const displayCode = resolveOrderSetCode(it, invMatch);
+    const displaySetNum = displayCode && !displaySet.toUpperCase().startsWith(displayCode)
+      ? `${displayCode} ${displaySet}` : displaySet;
+    const pid       = it.productId || (invMatch?.tcgplayerId || 0);
+    const plId      = getRowProductLineId(invMatch || it) || 0;
+    const tSrc      = pid > 0 ? productImageUrl(pid) : placeholderSvgDataUri("TCG");
+    const price     = resolveOrderItemPrice(it, invMatch);
+    const color     = resolveOrderItemColor(it, invMatch, _extraColorByPid);
+    const colorCell = color.key === "unclassified"
+      ? `<span style="color:var(--muted)">—</span>`
+      : `<span class="orders-color-chip display-color-pill--${esc(color.key)}"><span class="display-color-dot"></span><span>${esc(color.label)}</span></span>`;
+    const tcgUrl    = buildTcgUrl(pid, { condition: it.condition, foilType: it.foilType });
+    return `
+      <tr${it.qty > 1 ? ` class="orders-row--multi"` : ""}>
+        <td style="padding:2px 4px 2px 2px"><img class="orders-thumb card-img-fallback" data-plid="${plId}" src="${esc(tSrc)}" alt="" loading="lazy" /></td>
+        <td>${tcgUrl ? `<a href="${esc(tcgUrl)}" target="_blank" rel="noreferrer" class="orders-card-link"><strong>${esc(displayName)}</strong></a>` : `<strong>${esc(displayName)}</strong>`}</td>
+        <td style="color:var(--muted);white-space:nowrap;font-size:11px">${esc(displaySetNum)}</td>
+        <td>${colorCell}</td>
+        <td>${renderConditionBadge(it.condition)} <span style="font-size:11px;color:var(--muted)">${esc(it.foilType || "Normal")}</span></td>
+        <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:700">${price > 0 ? fmt(price) : "—"}</td>
+        <td style="text-align:right;font-weight:700;color:var(--amber)">${it.qty}</td>
+      </tr>`;
+  };
 
   body.innerHTML = `
     <table class="pc-table">
       <thead>
         <tr>
-          <th style="width:28px">Pull</th>
           <th style="width:38px"></th>
           <th>Card</th>
           <th>#</th>
@@ -675,44 +690,20 @@ export function renderOrdersModalBody() {
           <th style="text-align:right">Qty</th>
         </tr>
       </thead>
-      <tbody>
-        ${sortedItems.map(it => {
-          const invMatch    = it.skuId ? app.inventory.get(String(it.skuId)) : null;
-          const displayName = invMatch?.cardName || it.cardName || it.rawProductName;
-          const displaySet  = resolveOrderSetDisplay(it, invMatch);
-          const displayCode = resolveOrderSetCode(it, invMatch);
-          const displaySetNum = displayCode && !displaySet.toUpperCase().startsWith(displayCode)
-            ? `${displayCode} ${displaySet}` : displaySet;
-          const pid         = it.productId || (invMatch?.tcgplayerId || 0);
-          const plId        = getRowProductLineId(invMatch || it) || 0;
-          const tSrc        = pid > 0 ? productImageUrl(pid) : placeholderSvgDataUri("TCG");
-          const price       = resolveOrderItemPrice(it, invMatch);
-          const color       = resolveOrderItemColor(it, invMatch, _extraColorByPid);
-          const pullKey     = orderItemPullKey(it);
-          const isPulled    = _pulledOrderKeys.has(pullKey);
-          const colorCell   = color.key === "unclassified"
-            ? `<span style="color:var(--muted)">—</span>`
-            : `<span class="orders-color-chip display-color-pill--${esc(color.key)}"><span class="display-color-dot"></span><span>${esc(color.label)}</span></span>`;
-          const tcgUrl      = buildTcgUrl(pid, { condition: it.condition, foilType: it.foilType });
-          return `
-          <tr class="${isPulled ? "orders-row--pulled" : ""}">
-            <td><input type="checkbox" class="orders-pull-chk" data-pull-key="${esc(pullKey)}" ${isPulled ? "checked" : ""} aria-label="Mark ${esc(displayName)} pulled" /></td>
-            <td style="padding:2px 4px 2px 2px"><img class="orders-thumb card-img-fallback" data-plid="${plId}" src="${esc(tSrc)}" alt="" loading="lazy" /></td>
-            <td>${tcgUrl ? `<a href="${esc(tcgUrl)}" target="_blank" rel="noreferrer" class="orders-card-link"><strong>${esc(displayName)}</strong></a>` : `<strong>${esc(displayName)}</strong>`}</td>
-            <td style="color:var(--muted);white-space:nowrap;font-size:11px">${esc(displaySetNum)}</td>
-            <td>${colorCell}</td>
-            <td>${renderConditionBadge(it.condition)} <span style="font-size:11px;color:var(--muted)">${esc(it.foilType || "Normal")}</span></td>
-            <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:700">${price > 0 ? fmt(price) : "—"}</td>
-            <td style="text-align:right;font-weight:700;color:var(--amber)">${it.qty}</td>
-          </tr>`;
-        }).join("")}
-      </tbody>
+      ${[...byOrder.values()].map(o => `
+        <tbody>
+          <tr class="orders-modal-order-hdr">
+            <td colspan="7">
+              <a href="https://sellerportal.tcgplayer.com/orders/${esc(encodeURIComponent(o.orderNumber))}" target="_blank" rel="noopener noreferrer" class="orders-card-link">${esc(o.orderNumber)} ↗</a>${o.buyerName ? ` — ${esc(o.buyerName)}` : ""}
+            </td>
+          </tr>
+          ${o.items.map(makeItemRow).join("")}
+        </tbody>`).join("")}
     </table>`;
 }
 
 export async function openOrdersModal() {
   if (!el.ordersModal) return;
-  await ensurePulledKeysLoaded();
   renderOrdersModalBody();
   el.ordersModal.classList.add("open");
   _modalTrapCleanup = trapFocus(el.ordersModal);
@@ -832,7 +823,7 @@ function buildOrdersPrintHtml() {
   if (!store?.items?.length) return "<p>No unshipped orders to print.</p>";
 
   const stamp     = new Date().toLocaleString();
-  const sortMode  = el.ordersSortSelect?.value || "price_color";
+  const sortMode  = el.ordersSortSelect?.value || "color";
   const sortedItems = sortOrderItems(store.items, { sortMode });
 
   // Group by order number, preserving sort order
@@ -975,22 +966,5 @@ export function initOrderConflictsUI() {
 
   el.ordersSortSelect?.addEventListener("change", renderOrdersModalBody);
 
-  el.ordersResetChecksBtn?.addEventListener("click", () => {
-    _pulledOrderKeys.clear();
-    savePulledKeys();
-    renderOrdersModalBody();
-  });
-
   el.ordersPrintBtn?.addEventListener("click", printOrdersModal);
-
-  el.ordersModalList?.addEventListener("change", e => {
-    const chk = e.target?.closest(".orders-pull-chk");
-    if (!chk) return;
-    const key = chk.dataset.pullKey;
-    if (!key) return;
-    if (chk.checked) _pulledOrderKeys.add(key);
-    else _pulledOrderKeys.delete(key);
-    savePulledKeys();
-    renderOrdersModalBody();
-  });
 }

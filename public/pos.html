@@ -35,9 +35,9 @@
       <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>
       <span id="orders-pill-text">Online Orders</span>
     </button>
-    <button id="alerts-pill" class="pill" title="Price-Spike &amp; Banlist Alerts (Alt+A)">
-      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-      <span id="alerts-pill-text">Alerts</span>
+    <button id="customers-pill" class="pill" title="Manage customer profiles and store credit (Alt+U)">
+      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      <span>Customers</span>
     </button>
     <div id="tools-menu-wrap" class="tools-menu-wrap">
       <button type="button" id="tools-menu-btn" class="pill" aria-haspopup="menu" aria-expanded="false" aria-controls="tools-menu-popover">
@@ -79,18 +79,6 @@
             <kbd class="help-kbd">Alt+H</kbd>
           </button>
           <button type="button" class="tool-help-btn tool-help-btn--sm" data-tool-help="history" title="About Sales History" aria-label="Help: Sales History" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          </button>
-        </div>
-        <div class="tools-menu-row">
-          <button type="button" id="manage-customers-btn" class="tools-menu-item" role="menuitem" title="View, edit and manage customer profiles and store credit (Alt+U)">
-            <span class="tools-menu-item-label">
-              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-              <span>Manage Customers</span>
-            </span>
-            <kbd class="help-kbd">Alt+U</kbd>
-          </button>
-          <button type="button" class="tool-help-btn tool-help-btn--sm" data-tool-help="customers" title="About Manage Customers" aria-label="Help: Manage Customers" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
             <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           </button>
         </div>
@@ -654,13 +642,12 @@
       <div class="orders-toolbar">
         <button type="button" id="orders-refresh-btn" class="btn-primary btn-sm">Refresh Live Orders</button>
         <select id="orders-sort-select" aria-label="Sort online order items" style="width:auto">
+          <option value="color">Sort: Color → Card</option>
           <option value="price_color">Sort: Price ↓ → Color</option>
           <option value="order">Sort: By Order</option>
           <option value="pullsheet">Sort: Set → Card</option>
         </select>
-        <span id="orders-pulled-count" class="orders-pulled-count"></span>
-        <button type="button" id="orders-reset-checks-btn" class="btn-sm" style="margin-left:auto">Reset Checks</button>
-        <button type="button" id="orders-print-btn" class="btn-sm" title="Print pull sheet">🖨 Print</button>
+        <button type="button" id="orders-print-btn" class="btn-sm" title="Print pull sheet" style="margin-left:auto">🖨 Print</button>
       </div>
       <div id="orders-modal-status" class="status-line">Checking unshipped Seller Portal orders…</div>
       <div id="orders-modal-list" style="max-height:48vh;overflow-y:auto">
@@ -787,13 +774,13 @@
   </div>
 </div>
 
-<!-- ── Manage Customers Modal (Alt+U) ────────────────────────────── -->
+<!-- ── Customers Modal (Alt+U) ───────────────────────────────────── -->
 <div id="customers-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cm-modal-title">
   <div class="modal cm-modal">
     <div class="modal-header">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <strong id="cm-modal-title">Manage Customers</strong>
-        <button type="button" class="tool-help-btn" data-tool-help="customers" title="About Manage Customers" aria-label="Help: Manage Customers" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+        <strong id="cm-modal-title">Customers</strong>
+        <button type="button" class="tool-help-btn" data-tool-help="customers" title="About Customers" aria-label="Help: Customers" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
           <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
         </button>
       </div>
@@ -1089,113 +1076,6 @@
     </div>
   </div>
 </div>
-
-<!-- ── Price-Spike & Banlist Alerts Modal (Alt+A) ──────────────── -->
-<div id="alerts-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="alerts-modal-title">
-  <div class="modal" style="max-width:1060px">
-    <div class="modal-header">
-      <div style="display:flex;align-items:center;gap:10px">
-        <strong id="alerts-modal-title">Price-Spike &amp; Banlist Alerts</strong>
-        <button type="button" class="tool-help-btn" data-tool-help="alerts" title="About Price-Spike &amp; Banlist Alerts" aria-label="Help: Price-Spike &amp; Banlist Alerts" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-        </button>
-        <button type="button" id="alerts-edit-settings-btn" class="btn-sm">
-          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-          <span>Alert Rules</span>
-        </button>
-      </div>
-      <button type="button" id="close-alerts-btn" class="btn-sm">Close (Esc)</button>
-    </div>
-    <div class="modal-body">
-      <div id="alerts-kpis" class="reprice-kpis"></div>
-
-      <div class="sa-tabs" role="tablist">
-        <button type="button" id="alerts-tab-spikes" class="sa-tab active" role="tab" aria-selected="true">Price Spikes &amp; Buyouts</button>
-        <button type="button" id="alerts-tab-banlist" class="sa-tab" role="tab" aria-selected="false">Banlist &amp; Watchlist</button>
-      </div>
-
-      <!-- Tab 1: Price Spikes & Buyout Risks -->
-      <div id="alerts-spikes-panel" class="alerts-panel active">
-        <div class="alerts-toolbar">
-          <input id="alerts-spike-search" type="text" placeholder="Filter by card name, set, #, or SKU…" style="flex:1;min-width:180px" />
-          <select id="alerts-spike-game" aria-label="Filter spikes by game" style="width:auto">
-            <option value="all">All Games</option>
-          </select>
-          <select id="alerts-spike-signal" aria-label="Filter by alert signal" style="width:auto">
-            <option value="all">All Signals</option>
-            <option value="underpriced">Underpriced vs Market</option>
-            <option value="buyout">Buyout Risk (Low &gt; Market)</option>
-            <option value="market_spike">Market Jump vs Baseline</option>
-          </select>
-          <label class="alerts-check-label">
-            <input id="alerts-show-dismissed" type="checkbox" />
-            <span>Show dismissed</span>
-          </label>
-          <button type="button" id="alerts-reset-baseline-btn" class="btn-sm" title="Snapshot current Market Prices as the new baseline">Reset Baseline</button>
-        </div>
-        <div id="alerts-status" class="status-line">Evaluating inventory prices…</div>
-        <div id="alerts-error" class="error-box"></div>
-        <div id="alerts-spikes-table" class="reprice-table-wrap">
-          <div class="history-empty">No price-spike alerts detected.</div>
-        </div>
-      </div>
-
-      <!-- Tab 2: Banlist & Custom Watchlist -->
-      <div id="alerts-banlist-panel" class="alerts-panel" style="display:none">
-        <div class="alerts-toolbar">
-          <input id="alerts-ban-search" type="text" placeholder="Filter by card name, set, format, or tag…" style="flex:1;min-width:180px" />
-          <select id="alerts-ban-format" aria-label="Filter MTG format" style="width:auto">
-            <option value="all">All Formats</option>
-            <option value="standard">Standard</option>
-            <option value="pioneer">Pioneer</option>
-            <option value="modern">Modern</option>
-            <option value="legacy">Legacy</option>
-            <option value="vintage">Vintage</option>
-            <option value="commander">Commander</option>
-            <option value="pauper">Pauper</option>
-          </select>
-          <label class="alerts-check-label">
-            <input id="alerts-ban-recent-only" type="checkbox" />
-            <span>Recent changes only</span>
-          </label>
-          <button type="button" id="alerts-sync-banlist-btn" class="btn-primary btn-sm">Check MTG Banlist (Scryfall)</button>
-        </div>
-
-        <form id="alerts-watchlist-form" class="alerts-watchlist-form">
-          <input id="alerts-watch-name" type="text" placeholder="Add card to watchlist (any game)…" style="flex:1.5;min-width:160px" />
-          <select id="alerts-watch-game" aria-label="Watchlist game" style="width:auto">
-            <option value="all">All Games</option>
-            <option value="magic">MTG</option>
-            <option value="pokemon">PKM</option>
-            <option value="one piece card game">ONE</option>
-            <option value="riftbound">RFT</option>
-          </select>
-          <select id="alerts-watch-tag" aria-label="Watchlist tag" style="width:auto">
-            <option value="Banned">Banned</option>
-            <option value="Unbanned">Unbanned</option>
-            <option value="Watch">Watch</option>
-            <option value="Spike">Spike</option>
-          </select>
-          <input id="alerts-watch-note" type="text" placeholder="Note (optional)" style="flex:1;min-width:110px" />
-          <button type="submit" id="alerts-watch-add-btn" class="btn-sm">Add</button>
-        </form>
-        <div id="alerts-watchlist-chips" class="alerts-watchlist-chips"></div>
-
-        <div id="alerts-ban-status" class="status-line">Check Scryfall MTG legalities or add custom card watch rules.</div>
-        <div id="alerts-ban-error" class="error-box"></div>
-        <div id="alerts-banlist-table" class="reprice-table-wrap">
-          <div class="history-empty">No banlist or watchlist matches found in current stock.</div>
-        </div>
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button type="button" id="alerts-export-btn" disabled>Export CSV</button>
-      <button type="button" id="alerts-reprice-selected-btn" class="btn-success" disabled>Reprice Selected to Suggested</button>
-    </div>
-  </div>
-</div>
-
-<!-- ── Card Displays Modal (Alt+D) ───────────────────────────────── -->
 <div id="displays-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="displays-modal-title">
   <div class="modal" style="max-width:1120px">
     <div class="modal-header">
@@ -1353,10 +1233,6 @@
       <button type="button" class="settings-nav-btn" data-settings-tab="repricing" role="tab" aria-selected="false">
         <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/></svg>
         <span>Repricing</span>
-      </button>
-      <button type="button" class="settings-nav-btn" data-settings-tab="alerts" role="tab" aria-selected="false">
-        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-        <span>Alerts</span>
       </button>
       <button type="button" class="settings-nav-btn" data-settings-tab="pricing" role="tab" aria-selected="false">
         <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="2" x2="12" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
@@ -1533,44 +1409,6 @@
           <div class="settings-row settings-row--actions" style="margin-top:10px;justify-content:space-between">
             <button type="button" id="settings-reprice-open-btn" class="btn-primary btn-sm">Preview &amp; Reprice Inventory…</button>
             <button type="button" id="settings-reprice-reset" class="btn-sm">Reset Defaults</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- ── Panel 4: Price-Spike & Banlist Alerts ────────────────── -->
-      <section class="settings-section-panel" data-settings-panel="alerts">
-        <div class="settings-card">
-          <div class="settings-section-label">Price-Spike &amp; Buyout Thresholds</div>
-          <p class="settings-panel-desc">
-            Flags in-stock cards whose Market Price or TCG Low jumped well above your listed price or last baseline snapshot.
-          </p>
-          <div class="settings-row">
-            <label for="settings-alert-min-market">Min market price ($)</label>
-            <input id="settings-alert-min-market" type="number" min="0.25" max="1000" step="0.25"
-                   class="settings-num-input" placeholder="3.00" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-alert-spike-pct">Min spike (%)</label>
-            <input id="settings-alert-spike-pct" type="number" min="5" max="500" step="5"
-                   class="settings-num-input" placeholder="35" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-alert-spike-dollars">Min spike ($)</label>
-            <input id="settings-alert-spike-dollars" type="number" min="0.25" max="500" step="0.25"
-                   class="settings-num-input" placeholder="2.00" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-alert-buyout-ratio">Buyout ratio (Low / Market)</label>
-            <input id="settings-alert-buyout-ratio" type="number" min="1.1" max="10" step="0.05"
-                   class="settings-num-input" placeholder="1.50" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-alert-skip-sealed">Skip sealed (Unopened) products</label>
-            <input id="settings-alert-skip-sealed" type="checkbox" checked />
-          </div>
-          <div class="settings-row settings-row--actions" style="margin-top:10px;justify-content:space-between">
-            <button type="button" id="settings-alert-open-btn" class="btn-primary btn-sm">Open Alerts…</button>
-            <button type="button" id="settings-alert-reset" class="btn-sm">Reset Defaults</button>
           </div>
         </div>
       </section>
@@ -1758,7 +1596,7 @@
           Market price ≤
           <span style="position:relative;display:inline-flex;align-items:center">
             <span style="position:absolute;left:7px;color:var(--muted);font-size:13px;pointer-events:none">$</span>
-            <input id="prune-threshold-input" type="number" min="0" step="0.25" value="0.25"
+            <input id="prune-threshold-input" type="number" min="0" step="0.01" value="0.25"
               style="width:72px;padding-left:18px" aria-label="Market price threshold" />
           </span>
         </label>

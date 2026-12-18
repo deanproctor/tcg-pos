@@ -35,7 +35,7 @@ const $cm = id => document.getElementById(id);
 /* ── Public API ─────────────────────────────────────────────────────── */
 
 export function initCustomersModal() {
-  el.manageCustomersBtn?.addEventListener("click", openCustomersModal);
+  el.customersPill?.addEventListener("click", openCustomersModal);
 
   $cm("close-customers-modal-btn")?.addEventListener("click", closeCustomersModal);
   $cm("customers-modal")?.addEventListener("click", e => {
@@ -89,7 +89,7 @@ export function closeCustomersModal() {
   _closeEditForm(false);
   _closeNewForm(false);
   if (_trapCleanup) { _trapCleanup(); _trapCleanup = null; }
-  el.manageCustomersBtn?.focus();
+  el.customersPill?.focus();
 }
 
 /* ── Data loading ────────────────────────────────────────────────────── */

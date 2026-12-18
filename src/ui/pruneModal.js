@@ -214,7 +214,7 @@ function buildPrunePrintHtml() {
         <td style="font-variant-numeric:tabular-nums;white-space:nowrap">${esc(_setNum(e))}</td>
         ${colorCell}
         <td>${esc(e.condition || "")}${e.foilType && e.foilType !== "Normal" ? ` <em style="color:#64748b">${esc(e.foilType)}</em>` : ""}</td>
-        <td style="text-align:right;font-variant-numeric:tabular-nums">${e.price > 0 ? fmt(e.price) : "—"}</td>
+        <td style="text-align:right;font-variant-numeric:tabular-nums">${e.marketPrice > 0 ? fmt(e.marketPrice) : "—"}</td>
         <td style="text-align:right">${e.qty}</td>
       </tr>`;
   }).join("");
@@ -245,7 +245,7 @@ function buildPrunePrintHtml() {
           <th>Set / #</th>
           <th>Color</th>
           <th>Cond / Print</th>
-          <th style="text-align:right">Price</th>
+          <th style="text-align:right">Market</th>
           <th style="text-align:right">Qty</th>
         </tr>
       </thead>

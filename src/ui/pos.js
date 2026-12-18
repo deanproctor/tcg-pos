@@ -9,7 +9,6 @@ import {
 import { getCachedThumbnailObjectUrl, isCacheableThumbnailUrl } from "../api/thumbnailCache.js";
 import { parseLiveExportCSV, buildDeductionCSV, buildStockAdjustmentCSV, getUniqueInventoryEntries } from "../api/pricingApi.js";
 import { classifyMtgColor } from "../api/mtgMetaCache.js";
-import { analyzeInventorySpikes, analyzeInventoryBanlist } from "../api/alertsEngine.js";
 import { buildProductDisplayList } from "../api/displaysEngine.js";
 import {
   getProductLineVariants, buildBatchOptions,
@@ -57,9 +56,6 @@ import {
 import {
   initRepriceUI, closeRepriceModal, closeRepriceApplyModal,
 } from "./repriceModal.js";
-import {
-  initAlertsUI, closeAlertsModal, refreshAlerts,
-} from "./alertsModal.js";
 import {
   initDisplaysUI, closeDisplaysModal, refreshDisplaysIfOpen,
 } from "./displaysModal.js";
@@ -407,10 +403,6 @@ window.addEventListener("keydown", e => {
       toggleModalOrPane(el.displaysModal, closeDisplaysModal, () => el.displaysBtn?.click());
       return;
     }
-    if (e.code === "KeyA") {
-      toggleModalOrPane(el.alertsModal, closeAlertsModal, () => el.alertsPill?.click());
-      return;
-    }
     if (e.code === "KeyO") {
       toggleModalOrPane(el.ordersModal, closeOrdersModal, () => el.ordersPill?.click());
       return;
@@ -492,7 +484,6 @@ window.addEventListener("keydown", e => {
     if (el.priceCheckModal?.classList.contains("open"))  { closePriceCheckModal(); return; }
     if (el.stockAdjustModal?.classList.contains("open")) { closeStockAdjustModal(); return; }
     if (el.repriceModal?.classList.contains("open"))     { closeRepriceModal(); return; }
-    if (el.alertsModal?.classList.contains("open"))      { closeAlertsModal(); return; }
     if (el.displaysModal?.classList.contains("open"))    { closeDisplaysModal(); return; }
     if (el.pruneModal?.classList.contains("open"))       { closePruneModal(); return; }
     if (el.ordersModal?.classList.contains("open"))      { closeOrdersModal(); return; }
@@ -572,7 +563,6 @@ initOrderConflictsUI();
 initPriceCheckUI();
 initStockAdjustUI();
 initRepriceUI();
-initAlertsUI();
 initDisplaysUI();
 initPruneUI();
 initCartEvents();
@@ -604,8 +594,7 @@ initToolHelp();
   });
 }
 
-hooks.onInventoryLoaded = ({ isCached } = {}) => {
-  refreshAlerts({ updateBaseline: !isCached }).catch(() => {});
+hooks.onInventoryLoaded = (_opts = {}) => {
   refreshDisplaysIfOpen();
 };
 
@@ -765,8 +754,6 @@ if (window.__POS_TEST_MODE) {
     get scanProductLineId()              { return app.scanProductLineId; },
     set scanProductLineId(v)             { app.scanProductLineId = v; },
     get getUniqueInventoryEntries()      { return getUniqueInventoryEntries; },
-    get analyzeInventorySpikes()         { return analyzeInventorySpikes; },
-    get analyzeInventoryBanlist()        { return analyzeInventoryBanlist; },
     get buildProductDisplayList()        { return buildProductDisplayList; },
     get classifyMtgColor()               { return classifyMtgColor; },
     get findMatchingCartRow()            { return findMatchingCartRow; },

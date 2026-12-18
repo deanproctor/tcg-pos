@@ -253,39 +253,17 @@ function buildPrunePrintHtml() {
     </table>`;
 }
 
-/** Show the print content fullscreen inside the extension popup. */
-function showPrintPreview() {
+function printPrune() {
   if (!el.prunePrintRoot || !_matches.length) return;
-
-  const content = buildPrunePrintHtml();
-
-  el.prunePrintRoot.innerHTML = `
-    <div class="prune-preview-toolbar no-print">
-      <button type="button" id="prune-preview-back" class="btn-sm">← Back to POS</button>
-      <span style="flex:1;font-size:11px;color:#94a3b8;text-align:center">Print Preview — Prune Inventory</span>
-      <button type="button" id="prune-preview-print" class="btn-primary btn-sm">🖨 Print</button>
-    </div>
-    <div class="prune-preview-body">
-      ${content}
-    </div>`;
-
-  // Wire toolbar buttons via delegation (content is freshly created)
-  el.prunePrintRoot.addEventListener("click", function _handler(e) {
-    if (e.target.id === "prune-preview-back") {
-      document.body.classList.remove("prune-preview-active");
-      el.prunePrintRoot.innerHTML = "";
-      el.prunePrintRoot.removeEventListener("click", _handler);
-      openPruneModal();
-    }
-    if (e.target.id === "prune-preview-print") {
-      // Images should be loaded by now; call print directly
-      window.print();
-    }
-  });
-
-  // Switch to preview mode: hides header/main/modal, shows print root
-  document.body.classList.add("prune-preview-active");
-  closePruneModal();
+  el.prunePrintRoot.innerHTML = buildPrunePrintHtml();
+  const imgs = [...el.prunePrintRoot.querySelectorAll("img")];
+  const ready = imgs.length
+    ? Promise.all(imgs.map(img =>
+        img.complete ? Promise.resolve()
+          : new Promise(res => { img.onload = res; img.onerror = res; })))
+    : Promise.resolve();
+  Promise.race([ready, new Promise(res => setTimeout(res, 3000))])
+    .then(() => window.print());
 }
 
 function renderGameSelect() {
@@ -460,8 +438,8 @@ export function initPruneUI() {
     renderBody();
   });
 
-  // Print button → show full-screen preview
-  el.prunePrintBtn?.addEventListener("click", () => showPrintPreview());
+  // Print button
+  el.prunePrintBtn?.addEventListener("click", () => printPrune());
 
   // Remove button
   el.pruneRemoveBtn?.addEventListener("click", () => runPrune());

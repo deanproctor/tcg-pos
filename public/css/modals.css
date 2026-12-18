@@ -1001,38 +1001,6 @@ pre.csv-preview {
 #orders-print-root   { display: none; }
 #prune-print-root    { display: none; }
 
-/* ── Prune print-preview mode (full-screen, on-screen) ──────────────────── */
-body.prune-preview-active header,
-body.prune-preview-active main,
-body.prune-preview-active .modal-backdrop { display: none !important; }
-
-body.prune-preview-active #prune-print-root {
-  display: block;
-  min-height: 100vh;
-  overflow-y: auto;
-  background: #fff;
-  color: #000;
-  font-family: system-ui, -apple-system, sans-serif;
-  font-size: 11px;
-}
-
-.prune-preview-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  background: #1e293b;
-  color: #e2e8f0;
-  font-size: 12px;
-}
-
-.prune-preview-body {
-  padding: 12px;
-}
-
 @media print {
   header, main, .modal-backdrop, #settings-pane, #settings-overlay, #card-preview, #tool-help-popover {
     display: none !important;

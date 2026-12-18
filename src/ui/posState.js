@@ -583,6 +583,18 @@ export const el = {
   displaysStaplesToggle:        $("displays-staples-toggle"),
   displaysSyncStaplesBtn:       $("displays-sync-staples-btn"),
   displaysStaplesStatus:        $("displays-staples-status"),
+  // Prune Inventory modal
+  pruneBtn:              $("prune-btn"),
+  pruneModal:            $("prune-modal"),
+  pruneCloseBtn:         $("prune-close-btn"),
+  pruneCloseBtnFooter:   $("prune-close-btn-footer"),
+  pruneThresholdInput:   $("prune-threshold-input"),
+  prunePresetsBar:       $("prune-presets-bar"),
+  pruneNoPriceChk:       $("prune-no-price-chk"),
+  pruneSummary:          $("prune-summary"),
+  pruneContent:          $("prune-content"),
+  pruneStatus:           $("prune-status"),
+  pruneRemoveBtn:        $("prune-remove-btn"),
   // Manage Customers modal
   manageCustomersBtn: $("manage-customers-btn"),
   customersModal:     $("customers-modal"),

@@ -86,7 +86,8 @@
       "src/api/alertsEngine.js",
       "src/api/displaysEngine.js",
       "src/api/shopifyApi.js",
-      "src/api/edhrecApi.js"
+      "src/api/edhrecApi.js",
+      "src/ui/pruneModal.js"
     ],
     "matches": ["chrome-extension://*/*"]
   }]

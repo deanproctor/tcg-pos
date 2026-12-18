@@ -64,6 +64,9 @@ import {
   initDisplaysUI, closeDisplaysModal, refreshDisplaysIfOpen,
 } from "./displaysModal.js";
 import {
+  initPruneUI, closePruneModal,
+} from "./pruneModal.js";
+import {
   initToolHelp, isToolHelpOpen, openToolHelp, closeToolHelp, TOOL_HELP_CONTENT,
 } from "./toolHelp.js";
 import {
@@ -487,6 +490,7 @@ window.addEventListener("keydown", e => {
     if (el.repriceModal?.classList.contains("open"))     { closeRepriceModal(); return; }
     if (el.alertsModal?.classList.contains("open"))      { closeAlertsModal(); return; }
     if (el.displaysModal?.classList.contains("open"))    { closeDisplaysModal(); return; }
+    if (el.pruneModal?.classList.contains("open"))       { closePruneModal(); return; }
     if (el.ordersModal?.classList.contains("open"))      { closeOrdersModal(); return; }
     if (el.storeCreditModal?.classList.contains("open")) { closeStoreCreditModal(); return; }
     if (el.customersModal?.classList.contains("open"))   { closeCustomersModal(); return; }
@@ -566,6 +570,7 @@ initStockAdjustUI();
 initRepriceUI();
 initAlertsUI();
 initDisplaysUI();
+initPruneUI();
 initCartEvents();
 initInventoryRefreshUI();
 initToolHelp();

@@ -985,8 +985,8 @@ pre.csv-preview {
 }
 
 /* ── Prune Inventory modal ──────────────────────────────────────────────── */
-#prune-modal .modal-body { overflow: hidden; }   /* body clips; table scrolls */
-#prune-content { flex: 1; min-height: 0; overflow-y: auto; }
+#prune-modal .modal-body { overflow: hidden; flex: 1; min-height: 0; }
+#prune-content            { flex: 1; min-height: 0; overflow-y: auto; }
 
 .prune-table th {
   text-align: left;

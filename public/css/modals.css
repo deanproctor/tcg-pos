@@ -985,30 +985,6 @@ pre.csv-preview {
 }
 
 /* ── Prune Inventory modal ──────────────────────────────────────────────── */
-#prune-modal .modal-body { overflow: hidden; flex: 1; min-height: 0; }
-#prune-content            { flex: 1; min-height: 0; overflow-y: auto; }
-
-.prune-table th {
-  text-align: left;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: .04em;
-  color: var(--muted);
-  padding: 4px 8px;
-  border-bottom: 1px solid var(--border);
-  position: sticky;
-  top: 0;
-  background: var(--surface);
-  z-index: 1;
-}
-.prune-table td {
-  font-size: 12px;
-  padding: 5px 8px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
-  vertical-align: middle;
-}
-.prune-table tr:last-child td { border-bottom: none; }
 .prune-empty {
   text-align: center;
   color: var(--muted);
@@ -1023,14 +999,49 @@ pre.csv-preview {
 
 #displays-print-root { display: none; }
 #orders-print-root   { display: none; }
+#prune-print-root    { display: none; }
+
+/* ── Prune print-preview mode (full-screen, on-screen) ──────────────────── */
+body.prune-preview-active header,
+body.prune-preview-active main,
+body.prune-preview-active .modal-backdrop { display: none !important; }
+
+body.prune-preview-active #prune-print-root {
+  display: block;
+  min-height: 100vh;
+  overflow-y: auto;
+  background: #fff;
+  color: #000;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11px;
+}
+
+.prune-preview-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: #1e293b;
+  color: #e2e8f0;
+  font-size: 12px;
+}
+
+.prune-preview-body {
+  padding: 12px;
+}
 
 @media print {
   header, main, .modal-backdrop, #settings-pane, #settings-overlay, #card-preview, #tool-help-popover {
     display: none !important;
   }
   body { background: #fff !important; color: #000 !important; height: auto !important; overflow: visible !important; }
+  .no-print { display: none !important; }
   #displays-print-root,
-  #orders-print-root {
+  #orders-print-root,
+  #prune-print-root {
     display: block !important;
     padding: 12px;
     color: #000;

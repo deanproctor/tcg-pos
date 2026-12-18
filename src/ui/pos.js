@@ -64,7 +64,7 @@ import {
   initDisplaysUI, closeDisplaysModal, refreshDisplaysIfOpen,
 } from "./displaysModal.js";
 import {
-  initPruneUI, closePruneModal,
+  initPruneUI, closePruneModal, openPruneModal,
 } from "./pruneModal.js";
 import {
   initToolHelp, isToolHelpOpen, openToolHelp, closeToolHelp, TOOL_HELP_CONTENT,
@@ -425,6 +425,10 @@ window.addEventListener("keydown", e => {
     }
     if (e.code === "KeyU") {
       toggleModalOrPane(el.customersModal, closeCustomersModal, openCustomersModal);
+      return;
+    }
+    if (e.code === "KeyN") {
+      toggleModalOrPane(el.pruneModal, closePruneModal, openPruneModal);
       return;
     }
     if (e.code === "Comma") {

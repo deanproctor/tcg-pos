@@ -9,13 +9,28 @@
 import { runStockAdjustmentPipeline } from "../api/pricingApi.js";
 import {
   app, el, hooks,
-  renderProductLineBadge, renderConditionBadge,
+  renderConditionBadge,
   markSessionExpired, trapFocus, fmt, esc, iconSvg,
+  buildTcgUrl, getRowProductLineId,
 } from "./posState.js";
 import { applyOptimisticStockAdjustment } from "./pricing.js";
+import { productImageUrl, placeholderSvgDataUri } from "../api/httpHelpers.js";
+import { MTG_COLOR_BUCKETS } from "../api/mtgMetaCache.js";
+import { resolveOrderItemColor } from "./orderConflicts.js";
 
 // ── Module state ──────────────────────────────────────────────────────────────
-let _threshold      = 1.00;   // market price ceiling (inclusive)
+const COLOR_SORT_RANK = new Map(MTG_COLOR_BUCKETS.map((b, i) => [b.key, i]));
+
+// CSS colour-dot values for print (must be explicit so -webkit-print-color-adjust works)
+const _PRINT_DOT_COLOR = {
+  white:"#f8f8f8", blue:"#3b82f6", black:"#1e293b", red:"#ef4444",
+  green:"#22c55e", gold:"#f59e0b", colorless:"#94a3b8", land:"#92754f",
+  fire:"#ef4444", water:"#3b82f6", grass:"#22c55e", lightning:"#facc15",
+  psychic:"#a855f7", fighting:"#b45309", darkness:"#1e293b", metal:"#64748b",
+  fairy:"#ec4899", dragon:"#d97706", purple:"#a855f7", yellow:"#facc15",
+};
+
+let _threshold      = 0.25;   // market price ceiling (inclusive)
 let _includeNoPrice = false;  // include SKUs with no market price data (0)
 let _productLine    = "";     // "" = all games, otherwise exact productLine string
 let _matches        = [];     // current filtered entries
@@ -94,6 +109,13 @@ function summaryLine(list) {
   return `${skus.toLocaleString()} SKU${skus !== 1 ? "s" : ""} · ${copies.toLocaleString()} cop${copies !== 1 ? "ies" : "y"} · ${fmt(value)} listed value`;
 }
 
+function _setNum(e) {
+  const setCode = e._setCode || e._tcgSetCode || "";
+  const num     = e.number || "";
+  return setCode && !num.toUpperCase().startsWith(setCode)
+    ? `${setCode} ${num}` : num;
+}
+
 function renderTable(list) {
   if (!list.length) {
     return `<p class="prune-empty">No cards below the threshold${_includeNoPrice ? "" : " (cards with no market price are excluded)"}.</p>`;
@@ -101,18 +123,25 @@ function renderTable(list) {
 
   const MAX_ROWS = 300;
   const rows = list.slice(0, MAX_ROWS).map(e => {
+    const pid    = e.tcgplayerId || 0;
+    const plId   = getRowProductLineId(e) || 0;
+    const tSrc   = e.img || (pid > 0 ? productImageUrl(pid) : placeholderSvgDataUri("TCG"));
+    const tcgUrl = buildTcgUrl(pid, { condition: e.condition, foilType: e.foilType });
+    const nameCell = tcgUrl
+      ? `<a href="${esc(tcgUrl)}" target="_blank" rel="noreferrer" class="orders-card-link"><strong>${esc(e.cardName)}</strong></a>`
+      : `<strong>${esc(e.cardName)}</strong>`;
     const mktCell = e.marketPrice
       ? `<span style="color:var(--warn)">${fmt(e.marketPrice)}</span>`
       : `<span style="color:var(--muted)">—</span>`;
     return `
       <tr>
-        <td>${renderProductLineBadge(e)}</td>
-        <td><strong>${esc(e.cardName)}</strong><br><span style="font-size:11px;color:var(--muted)">${esc(e.setName || "")}${e.number ? ` #${esc(e.number)}` : ""}</span></td>
-        <td>${renderConditionBadge(e.condition)}</td>
-        <td style="white-space:nowrap">${esc(e.foilType || "Normal")}</td>
-        <td style="text-align:right">${e.qty}</td>
-        <td style="text-align:right">${fmt(e.price)}</td>
-        <td style="text-align:right">${mktCell}</td>
+        <td style="padding:2px 4px 2px 2px"><img class="orders-thumb card-img-fallback" data-plid="${plId}" src="${esc(tSrc)}" alt="" loading="lazy" /></td>
+        <td>${nameCell}</td>
+        <td style="color:var(--muted);white-space:nowrap;font-size:11px">${esc(_setNum(e))}</td>
+        <td style="text-align:right;font-variant-numeric:tabular-nums">${mktCell}</td>
+        <td>${renderConditionBadge(e.condition)} <span style="font-size:11px;color:var(--muted)">${esc(e.foilType || "Normal")}</span></td>
+        <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:700">${fmt(e.price)}</td>
+        <td style="text-align:right;font-weight:700;color:var(--amber)">${e.qty}</td>
       </tr>`;
   }).join("");
 
@@ -121,20 +150,142 @@ function renderTable(list) {
     : "";
 
   return `
-    <table class="prune-table" style="width:100%;border-collapse:collapse">
+    <div style="max-height:48vh;overflow-y:auto">
+      <table class="pc-table">
+        <thead>
+          <tr>
+            <th style="width:38px"></th>
+            <th>Card</th>
+            <th>#</th>
+            <th style="text-align:right">Market</th>
+            <th>Cond / Print</th>
+            <th style="text-align:right">Listed</th>
+            <th style="text-align:right;width:36px">Qty</th>
+          </tr>
+        </thead>
+        <tbody>${rows}${overflow}</tbody>
+      </table>
+    </div>`;
+}
+
+// ── Print pull sheet ──────────────────────────────────────────────────────────
+
+function buildPrunePrintHtml() {
+  if (!_matches.length) return "<p>Nothing to print.</p>";
+
+  const stamp  = new Date().toLocaleString();
+  const skus   = _matches.length;
+  const copies = _matches.reduce((s, e) => s + (e.qty || 0), 0);
+  const value  = _matches.reduce((s, e) => s + (e.price || 0) * (e.qty || 0), 0);
+
+  const sorted = [..._matches].sort((a, b) => {
+    const colA  = resolveOrderItemColor(null, a);
+    const colB  = resolveOrderItemColor(null, b);
+    const rankA = colA.key === "unclassified" ? 999 : (COLOR_SORT_RANK.get(colA.key) ?? 100);
+    const rankB = colB.key === "unclassified" ? 999 : (COLOR_SORT_RANK.get(colB.key) ?? 100);
+    if (rankA !== rankB) return rankA - rankB;
+    return (a.cardName || "").localeCompare(b.cardName || "");
+  });
+
+  let rowNum = 0;
+  const rows = sorted.map(e => {
+    const pid      = e.tcgplayerId || 0;
+    const imgSrc   = pid > 0 ? productImageUrl(pid, "50x70") : "";
+    const tcgUrl   = buildTcgUrl(pid, { condition: e.condition, foilType: e.foilType });
+    const nameCell = tcgUrl
+      ? `<a href="${esc(tcgUrl)}" style="color:inherit;text-decoration:underline"><strong>${esc(e.cardName)}</strong></a>`
+      : `<strong>${esc(e.cardName)}</strong>`;
+    const thumbCell = imgSrc
+      ? `<td class="orders-print-thumb"><img src="${esc(imgSrc)}" alt="" /></td>`
+      : `<td class="orders-print-thumb"></td>`;
+    const color     = resolveOrderItemColor(null, e);
+    const dotColor  = color.key !== "unclassified" ? (_PRINT_DOT_COLOR[color.key] || "#94a3b8") : null;
+    const colorCell = dotColor
+      ? `<td><span style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap">` +
+        `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;` +
+        `background:${dotColor};border:1px solid #0003;-webkit-print-color-adjust:exact;print-color-adjust:exact"></span>` +
+        `${esc(color.label)}</span></td>`
+      : `<td style="color:#94a3b8">—</td>`;
+    return `
+      <tr>
+        <td style="text-align:right;color:#64748b">${++rowNum}</td>
+        ${thumbCell}
+        <td>${nameCell}</td>
+        <td style="font-variant-numeric:tabular-nums;white-space:nowrap">${esc(_setNum(e))}</td>
+        ${colorCell}
+        <td>${esc(e.condition || "")}${e.foilType && e.foilType !== "Normal" ? ` <em style="color:#64748b">${esc(e.foilType)}</em>` : ""}</td>
+        <td style="text-align:right;font-variant-numeric:tabular-nums">${e.price > 0 ? fmt(e.price) : "—"}</td>
+        <td style="text-align:right">${e.qty}</td>
+      </tr>`;
+  }).join("");
+
+  return `
+    <div class="print-header">
+      <h2 style="margin:0 0 4px">Magickal POS — Inventory Prune List</h2>
+      <div style="font-size:11px;color:#475569">
+        Generated ${esc(stamp)} · Threshold ≤ ${fmt(_threshold)} · ${skus} SKU${skus !== 1 ? "s" : ""} · ${copies} cop${copies !== 1 ? "ies" : "y"} · ${fmt(value)} listed value
+      </div>
+    </div>
+    <table class="print-table orders-print-table">
+      <colgroup>
+        <col style="width:28px">
+        <col style="width:36px">
+        <col>
+        <col style="width:66px">
+        <col style="width:80px">
+        <col style="width:110px">
+        <col style="width:52px">
+        <col style="width:28px">
+      </colgroup>
       <thead>
         <tr>
+          <th style="text-align:right">#</th>
           <th></th>
           <th>Card</th>
-          <th>Cond</th>
-          <th>Printing</th>
+          <th>Set / #</th>
+          <th>Color</th>
+          <th>Cond / Print</th>
+          <th style="text-align:right">Price</th>
           <th style="text-align:right">Qty</th>
-          <th style="text-align:right">Listed</th>
-          <th style="text-align:right">Market</th>
         </tr>
       </thead>
-      <tbody>${rows}${overflow}</tbody>
+      <tbody>${rows}</tbody>
     </table>`;
+}
+
+/** Show the print content fullscreen inside the extension popup. */
+function showPrintPreview() {
+  if (!el.prunePrintRoot || !_matches.length) return;
+
+  const content = buildPrunePrintHtml();
+
+  el.prunePrintRoot.innerHTML = `
+    <div class="prune-preview-toolbar no-print">
+      <button type="button" id="prune-preview-back" class="btn-sm">← Back to POS</button>
+      <span style="flex:1;font-size:11px;color:#94a3b8;text-align:center">Print Preview — Prune Inventory</span>
+      <button type="button" id="prune-preview-print" class="btn-primary btn-sm">🖨 Print</button>
+    </div>
+    <div class="prune-preview-body">
+      ${content}
+    </div>`;
+
+  // Wire toolbar buttons via delegation (content is freshly created)
+  el.prunePrintRoot.addEventListener("click", function _handler(e) {
+    if (e.target.id === "prune-preview-back") {
+      document.body.classList.remove("prune-preview-active");
+      el.prunePrintRoot.innerHTML = "";
+      el.prunePrintRoot.removeEventListener("click", _handler);
+      openPruneModal();
+    }
+    if (e.target.id === "prune-preview-print") {
+      // Images should be loaded by now; call print directly
+      window.print();
+    }
+  });
+
+  // Switch to preview mode: hides header/main/modal, shows print root
+  document.body.classList.add("prune-preview-active");
+  closePruneModal();
 }
 
 function renderGameSelect() {
@@ -159,7 +310,8 @@ function renderBody() {
   el.pruneRemoveBtn.disabled   = !hasMatches || _submitting;
   el.pruneRemoveBtn.textContent = `Remove ${_matches.length.toLocaleString()} SKU${_matches.length !== 1 ? "s" : ""} from inventory`;
   el.pruneRemoveBtn.classList.remove("prune-remove-btn--confirm");
-  if (el.pruneExportBtn) el.pruneExportBtn.disabled = !hasMatches;
+  if (el.pruneExportBtn)  el.pruneExportBtn.disabled  = !hasMatches;
+  if (el.prunePrintBtn)   el.prunePrintBtn.disabled   = !hasMatches;
   if (el.pruneStatus) el.pruneStatus.textContent = "";
 }
 
@@ -180,7 +332,7 @@ async function runPrune() {
   _submitting = true;
   _confirmed  = false;
   el.pruneRemoveBtn.disabled = true;
-  el.pruneCloseBtn.disabled  = true;
+  el.closePruneBtn.disabled  = true;
   el.pruneRemoveBtn.classList.remove("prune-remove-btn--confirm");
 
   const setStatus = msg => { if (el.pruneStatus) el.pruneStatus.textContent = msg; };
@@ -228,7 +380,7 @@ async function runPrune() {
     if (err.message === "SessionExpired") markSessionExpired();
   } finally {
     _submitting = false;
-    el.pruneCloseBtn.disabled = false;
+    el.closePruneBtn.disabled = false;
   }
 }
 
@@ -269,8 +421,7 @@ export function initPruneUI() {
   el.pruneModal.setAttribute("hidden", "");
 
   // Close buttons (header + footer) + backdrop click
-  el.pruneCloseBtn?.addEventListener("click", closePruneModal);
-  el.pruneCloseBtnFooter?.addEventListener("click", closePruneModal);
+  el.closePruneBtn?.addEventListener("click", closePruneModal);
 
   // Game / product-line filter
   el.pruneGameSelect?.addEventListener("change", () => {
@@ -308,6 +459,9 @@ export function initPruneUI() {
     _includeNoPrice = Boolean(el.pruneNoPriceChk.checked);
     renderBody();
   });
+
+  // Print button → show full-screen preview
+  el.prunePrintBtn?.addEventListener("click", () => showPrintPreview());
 
   // Remove button
   el.pruneRemoveBtn?.addEventListener("click", () => runPrune());

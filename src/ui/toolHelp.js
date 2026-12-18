@@ -156,6 +156,20 @@ export const TOOL_HELP_CONTENT = {
     ],
     tip: "Use the Edit Rules or Alert Rules buttons inside Repricing and Alerts to jump straight to those settings tabs.",
   },
+  "prune": {
+    title: "Prune Inventory",
+    shortcut: "Alt+N",
+    summary:
+      "Scans your in-stock inventory for SKUs whose TCG Market Price falls below a chosen threshold and zeroes out their quantities in one operation.",
+    howTo: [
+      "Choose a game from the Game dropdown or leave as All Games to scan everything.",
+      "Set a Market Price ceiling using the input field or the ¢25 / ¢50 / $1 / $2 quick-preset buttons.",
+      "Optionally check Include cards with no market price data to also catch SKUs with no TCGplayer pricing.",
+      "Review the filtered list sorted cheapest-first; click Download CSV to save a record before making changes.",
+      "Click Remove from inventory — the button asks for a second confirmation click — to zero out all matched quantities via the standard TCGplayer pipeline.",
+    ],
+    tip: "Download the CSV first if you want a record of what was removed — inventory removals cannot be undone from this tool.",
+  },
 };
 
 let _activeBtn = null;

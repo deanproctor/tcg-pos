@@ -95,11 +95,15 @@
           </button>
         </div>
         <div class="tools-menu-row">
-          <button type="button" id="prune-btn" class="tools-menu-item" role="menuitem" title="Find and remove low-value cards from inventory">
+          <button type="button" id="prune-btn" class="tools-menu-item" role="menuitem" title="Find and remove low-value cards from inventory (Alt+N)">
             <span class="tools-menu-item-label">
               <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
               <span>Prune Inventory</span>
             </span>
+            <kbd class="help-kbd">Alt+N</kbd>
+          </button>
+          <button type="button" class="tool-help-btn tool-help-btn--sm" data-tool-help="prune" title="About Prune Inventory" aria-label="Help: Prune Inventory" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           </button>
         </div>
       </div>
@@ -1726,6 +1730,7 @@
 <div id="card-preview"><img id="card-preview-img" alt="" /></div>
 <div id="displays-print-root" aria-hidden="true"></div>
 <div id="orders-print-root" aria-hidden="true"></div>
+<div id="prune-print-root" aria-hidden="true"></div>
 <div id="tool-help-popover" class="tool-help-popover" role="dialog" aria-labelledby="tool-help-title" hidden></div>
 <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
 
@@ -1733,8 +1738,13 @@
 <div id="prune-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="prune-modal-title" hidden>
   <div class="modal" style="max-width:900px">
     <div class="modal-header">
-      <strong id="prune-modal-title">Prune Inventory</strong>
-      <button type="button" id="prune-close-btn" class="modal-close" aria-label="Close">×</button>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <strong id="prune-modal-title">Prune Inventory</strong>
+        <button type="button" class="tool-help-btn" data-tool-help="prune" title="About Prune Inventory" aria-label="Help: Prune Inventory" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
+      </div>
+      <button type="button" id="close-prune-btn" class="btn-sm">Close (Esc)</button>
     </div>
     <div class="modal-body">
 
@@ -1748,7 +1758,7 @@
           Market price ≤
           <span style="position:relative;display:inline-flex;align-items:center">
             <span style="position:absolute;left:7px;color:var(--muted);font-size:13px;pointer-events:none">$</span>
-            <input id="prune-threshold-input" type="number" min="0" step="0.25" value="1.00"
+            <input id="prune-threshold-input" type="number" min="0" step="0.25" value="0.25"
               style="width:72px;padding-left:18px" aria-label="Market price threshold" />
           </span>
         </label>
@@ -1773,11 +1783,11 @@
     </div>
     <div class="modal-footer">
       <span id="prune-status" style="flex:1;font-size:12px;color:var(--muted)"></span>
+      <button type="button" id="prune-print-btn" class="btn-sm" title="Print prune list" disabled>🖨 Print</button>
       <button type="button" id="prune-export-btn" class="btn-sm" disabled>Download CSV</button>
       <button type="button" id="prune-remove-btn" class="btn-primary btn-sm" style="background:var(--error,#c0392b)" disabled>
         Remove 0 SKUs from inventory
       </button>
-      <button type="button" id="prune-close-btn-footer" class="btn-sm">Close</button>
     </div>
   </div>
 </div>

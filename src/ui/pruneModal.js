@@ -17,11 +17,37 @@ import { applyOptimisticStockAdjustment } from "./pricing.js";
 // ── Module state ──────────────────────────────────────────────────────────────
 let _threshold      = 1.00;   // market price ceiling (inclusive)
 let _includeNoPrice = false;  // include SKUs with no market price data (0)
+let _productLine    = "";     // "" = all games, otherwise exact productLine string
 let _matches        = [];     // current filtered entries
 let _submitting     = false;
 let _confirmed      = false;  // first-click confirm gate for the remove button
 let _trapCleanup    = null;
 let _refreshTimer   = null;
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+/** Returns sorted unique productLine strings found in live inventory. */
+function discoverProductLines() {
+  const lines = new Set();
+  for (const [key, entry] of app.inventory) {
+    if (!entry.skuId || String(entry.skuId) !== key) continue;
+    if (entry.productLine) lines.add(entry.productLine);
+  }
+  return [...lines].sort();
+}
+
+/** Builds RFC 4180 CSV text from a list of inventory entries. */
+function buildCsv(list) {
+  const header = ["SKU", "Product Line", "Card Name", "Set", "Number",
+                  "Condition", "Printing", "Qty", "Listed Price", "Market Price"];
+  const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const rows = list.map(e => [
+    e.skuId, e.productLine || "", e.cardName || "", e.setName || "",
+    e.number || "", e.condition || "", e.foilType || "",
+    e.qty, (e.price || 0).toFixed(2), (e.marketPrice || 0).toFixed(2),
+  ].map(q).join(","));
+  return [header.map(q).join(","), ...rows].join("\r\n");
+}
 
 // ── Filter ────────────────────────────────────────────────────────────────────
 
@@ -31,15 +57,18 @@ let _refreshTimer   = null;
  * secondary keys don't create duplicates.
  */
 function buildMatchList() {
-  const thresh      = _threshold;
-  const noPrice     = _includeNoPrice;
-  const result      = [];
+  const thresh   = _threshold;
+  const noPrice  = _includeNoPrice;
+  const plFilter = _productLine.toLowerCase();
+  const result   = [];
 
   for (const [key, entry] of app.inventory) {
     // Skip secondary (name|num|cond|foil) keys — only process primary SKU keys
     if (!entry.skuId || String(entry.skuId) !== key) continue;
     if (!entry.qty   || entry.qty <= 0)               continue;
     if (!entry.cardName)                              continue;
+
+    if (plFilter && (entry.productLine || "").toLowerCase() !== plFilter) continue;
 
     const mkt = entry.marketPrice || 0;
     if (mkt === 0 && !noPrice) continue;
@@ -108,6 +137,15 @@ function renderTable(list) {
     </table>`;
 }
 
+function renderGameSelect() {
+  if (!el.pruneGameSelect) return;
+  const lines = discoverProductLines();
+  const opts  = [`<option value="">All Games</option>`,
+    ...lines.map(pl => `<option value="${esc(pl)}"${pl === _productLine ? " selected" : ""}>${esc(pl)}</option>`),
+  ];
+  el.pruneGameSelect.innerHTML = opts.join("");
+}
+
 function renderBody() {
   if (!el.pruneContent || !el.pruneSummary || !el.pruneRemoveBtn) return;
 
@@ -117,9 +155,11 @@ function renderBody() {
   el.pruneContent.innerHTML = renderTable(_matches);
   el.pruneSummary.textContent = summaryLine(_matches);
 
-  el.pruneRemoveBtn.disabled   = _matches.length === 0 || _submitting;
+  const hasMatches = _matches.length > 0;
+  el.pruneRemoveBtn.disabled   = !hasMatches || _submitting;
   el.pruneRemoveBtn.textContent = `Remove ${_matches.length.toLocaleString()} SKU${_matches.length !== 1 ? "s" : ""} from inventory`;
   el.pruneRemoveBtn.classList.remove("prune-remove-btn--confirm");
+  if (el.pruneExportBtn) el.pruneExportBtn.disabled = !hasMatches;
   if (el.pruneStatus) el.pruneStatus.textContent = "";
 }
 
@@ -204,6 +244,7 @@ export function openPruneModal() {
   _submitting = false;
   _confirmed  = false;
 
+  renderGameSelect();
   renderBody();
 
   el.pruneModal.classList.add("open");
@@ -230,6 +271,12 @@ export function initPruneUI() {
   // Close buttons (header + footer) + backdrop click
   el.pruneCloseBtn?.addEventListener("click", closePruneModal);
   el.pruneCloseBtnFooter?.addEventListener("click", closePruneModal);
+
+  // Game / product-line filter
+  el.pruneGameSelect?.addEventListener("change", () => {
+    _productLine = el.pruneGameSelect.value;
+    renderBody();
+  });
   el.pruneModal.addEventListener("click", e => {
     if (e.target === el.pruneModal) closePruneModal();
   });
@@ -264,6 +311,20 @@ export function initPruneUI() {
 
   // Remove button
   el.pruneRemoveBtn?.addEventListener("click", () => runPrune());
+
+  // CSV export
+  el.pruneExportBtn?.addEventListener("click", () => {
+    if (!_matches.length) return;
+    const csv  = buildCsv(_matches);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url  = URL.createObjectURL(blob);
+    const a    = Object.assign(document.createElement("a"), {
+      href: url, download: `prune-inventory-${new Date().toISOString().slice(0,10)}.csv`,
+    });
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 2000);
+  });
 
   // Open trigger
   el.pruneBtn?.addEventListener("click", () => openPruneModal());

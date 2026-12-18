@@ -1731,15 +1731,19 @@
 
 <!-- ── Prune Inventory Modal ─────────────────────────────────────── -->
 <div id="prune-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="prune-modal-title" hidden>
-  <div class="modal-dialog" style="max-width:860px;display:flex;flex-direction:column;max-height:90vh">
+  <div class="modal" style="max-width:900px">
     <div class="modal-header">
       <strong id="prune-modal-title">Prune Inventory</strong>
       <button type="button" id="prune-close-btn" class="modal-close" aria-label="Close">×</button>
     </div>
-    <div class="modal-body" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:12px">
+    <div class="modal-body">
 
       <!-- Controls bar -->
       <div class="prune-controls-bar" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <label style="display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px">
+          Game
+          <select id="prune-game-select" aria-label="Filter by game" style="width:auto"></select>
+        </label>
         <label style="display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px">
           Market price ≤
           <span style="position:relative;display:inline-flex;align-items:center">
@@ -1764,11 +1768,12 @@
       <p id="prune-summary" style="font-size:12px;color:var(--muted);margin:0"></p>
 
       <!-- Results table -->
-      <div id="prune-content" style="flex:1;overflow-y:auto;min-height:0"></div>
+      <div id="prune-content"></div>
 
     </div>
-    <div class="modal-footer" style="display:flex;align-items:center;gap:10px;padding:10px 16px;border-top:1px solid var(--border)">
+    <div class="modal-footer">
       <span id="prune-status" style="flex:1;font-size:12px;color:var(--muted)"></span>
+      <button type="button" id="prune-export-btn" class="btn-sm" disabled>Download CSV</button>
       <button type="button" id="prune-remove-btn" class="btn-primary btn-sm" style="background:var(--error,#c0392b)" disabled>
         Remove 0 SKUs from inventory
       </button>

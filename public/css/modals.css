@@ -987,6 +987,13 @@ pre.csv-preview {
     print-color-adjust: exact;
   }
   .print-order-hdr:first-child td { border-top: none; }
+
+  /* Multi-quantity rows — amber tint, same visual language as the web modal */
+  .orders-row--multi td {
+    background: #fef3c7;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
 }
 
 /* ── Store Credit Modal ─────────────────────────────────────────────── */

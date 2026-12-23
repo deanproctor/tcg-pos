@@ -8,6 +8,7 @@ import {
   flushPendingSaleQueue, loadSavedSheetConfig, getSheetConfig,
   getAuthToken, sheetsReadTab,
   readShopifySyncedIds, appendShopifySyncEntry,
+  readOrderNotes, upsertOrderNote, deleteOrderNote,
 } from "./ui/sheetsIntegration.js";
 import { syncOnlineSalesAndSummary, syncInventoryAgeFromCsv } from "./ui/sheetsAnalytics.js";
 import {
@@ -284,6 +285,59 @@ chrome.runtime.onMessage?.addListener((msg, _sender, respond) => {
         });
       })
       .catch(err => respond({ error: err.message || String(err) }));
+    return true;
+  }
+
+  // ── Order Notes (content script on sellerportal.tcgplayer.com/orders) ────
+  if (msg.type === "GET_ORDER_NOTES") {
+    (async () => {
+      try {
+        await loadSavedSheetConfig();
+        const token = await getAuthToken(false);
+        const notes = await readOrderNotes(token);
+        respond({ ok: true, notes });
+      } catch (err) {
+        respond({ ok: false, error: err?.message || String(err) });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === "SAVE_ORDER_NOTE") {
+    const { orderId, note, rowIndex = null } = msg;
+    if (!orderId || !note) {
+      respond({ ok: false, error: "Missing orderId or note" });
+      return true;
+    }
+    (async () => {
+      try {
+        await loadSavedSheetConfig();
+        const token = await getAuthToken(false);
+        await upsertOrderNote(orderId, note, token, rowIndex);
+        respond({ ok: true });
+      } catch (err) {
+        respond({ ok: false, error: err?.message || String(err) });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === "DELETE_ORDER_NOTE") {
+    const { rowIndex } = msg;
+    if (!rowIndex) {
+      respond({ ok: false, error: "Missing rowIndex" });
+      return true;
+    }
+    (async () => {
+      try {
+        await loadSavedSheetConfig();
+        const token = await getAuthToken(false);
+        await deleteOrderNote(rowIndex, token);
+        respond({ ok: true });
+      } catch (err) {
+        respond({ ok: false, error: err?.message || String(err) });
+      }
+    })();
     return true;
   }
 

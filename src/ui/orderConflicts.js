@@ -861,7 +861,7 @@ function buildOrdersPrintHtml() {
       ? `<td class="orders-print-thumb"><img src="${esc(imgSrc)}" alt="" /></td>`
       : `<td class="orders-print-thumb"></td>`;
     return `
-      <tr>
+      <tr${it.qty > 1 ? ` class="orders-row--multi"` : ""}>
         <td style="text-align:right;color:#64748b">${rowNum}</td>
         ${thumbCell}
         <td>${nameCell}</td>

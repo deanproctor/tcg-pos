@@ -43,9 +43,10 @@ let _onlineTab             = SHEET_ONLINE_TAB_DEFAULT;
 let _summaryTab            = SHEET_SUMMARY_TAB_DEFAULT;
 let _creditTab             = CREDIT_TAB_DEFAULT;
 let _customersTab          = CUSTOMERS_TAB_DEFAULT;
-let _headerEnsured         = false;
-let _creditHeaderEnsured   = false;
+let _headerEnsured          = false;
+let _creditHeaderEnsured    = false;
 let _customersHeaderEnsured = false;
+let _orderNotesHeaderEnsured = false;
 const _numericSheetIdCache = new Map();
 let _flushPromise = null;
 
@@ -101,6 +102,7 @@ export function setSheetConfig(id, tab, { onlineTab, summaryTab, creditTab, cust
     _customersTab = next;
   }
   _headerEnsured = false;
+  _orderNotesHeaderEnsured = false;
 }
 
 /** Return the current Sheets config (id, tabs, and factory defaults). */
@@ -994,3 +996,154 @@ export async function clearShopifySyncRecords(token) {
   await ensureShopifySyncHeader(token);
 }
 
+
+/* ── Order Notes tab ─────────────────────────────────────────────────── */
+//
+// A per-order freeform notes tab on the seller's Google Spreadsheet.
+// Injected into sellerportal.tcgplayer.com/orders by the content script.
+//
+// Tab name  : "Order Notes"
+// Columns   : Order ID | Note | Updated At
+//
+
+const ORDER_NOTES_TAB  = "Order Notes";
+const ORDER_NOTES_COLS = ["Order ID", "Note", "Updated At"];
+
+/**
+ * Ensure the "Order Notes" tab exists and has the correct header row.
+ * Creates the tab on first use; runs at most once per setSheetConfig cycle.
+ */
+async function ensureOrderNotesHeader(token) {
+  if (_orderNotesHeaderEnsured) return;
+
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
+    + encodeURIComponent(`${quoteSheetTab(ORDER_NOTES_TAB)}!A1`);
+  const resp = await fetchWithRetry(
+    url,
+    { headers: { "Authorization": `Bearer ${token}` } },
+    { timeoutMs: 12_000, maxRetries: 1 }
+  );
+
+  if (resp.ok) {
+    const a1 = String((await resp.json()).values?.[0]?.[0] ?? "").trim();
+    if (a1 === "Order ID") { _orderNotesHeaderEnsured = true; return; }
+    // Tab exists but header is wrong or missing — write it now.
+    await sheetsAppendToTab([ORDER_NOTES_COLS], ORDER_NOTES_TAB, token, { valueInputOption: "RAW" });
+    _orderNotesHeaderEnsured = true;
+    return;
+  }
+  if (resp.status === 400) {
+    // Tab doesn't exist — create it then write the header.
+    await addSheetTab(ORDER_NOTES_TAB, token);
+    await sheetsAppendToTab([ORDER_NOTES_COLS], ORDER_NOTES_TAB, token, { valueInputOption: "RAW" });
+    _orderNotesHeaderEnsured = true;
+    return;
+  }
+  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  throw new Error(`Sheets API HTTP ${resp.status} reading "${ORDER_NOTES_TAB}" tab`);
+}
+
+/**
+ * Read all order notes.
+ * Returns a plain object: { [orderId]: { note: string, rowIndex: number } }
+ * rowIndex is 1-based (header occupies row 1, first data row = 2).
+ *
+ * @param {string} token - Google OAuth access token
+ * @returns {Promise<Record<string, { note: string, rowIndex: number }>>}
+ */
+export async function readOrderNotes(token) {
+  await ensureOrderNotesHeader(token);
+  const rows = await sheetsReadTab(ORDER_NOTES_TAB, token, { allowMissing: true });
+
+  // sheetsReadTab only strips headers whose first cell is "Date" or "Customer ID".
+  // Strip the "Order ID" header manually when it's present.
+  const dataRows = rows.length && String(rows[0]?.[0] ?? "").trim() === "Order ID"
+    ? rows.slice(1)
+    : rows;
+
+  const result = {};
+  dataRows.forEach((row, i) => {
+    const orderId = String(row[0] ?? "").trim();
+    const note    = String(row[1] ?? "").trim();
+    if (orderId) {
+      // rowIndex: i is 0-based within dataRows; +1 for the header row; +1 for 1-based index = i+2
+      result[orderId] = { note, rowIndex: i + 2 };
+    }
+  });
+  return result;
+}
+
+/**
+ * Save or update a note for an order.
+ * When rowIndex is provided the existing row is updated in-place (PUT).
+ * Otherwise a new row is appended.
+ *
+ * @param {string}      orderId   - TCGplayer order number
+ * @param {string}      noteText  - Note content (non-empty)
+ * @param {string}      token     - Google OAuth access token
+ * @param {number|null} rowIndex  - 1-based sheet row of the existing note, or null for new
+ */
+export async function upsertOrderNote(orderId, noteText, token, rowIndex = null) {
+  await ensureOrderNotesHeader(token);
+  const updatedAt = new Date().toLocaleString("en-US", {
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hour12: true,
+  });
+
+  if (rowIndex != null) {
+    // Update the entire row in-place via values.update (PUT).
+    const range = `${quoteSheetTab(ORDER_NOTES_TAB)}!A${rowIndex}:C${rowIndex}`;
+    const url   = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
+      + `${encodeURIComponent(range)}?valueInputOption=RAW`;
+    const resp  = await fetchWithRetry(
+      url,
+      {
+        method:  "PUT",
+        headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+        body:    JSON.stringify({ values: [[String(orderId), noteText, updatedAt]] }),
+      },
+      { timeoutMs: 15_000, maxRetries: 1 }
+    );
+    if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+    if (!resp.ok) throw new Error(`Sheets API HTTP ${resp.status} updating Order Notes row ${rowIndex}`);
+  } else {
+    await sheetsAppendToTab(
+      [[String(orderId), noteText, updatedAt]],
+      ORDER_NOTES_TAB, token,
+      { valueInputOption: "RAW" }
+    );
+  }
+}
+
+/**
+ * Delete the note row for an order by its 1-based sheet row index.
+ *
+ * @param {number} rowIndex - 1-based sheet row to delete
+ * @param {string} token    - Google OAuth access token
+ */
+export async function deleteOrderNote(rowIndex, token) {
+  const numericTabId = await resolveNumericTabId(ORDER_NOTES_TAB, token);
+  const url  = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}:batchUpdate`;
+  const resp = await fetchWithRetry(
+    url,
+    {
+      method:  "POST",
+      headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+      body:    JSON.stringify({
+        requests: [{
+          deleteDimension: {
+            range: {
+              sheetId:    numericTabId,
+              dimension:  "ROWS",
+              startIndex: rowIndex - 1,  // 0-based, inclusive
+              endIndex:   rowIndex,       // 0-based, exclusive
+            }
+          }
+        }]
+      }),
+    },
+    { timeoutMs: 15_000, maxRetries: 1 }
+  );
+  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  if (!resp.ok) throw new Error(`Sheets batchUpdate HTTP ${resp.status} deleting Order Notes row ${rowIndex}`);
+}

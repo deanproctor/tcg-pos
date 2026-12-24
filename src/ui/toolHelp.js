@@ -56,6 +56,20 @@ export const TOOL_HELP_CONTENT = {
     ],
     tip: "Conflict badges automatically appear on search results, cart rows, Price Check rows, and the checkout confirmation dialog whenever an item overlaps an unshipped order.",
   },
+  "alerts": {
+    title: "Price-Spike & Banlist Alerts",
+    shortcut: "Alt+A",
+    summary:
+      "Monitors your in-stock inventory for unusual price spikes, potential buyouts, and recent format-ban events so you can act before the market moves against you.",
+    howTo: [
+      "Open Alerts (Alt+A) to see the Spikes tab — cards whose current market price has jumped significantly above the baseline captured at last inventory sync.",
+      "Filter by game, signal type (Spike, Buyout Risk, Watchlist), or search by card name; click Dismiss on any row to suppress it until the next significant price change.",
+      "Switch to the Banlist tab to browse recently banned or restricted cards across formats; click Sync Banlist to refresh from the latest published ban lists.",
+      "Add cards to the Watchlist (enter name and optional tag) to track specific items regardless of price movement.",
+      "Click Reprice Selected to open the repricing tool pre-loaded with the highlighted spike cards.",
+    ],
+    tip: "Alert thresholds (minimum market price, spike %, buyout ratio) are configurable under Settings → Alerts.",
+  },
   "reprice": {
     title: "Inventory Repricing",
     shortcut: "Alt+R",

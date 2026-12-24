@@ -658,6 +658,74 @@
 </div>
 
 
+<!-- ── Price-Spike & Banlist Alerts Modal ────────────────────────── -->
+<div id="alerts-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="alerts-modal-title">
+  <div class="modal modal--wide">
+    <div class="modal-header">
+      <div class="tool-title-group">
+        <strong id="alerts-modal-title">Price-Spike &amp; Banlist Alerts</strong>
+        <button type="button" class="tool-help-btn" data-tool-help="alerts" title="About Price-Spike &amp; Banlist Alerts" aria-label="Help: Price-Spike &amp; Banlist Alerts" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
+      </div>
+      <button id="close-alerts-btn" class="btn-sm">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <div id="alerts-status" class="status-line"></div>
+      <div id="alerts-error"  class="error-line"  hidden></div>
+      <div id="alerts-kpis"   class="kpi-row"     hidden></div>
+      <!-- Tabs -->
+      <div class="tab-bar" role="tablist" aria-label="Alerts sections" style="margin-bottom:10px">
+        <button type="button" id="alerts-tab-spikes"  class="tab-btn active" role="tab" aria-selected="true"  aria-controls="alerts-spikes-panel">Spikes</button>
+        <button type="button" id="alerts-tab-banlist" class="tab-btn"        role="tab" aria-selected="false" aria-controls="alerts-banlist-panel">Banlist</button>
+      </div>
+      <!-- Spikes panel -->
+      <div id="alerts-spikes-panel" role="tabpanel">
+        <div class="toolbar-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+          <input  type="search" id="alerts-spike-search" placeholder="Filter by name…" style="flex:1;min-width:140px">
+          <select id="alerts-spike-game"   aria-label="Filter by game">  <option value="">All Games</option></select>
+          <select id="alerts-spike-signal" aria-label="Filter by signal"><option value="">All Signals</option></select>
+          <label style="display:flex;align-items:center;gap:4px;font-size:12px">
+            <input type="checkbox" id="alerts-show-dismissed"> Show dismissed
+          </label>
+        </div>
+        <div id="alerts-spikes-table"></div>
+        <div class="modal-footer-row" style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+          <button type="button" id="alerts-reset-baseline-btn" class="btn-sm">Reset Baseline</button>
+          <button type="button" id="alerts-export-btn"         class="btn-sm">Export CSV</button>
+          <button type="button" id="alerts-reprice-selected-btn" class="btn-sm btn-primary" disabled>Reprice Selected</button>
+          <button type="button" id="alerts-edit-settings-btn"  class="btn-sm" style="margin-left:auto">Alert Rules</button>
+        </div>
+      </div>
+      <!-- Banlist panel -->
+      <div id="alerts-banlist-panel" role="tabpanel" hidden>
+        <div class="toolbar-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+          <input  type="search" id="alerts-ban-search"  placeholder="Filter by name…" style="flex:1;min-width:140px">
+          <select id="alerts-ban-format" aria-label="Filter by format"><option value="">All Formats</option></select>
+          <label style="display:flex;align-items:center;gap:4px;font-size:12px">
+            <input type="checkbox" id="alerts-ban-recent-only"> Recent only
+          </label>
+          <button type="button" id="alerts-sync-banlist-btn" class="btn-sm">Sync Banlist</button>
+        </div>
+        <div id="alerts-banlist-table"></div>
+        <div id="alerts-ban-status" class="status-line"></div>
+        <div id="alerts-ban-error"  class="error-line" hidden></div>
+        <!-- Watchlist -->
+        <div style="margin-top:16px">
+          <div id="alerts-watchlist-chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px"></div>
+          <form id="alerts-watchlist-form" style="display:flex;gap:6px;flex-wrap:wrap">
+            <input type="text"   id="alerts-watch-name" placeholder="Card name" required style="flex:2;min-width:120px">
+            <select             id="alerts-watch-game"  aria-label="Game"><option value="">All</option></select>
+            <input type="text"   id="alerts-watch-tag"  placeholder="Tag (optional)" style="flex:1;min-width:80px">
+            <input type="text"   id="alerts-watch-note" placeholder="Note (optional)" style="flex:2;min-width:100px">
+            <button type="submit" class="btn-sm btn-primary">Add</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- ── Store Credit Modal ─────────────────────────────────────────── -->
 <div id="store-credit-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sc-modal-title">
   <div class="modal sc-modal">

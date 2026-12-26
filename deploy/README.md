@@ -4,9 +4,9 @@ TCGplayer POS supports automatic self-hosted updates via signed `.crx` packages 
 
 | Setting | Value |
 |---|---|
-| **Extension ID** | `miekgonajioafbnknaocdpkhiaegelal` |
+| **Extension ID** | `ldedpeikkiabmadaedcfhjljmajbdghb` |
 | **Update manifest URL** | `https://github.com/deanproctor/tcg-pos/releases/latest/download/updates.xml` |
-| **Policy value** | `miekgonajioafbnknaocdpkhiaegelal;https://github.com/deanproctor/tcg-pos/releases/latest/download/updates.xml` |
+| **Policy value** | `ldedpeikkiabmadaedcfhjljmajbdghb;https://github.com/deanproctor/tcg-pos/releases/latest/download/updates.xml` |
 
 ---
 
@@ -32,7 +32,7 @@ The GitHub Actions workflow (`.github/workflows/release-crx.yml`) signs every re
    ```
    > **Important:** Generating a new key changes the Extension ID. Before releasing, you must:
    > 1. Replace `"key"` in `manifest.json` with the new base64 public key printed by the script.
-   > 2. Replace `miekgonajioafbnknaocdpkhiaegelal` in `deploy/` policy files with the new Extension ID.
+   > 2. Replace `ldedpeikkiabmadaedcfhjljmajbdghb` in `deploy/` policy files with the new Extension ID.
    > 3. Update the **Item ID** on your Chrome Extension OAuth 2.0 Client ID in **Google Cloud Console** so Google Sheets authentication (`chrome.identity.getAuthToken`) continues to work.
 
 3. Add the `.pem` contents (raw PEM text, or base64-encoded PEM) to GitHub:
@@ -44,22 +44,31 @@ The GitHub Actions workflow (`.github/workflows/release-crx.yml`) signs every re
 
 ---
 
-## 2. Cutting a Release
+## 2. Cutting a Release (Semantic Versioning)
 
-Whenever you want register PCs to auto-update:
+This repository follows strict **Semantic Versioning** (`MAJOR.MINOR.PATCH`):
+- **`MAJOR`** (`1.0.0` → `2.0.0`): breaking changes (e.g. incompatible Google Sheets schema or removed workflows)
+- **`MINOR`** (`0.1.1` → `0.2.0`): backward-compatible new features
+- **`PATCH`** (`0.1.1` → `0.1.2`): backward-compatible bug fixes or small tweaks
 
-1. Bump `"version"` in both `manifest.json` and `package.json` (e.g. `0.1.2`).
-2. Commit, tag, and push:
+> **Chrome requirement:** `manifest.json` only accepts numeric dot-separated versions — do not use prerelease suffixes like `-beta.1`. Both `manifest.json` and `package.json` must always match; `pack-crx.js` enforces strict SemVer and parity on every release build.
+
+Whenever you want register PCs to auto-update (with a clean working tree):
+
+1. Bump version, commit, and create annotated tag `vX.Y.Z`:
    ```bash
-   git add manifest.json package.json
-   git commit -m "Release v0.1.2"
-   git tag v0.1.2
+   npm run release -- patch    # or: minor, major, or explicit 1.0.0
+   ```
+   *(To update version files without committing/tagging yet, run `npm run version:patch`, `version:minor`, or `version:major`. Add `--push` to `npm run release` to push immediately.)*
+2. Push the release commit and tag:
+   ```bash
    git push origin master --tags
    ```
 3. The **Release CRX Extension** GitHub Actions workflow runs automatically:
    - Runs `npm run lint`
+   - Verifies strict SemVer, `manifest.json`/`package.json` parity, and tag match
    - Packages and signs `dist/tcg-pos.crx` (CRX3) and self-verifies the signature
-   - Generates `dist/updates.xml` pointing to `releases/download/v0.1.2/tcg-pos.crx`
+   - Generates `dist/updates.xml` pointing to `releases/download/vX.Y.Z/tcg-pos.crx`
    - Creates the GitHub Release and uploads `tcg-pos.crx` (`application/x-chrome-extension`) and `updates.xml` (`application/xml`)
 
 You can also run the packager locally to inspect output before tagging:
@@ -107,6 +116,6 @@ sudo ./deploy/macos/install-policy.sh
 
 ## 4. Verifying & Triggering Updates
 
-1. Open `chrome://policy` and click **Reload policies**. Confirm `ExtensionInstallForcelist` lists `miekgonajioafbnknaocdpkhiaegelal;https://github.com/deanproctor/tcg-pos/releases/latest/download/updates.xml` with status **OK**.
+1. Open `chrome://policy` and click **Reload policies**. Confirm `ExtensionInstallForcelist` lists `ldedpeikkiabmadaedcfhjljmajbdghb;https://github.com/deanproctor/tcg-pos/releases/latest/download/updates.xml` with status **OK**.
 2. Open `chrome://extensions`, confirm **TCGplayer POS** is installed (marked "Installed by your administrator").
 3. Chrome checks `updates.xml` automatically every ~5 hours. To pull a new release immediately, enable Developer mode on `chrome://extensions` and click **Update**.

@@ -5,4 +5,4 @@ Windows Registry Editor Version 5.00
 ; so existing ExtensionInstallForcelist entries are preserved.
 
 [HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist]
-"1"="miekgonajioafbnknaocdpkhiaegelal;https://github.com/deanproctor/tcg-pos/releases/latest/download/updates.xml"
+"1"="ldedpeikkiabmadaedcfhjljmajbdghb;https://github.com/deanproctor/tcg-pos/releases/latest/download/updates.xml"

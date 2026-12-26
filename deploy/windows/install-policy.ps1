@@ -9,7 +9,7 @@
 #>
 
 param(
-  [string]$ExtensionId = "miekgonajioafbnknaocdpkhiaegelal",
+  [string]$ExtensionId = "ldedpeikkiabmadaedcfhjljmajbdghb",
   [string]$UpdateUrl   = "https://github.com/deanproctor/tcg-pos/releases/latest/download/updates.xml"
 )
 

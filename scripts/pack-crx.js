@@ -37,6 +37,7 @@ const REPO_ROOT = path.resolve(__dirname, "..");
 
 const DEFAULT_REPO = "deanproctor/tcg-pos";
 const DEFAULT_CRX_NAME = "tcg-pos.crx";
+export const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const CRX3_MAGIC = Buffer.from("Cr24", "ascii");
 const CRX3_VERSION = 3;
 const CRX3_SIGNED_DATA_PREFIX = Buffer.from("CRX3 SignedData\0", "ascii");
@@ -349,18 +350,34 @@ function main() {
   const opts = parseArgs(process.argv.slice(2));
 
   const manifestPath = path.join(REPO_ROOT, "manifest.json");
+  const pkgPath = path.join(REPO_ROOT, "package.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
   const version = manifest.version;
   if (!version) {
     throw new Error("manifest.json is missing a 'version' field");
   }
+  if (!SEMVER_RE.test(version)) {
+    throw new Error(
+      `manifest.json version '${version}' is not strict SemVer (MAJOR.MINOR.PATCH, e.g. 1.2.3).`
+    );
+  }
+  if (pkg.version !== version) {
+    throw new Error(
+      `Version mismatch: manifest.json is '${version}' but package.json is '${pkg.version}'. ` +
+      "Use 'npm run version:patch|minor|major' or 'npm run release -- <target>' to keep them in sync."
+    );
+  }
 
   const tag = opts.tag || `v${version}`;
-  const tagVersion = tag.replace(/^v/, "");
+  if (!/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag)) {
+    throw new Error(`Release tag '${tag}' must follow SemVer format 'vMAJOR.MINOR.PATCH' (e.g. v1.0.0).`);
+  }
+  const tagVersion = tag.slice(1);
   if (tagVersion !== version) {
     throw new Error(
       `Release tag '${tag}' does not match manifest.json version '${version}'. ` +
-      "Bump manifest.json (and package.json) to match the tag before releasing."
+      "Bump manifest.json and package.json with 'npm run release -- <patch|minor|major|X.Y.Z>' before releasing."
     );
   }
 

@@ -75,7 +75,7 @@ This is the most common source of wasted time.
 import urllib.request, json
 o = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 req = urllib.request.Request(
-    "http://172.31.192.1:19222/json/new?chrome-extension://miekgonajioafbnknaocdpkhiaegelal/public/pos.html",
+    "http://172.31.192.1:19222/json/new?chrome-extension://ldedpeikkiabmadaedcfhjljmajbdghb/public/pos.html",
     method="PUT"
 )
 t = json.loads(o.open(req).read())

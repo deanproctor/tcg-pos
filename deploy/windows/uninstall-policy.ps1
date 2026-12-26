@@ -5,7 +5,7 @@
 #>
 
 param(
-  [string]$ExtensionId = "miekgonajioafbnknaocdpkhiaegelal"
+  [string]$ExtensionId = "ldedpeikkiabmadaedcfhjljmajbdghb"
 )
 
 $ErrorActionPreference = "Stop"

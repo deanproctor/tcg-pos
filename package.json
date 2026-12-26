@@ -16,7 +16,11 @@
     "pack": "zip -r tcg-pos-$npm_package_version.zip manifest.json src/ public/ -x '*.DS_Store'",
     "pack:crx": "node scripts/pack-crx.js",
     "crx:id": "node scripts/ext-key.js",
-    "crx:keygen": "node scripts/ext-key.js --generate"
+    "crx:keygen": "node scripts/ext-key.js --generate",
+    "version:patch": "node scripts/bump-version.js patch",
+    "version:minor": "node scripts/bump-version.js minor",
+    "version:major": "node scripts/bump-version.js major",
+    "release": "node scripts/bump-version.js --tag"
   },
   "devDependencies": {
     "@eslint/js": "^9.19.0",

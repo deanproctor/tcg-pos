@@ -15,10 +15,10 @@ import {
   scryfallCardLookup, scryfallSetLookup, scryfallImageUrl,
 } from "../api/scryfallApi.js";
 import {
-  app, el, hooks, SUPPORTED_PL_NAMES,
+  app, state, el, hooks, SUPPORTED_PL_NAMES,
   resolveProductLineIdFromName, getProductLineConfigById, getRowProductLineId, getRowProductLineConfig,
-  productLineColorClass, renderProductLineBadge, getConditionsForProductLine, getFoilTypesForProductLine,
-  renderConditionBadge, trapFocus, showToast, fmt, esc, iconSvg, buildTcgUrl,
+  renderProductLineBadge, getConditionsForProductLine, getFoilTypesForProductLine,
+  renderConditionBadge, pushModal, popModal, showToast, fmt, esc, iconSvg, buildTcgUrl, roundCents,
 } from "./posState.js";
 import { resolvePrice, estimateMarketPrice } from "./pricing.js";
 import { addCardToCartWithFlash } from "./cart.js";
@@ -27,9 +27,8 @@ import { getOrderConflict, renderConflictBadge } from "./orderConflicts.js";
 import { initPriceCheckTypeahead } from "./typeahead.js";
 
 let _pcAbortCtrl    = null;
-let _pcSeq            = 0;
-let _pcTrapCleanup    = null;
-let _pcResults        = [];
+let _pcSeq          = 0;
+let _pcResults      = [];
 let _pcSelectedCard   = null;
 let _pcMatrixRows     = [];
 let _pcProductLineId  = 0;
@@ -251,9 +250,27 @@ function buildMatrixRows(card, marketInfo) {
   return rows;
 }
 
+function getRowActiveListQty(row) {
+  const list = state.isBuyMode ? state.buyList : state.cart;
+  if (!list?.length) return 0;
+  const pid  = Math.round(Number(row.card?.tcgplayerId)) || 0;
+  const cond = row.condition || "Near Mint";
+  const foil = row.foilType  || "Normal";
+  let total = 0;
+  for (const r of list) {
+    if ((r.condition || "Near Mint") !== cond) continue;
+    if ((r.foilType  || "Normal")    !== foil) continue;
+    if (pid > 0 && Math.round(Number(r.tcgplayerId)) === pid) total += r.qty;
+    else if (row.sku > 0 && Number(r.inventorySkuId || r.baseSku || 0) === row.sku) total += r.qty;
+  }
+  return total;
+}
+
 function renderPriceCheckDetail(card, { loading = false, marketInfo = null } = {}) {
-  const plId   = getRowProductLineId(card);
-  const cfg    = getRowProductLineConfig(card);
+  const plId       = getRowProductLineId(card);
+  const cfg        = getRowProductLineConfig(card);
+  const cashRate   = Number(app.settingsCfg?.posBuyCashRate)   || 0.55;
+  const creditRate = Number(app.settingsCfg?.posBuyCreditRate) || 0.70;
   const tcgUrl = buildTcgUrl(Math.round(Number(card?.tcgplayerId))) ?? (() => {
     const slug = typeof cfg?.mpProductLineSlug === "string" ? cfg.mpProductLineSlug : "all";
     const q    = [card?.name, card?.setName].filter(Boolean).join(" ");
@@ -290,6 +307,12 @@ function renderPriceCheckDetail(card, { loading = false, marketInfo = null } = {
               const mktLabel = r.priceExact
                 ? fmt(r.marketPrice)
                 : `<span title="Estimated from base market price">${fmt(r.marketPrice)} <small style="color:var(--muted)">est</small></span>`;
+              const buyOffersHtml = state.isBuyMode && r.marketPrice > 0
+                ? `<div class="pc-buy-offers">Cash ${fmt(roundCents(r.marketPrice * cashRate))} · Cr ${fmt(roundCents(r.marketPrice * creditRate))}</div>`
+                : "";
+              const inListQty = getRowActiveListQty(r);
+              const addLabel  = state.isBuyMode ? "+ Buy" : "+ Cart";
+              const addText   = inListQty > 0 ? `${addLabel} (×${inListQty})` : addLabel;
               const fixDisabled = !(r.sku > 0) ? " disabled title=\"No TCGplayer SKU ID available\"" : "";
               const rowTcgUrl = buildTcgUrl(Math.round(Number(card?.tcgplayerId)), {
                 condition: r.condition,
@@ -302,13 +325,13 @@ function renderPriceCheckDetail(card, { loading = false, marketInfo = null } = {
                   </a>
                 </td>
                 <td style="font-size:12px">${esc(r.foilType)}</td>
-                <td style="text-align:right;font-variant-numeric:tabular-nums">${mktLabel}</td>
+                <td style="text-align:right;font-variant-numeric:tabular-nums">${mktLabel}${buyOffersHtml}</td>
                 <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:${r.listedPrice != null ? "700" : "400"};color:var(--${r.listedPrice != null ? "green" : "muted"})">
                   ${r.listedPrice != null ? fmt(r.listedPrice) : "—"}
                 </td>
                 <td style="text-align:right">${stockHtml}${conflictHtml}</td>
                 <td style="text-align:right;white-space:nowrap">
-                  <button type="button" class="btn-sm btn-primary" data-pc-add="${idx}" title="Add to active checkout cart">+ Cart</button>
+                  <button type="button" class="btn-sm btn-primary${inListQty > 0 ? " pc-add-btn--added" : ""}" data-pc-add="${idx}" title="${state.isBuyMode ? "Add to active buy list" : "Add to active checkout cart"}">${addText}</button>
                   <button type="button" class="btn-sm" data-pc-fix="${idx}"${fixDisabled} title="Edit inventory quantity, condition, or printing">${iconSvg("sliders", "ui-icon ui-icon--sm")} Edit</button>
                 </td>
               </tr>`;
@@ -380,7 +403,9 @@ async function selectPriceCheckCard(card) {
 }
 
 export function refreshOpenPriceCheck() {
-  if (!el.priceCheckModal?.classList.contains("open") || !_pcSelectedCard) return;
+  if (!el.priceCheckModal?.classList.contains("open")) return;
+  renderPriceCheckList();
+  if (!_pcSelectedCard) return;
   renderPriceCheckDetail(_pcSelectedCard, {
     loading:    false,
     marketInfo: _pcSelectedCard._marketInfo || null,
@@ -392,10 +417,6 @@ export function refreshOpenPriceCheck() {
 function syncPriceCheckPlUI(plId) {
   _pcProductLineId = Number(plId) || 0;
   const cfg = getProductLineConfigById(_pcProductLineId);
-  if (el.pcPlBadge) {
-    el.pcPlBadge.textContent = cfg.label;
-    el.pcPlBadge.className   = `pl-badge ${productLineColorClass(_pcProductLineId)}`;
-  }
   el.pcPlTabs?.querySelectorAll("[data-pc-plid]").forEach(btn => {
     const active = Number(btn.dataset.pcPlid) === _pcProductLineId;
     btn.classList.toggle("active", active);
@@ -409,13 +430,31 @@ function syncPriceCheckPlUI(plId) {
 export function openPriceCheckModal(prefillCard = null) {
   if (!el.priceCheckModal) return;
 
+  const prevPlId = _pcProductLineId;
   const initPlId = prefillCard
     ? (getRowProductLineId(prefillCard) || app.productLineId)
     : app.productLineId;
   syncPriceCheckPlUI(initPlId);
 
+  if (!prefillCard && initPlId !== prevPlId) {
+    _pcResults      = [];
+    _pcSelectedCard = null;
+    _pcMatrixRows   = [];
+    if (el.pcName) el.pcName.value = "";
+    if (el.pcSet)  el.pcSet.value  = "";
+    if (el.pcNum)  el.pcNum.value  = "";
+    if (el.pcStatus) el.pcStatus.textContent = "Enter a card name, collector #, or set code and press Enter.";
+    if (el.pcResultsList) el.pcResultsList.innerHTML = `<div class="history-empty" style="padding:20px 10px;font-size:12px">Search results appear here.</div>`;
+    if (el.pcDetail) el.pcDetail.innerHTML = `<div class="history-empty">Select a card to inspect per-condition Market Price, Listed Price, and Stock.</div>`;
+  }
+
+  if (el.pcModeBadge) {
+    el.pcModeBadge.textContent = state.isBuyMode ? "Buy Mode" : "Sell Mode";
+    el.pcModeBadge.classList.toggle("target-pill--buy", Boolean(state.isBuyMode));
+    el.pcModeBadge.classList.toggle("target-pill--sell", !state.isBuyMode);
+  }
   el.priceCheckModal.classList.add("open");
-  _pcTrapCleanup = trapFocus(el.priceCheckModal);
+  pushModal(el.priceCheckModal, { onClose: closePriceCheckModal });
 
   if (prefillCard) {
     _pcResults = [prefillCard];
@@ -433,14 +472,24 @@ export function closePriceCheckModal() {
   if (!el.priceCheckModal) return;
   _pcAbortCtrl?.abort();
   el.priceCheckModal.classList.remove("open");
-  if (_pcTrapCleanup) { _pcTrapCleanup(); _pcTrapCleanup = null; }
+  popModal(el.priceCheckModal);
 }
 
 export function initPriceCheckUI() {
   hooks.openPriceCheckModal   = openPriceCheckModal;
   hooks.refreshOpenPriceCheck = refreshOpenPriceCheck;
+  hooks.setPriceCheckPl       = nextPl => {
+    if (nextPl === _pcProductLineId) return;
+    syncPriceCheckPlUI(nextPl);
+    if (el.pcName?.value.trim() || el.pcSet?.value.trim() || el.pcNum?.value.trim()) {
+      runPriceCheckSearch();
+    }
+  };
 
-  initPriceCheckTypeahead({ onPickName: () => runPriceCheckSearch() });
+  initPriceCheckTypeahead({
+    onPickName: () => runPriceCheckSearch(),
+    getPlId:    () => _pcProductLineId,
+  });
 
   el.priceCheckBtn?.addEventListener("click", () => openPriceCheckModal());
   el.closePriceCheckBtn?.addEventListener("click", closePriceCheckModal);
@@ -485,6 +534,22 @@ export function initPriceCheckUI() {
     const card = _pcResults[Number(btn.dataset.pcIdx)];
     if (card) selectPriceCheckCard(card);
   });
+  el.pcResultsList?.addEventListener("keydown", e => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const items = [...el.pcResultsList.querySelectorAll("[data-pc-idx]")];
+    if (!items.length) return;
+    const cur = items.findIndex(b => b === document.activeElement || b.classList.contains("pc-result-item--active"));
+    e.preventDefault();
+    const nextIdx = e.key === "ArrowDown"
+      ? Math.min((cur < 0 ? -1 : cur) + 1, items.length - 1)
+      : Math.max((cur < 0 ? 1 : cur) - 1, 0);
+    const nextBtn = items[nextIdx];
+    if (nextBtn) {
+      nextBtn.focus();
+      const card = _pcResults[Number(nextBtn.dataset.pcIdx)];
+      if (card) selectPriceCheckCard(card);
+    }
+  });
 
   el.pcDetail?.addEventListener("click", e => {
     const addBtn = e.target.closest("[data-pc-add]");
@@ -503,22 +568,23 @@ export function initPriceCheckUI() {
         availableVariants:   row.availableVariants,
         availableConditions: row.availableConditions,
       };
-      const addedRow = addCardToCartWithFlash(cardForCart, row.foilType, row.condition);
-      const qtyInCart = addedRow?.qty || 1;
-      addBtn.textContent = `✓ Added (×${qtyInCart})`;
+      const inBuyMode = Boolean(state.isBuyMode && hooks.addCardToBuyList);
+      const addedRow  = inBuyMode
+        ? hooks.addCardToBuyList(cardForCart, row.foilType, row.condition)
+        : addCardToCartWithFlash(cardForCart, row.foilType, row.condition);
+      const qtyInList = addedRow?.qty || getRowActiveListQty(row) || 1;
+      const baseLabel = inBuyMode ? "+ Buy" : "+ Cart";
+      addBtn.textContent = `${baseLabel} (×${qtyInList})`;
       addBtn.classList.add("pc-add-btn--added");
-      addBtn.disabled = true;
-      showToast(`Added ${row.card.name} (${row.condition}) to cart`, {
-        variant:    "success",
-        durationMs: 2200,
-      });
-      setTimeout(() => {
-        if (addBtn.isConnected) {
-          addBtn.textContent = "+ Cart";
-          addBtn.classList.remove("pc-add-btn--added");
-          addBtn.disabled = false;
+      showToast(
+        inBuyMode
+          ? `Added ${row.card.name} (${row.condition}) to buy list (×${qtyInList})`
+          : `Added ${row.card.name} (${row.condition}) to cart (×${qtyInList})`,
+        {
+          variant:    "success",
+          durationMs: 2200,
         }
-      }, 1200);
+      );
       return;
     }
 

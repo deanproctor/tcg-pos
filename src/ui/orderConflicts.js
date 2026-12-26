@@ -16,12 +16,13 @@ import {
 } from "../api/mtgMetaCache.js";
 import {
   app, state, el, hooks,
-  setsCompatible, renderConditionBadge, trapFocus, fmt, esc,
+  setsCompatible, renderConditionBadge, fmt, esc,
   getRowProductLineId, buildTcgUrl,
 } from "./posState.js";
 import { resolvePrice } from "./pricing.js";
 
-const POLL_INTERVAL_MS    = 5 * 60 * 1000; // 5 minutes
+const POLL_INTERVAL_MS  = 5 * 60 * 1000; // 5 minutes
+const PULLED_STORE_KEY  = "posPulledOrderItems";
 
 const COLOR_SORT_RANK = new Map(MTG_COLOR_BUCKETS.map((b, i) => [b.key, i]));
 const COLOR_BUCKET_BY_KEY = new Map(MTG_COLOR_BUCKETS.map(b => [b.key, b]));
@@ -31,8 +32,21 @@ let _syncInFlight         = false;
 let _hydrateController    = null;   // AbortController for the in-progress line-item hydration
 let _hydratedCount        = 0;      // orders whose line items have been fetched so far
 let _hydratedTotal        = 0;      // total orders to hydrate in the current cycle
-let _modalTrapCleanup     = null;
 const _extraColorByPid    = new Map();
+
+function loadPulledSet() {
+  try {
+    const raw = sessionStorage.getItem(PULLED_STORE_KEY);
+    return new Set(raw ? JSON.parse(raw) : []);
+  } catch { return new Set(); }
+}
+const _pulledKeys = loadPulledSet();
+function savePulledSet() {
+  try { sessionStorage.setItem(PULLED_STORE_KEY, JSON.stringify([..._pulledKeys])); } catch { /* ignore */ }
+}
+function itemPullKey(it) {
+  return `${it.orderNumber || ""}|${it.skuId || it.productId || it.cardName || ""}|${it.condition || ""}|${it.foilType || ""}`;
+}
 
 /* ── Index builders & O(1) conflict lookup ───────────────────────────────── */
 
@@ -263,30 +277,47 @@ export function renderConflictBadge(conflict, stock = null, cartQty = 0) {
     `${conflict.reservedQty} cop${conflict.reservedQty === 1 ? "y" : "ies"} reserved for unshipped online order(s): ` +
     `${conflict.orderNumbers.join(", ") || "Online Order"}` +
     (overbooked ? ` — exceeds current stock (${stock})!` : "");
-  return `<span class="badge-order-conflict${overbooked ? " badge-order-conflict--severe" : ""}" title="${esc(title)}">` +
-    `⚠ ${conflict.reservedQty} online (${esc(ordersLabel)})</span>`;
+  return `<button type="button" class="badge-order-conflict${overbooked ? " badge-order-conflict--severe" : ""}" data-order-conflict-query="${esc(conflict.orderNumbers[0] || "")}" title="${esc(title)} (click to view in Online Orders)">` +
+    `⚠ ${conflict.reservedQty} online (${esc(ordersLabel)})</button>`;
 }
 
 /* ── Header pill & modal UI ──────────────────────────────────────────────── */
 
 export function updateOrdersHeaderPill() {
-  const pill = el.ordersPill;
-  const text = el.ordersPillText;
+  const pill  = el.ordersPill;
+  const text  = el.ordersPillText;
+  const badge = el.ordersPillBadge;
   if (!pill || !text) return;
 
   const store     = app.unshippedOrders;
   const conflicts = getCartOrderConflicts();
 
   pill.classList.remove("pill-warn", "pill-danger", "pill-active");
+  pill.title = "View unshipped online orders (Alt+O)";
+  text.textContent = "Orders";
 
-  if (conflicts.length > 0) {
-    pill.classList.add("pill-danger");
-    text.textContent = `Orders (${conflicts.length} conflict${conflicts.length === 1 ? "" : "s"}!)`;
-  } else if (store?.orderCount > 0 || store?.totalUnits > 0) {
-    pill.classList.add("pill-warn");
-    text.textContent = `Orders (${store.orderCount} Ready)`;
-  } else {
-    text.textContent = "Online Orders";
+  if (badge) {
+    badge.classList.remove("nav-badge--warn", "nav-badge--danger");
+    badge.style.display = "";
+    if (conflicts.length > 0) {
+      pill.classList.add("pill-danger");
+      pill.title = `${conflicts.length} active cart conflict${conflicts.length === 1 ? "" : "s"} with unshipped online orders`;
+      badge.textContent = `${conflicts.length}!`;
+      badge.classList.add("nav-badge--danger");
+      badge.hidden = false;
+    } else if (store?.error) {
+      pill.classList.add("pill-warn");
+      pill.title = `Order sync error: ${store.error}`;
+      badge.textContent = store.orderCount > 0 ? String(store.orderCount) : "!";
+      badge.classList.add("nav-badge--warn");
+      badge.hidden = false;
+    } else if (store?.orderCount > 0) {
+      badge.textContent = String(store.orderCount);
+      badge.classList.add("nav-badge--warn");
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
   }
 
   try {
@@ -587,17 +618,37 @@ async function hydrateOrderItemSetCodes(items) {
       if (!it.number && info.number) it.number  = info.number;
     } catch { /* non-fatal */ }
   }));
+  if (el.ordersModal?.classList.contains("open")) renderOrdersModalBody();
 }
 
 export function renderOrdersModalBody() {
   const store  = app.unshippedOrders;
   const status = el.ordersModalStatus;
   const body   = el.ordersModalList;
+  const errBox = el.ordersModalError;
   if (!status || !body) return;
+
+  if (errBox) {
+    if (store?.error) {
+      errBox.textContent = store?.items?.length
+        ? `Live order sync error: ${store.error}. Showing last-known orders.`
+        : `Live order sync unavailable: ${store.error}.`;
+      errBox.classList.add("visible");
+    } else {
+      errBox.textContent = "";
+      errBox.classList.remove("visible");
+    }
+  }
+
+  if (el.ordersPrintBtn) {
+    el.ordersPrintBtn.disabled = !store?.items?.length;
+  }
 
   if (store?.source === "live") {
     // Show loading progress while hydration is still running.
     _updateHydrationStatusBar();
+  } else if (store?.source === "stale") {
+    status.textContent = `Showing ${store.orderCount} cached order${store.orderCount === 1 ? "" : "s"} (${store.totalUnits} card${store.totalUnits === 1 ? "" : "s"}) — click Refresh Live Orders to retry.`;
   } else if (store?.error) {
     status.textContent = `Live order sync unavailable (${store.error}).`;
   } else {
@@ -638,18 +689,34 @@ export function renderOrdersModalBody() {
     return;
   }
 
-  const sortMode    = el.ordersSortSelect?.value || "color";
-  const sortedItems = sortOrderItems(store.items, { sortMode });
+  const q = (el.ordersSearch?.value || "").trim().toLowerCase();
+  const filteredItems = q
+    ? store.items.filter(it => {
+        const hay = `${it.cardName || ""} ${it.rawProductName || ""} ${it.setName || ""} ${it.setCode || ""} ${it.number || ""} ${it.orderNumber || ""} ${it.buyerName || ""} ${it.skuId || ""}`.toLowerCase();
+        return hay.includes(q);
+      })
+    : store.items;
 
-  // Group by order number, preserving the chosen sort within each group
-  const byOrder = new Map();
-  for (const it of sortedItems) {
-    const k = it.orderNumber || "Online";
-    if (!byOrder.has(k)) byOrder.set(k, { orderNumber: k, buyerName: it.buyerName || "", items: [] });
-    byOrder.get(k).items.push(it);
+  if (el.ordersPulledCount) {
+    const pulledN = filteredItems.filter(it => _pulledKeys.has(itemPullKey(it))).length;
+    el.ordersPulledCount.textContent = filteredItems.length ? `${pulledN} / ${filteredItems.length} pulled` : "";
+  }
+  if (el.ordersResetPulledBtn) {
+    el.ordersResetPulledBtn.hidden = _pulledKeys.size === 0;
   }
 
+  if (!filteredItems.length) {
+    body.innerHTML = `<div class="history-empty">No order items match "${esc(q)}".</div>`;
+    return;
+  }
+
+  const sortMode    = el.ordersSortSelect?.value || "color";
+  const sortedItems = sortOrderItems(filteredItems, { sortMode });
+  const isGrouped   = sortMode === "order";
+
   const makeItemRow = it => {
+    const pullKey     = itemPullKey(it);
+    const isPulled    = _pulledKeys.has(pullKey);
     const invMatch    = it.skuId ? app.inventory.get(String(it.skuId)) : null;
     const displayName = invMatch?.cardName || it.cardName || it.rawProductName;
     const displaySet  = resolveOrderSetDisplay(it, invMatch);
@@ -665,48 +732,89 @@ export function renderOrdersModalBody() {
       ? `<span style="color:var(--muted)">—</span>`
       : `<span class="orders-color-chip display-color-pill--${esc(color.key)}"><span class="display-color-dot"></span><span>${esc(color.label)}</span></span>`;
     const tcgUrl    = buildTcgUrl(pid, { condition: it.condition, foilType: it.foilType });
+    const orderNumCell = !isGrouped
+      ? `<td style="white-space:nowrap;font-size:11px"><a href="https://sellerportal.tcgplayer.com/orders/${esc(encodeURIComponent(it.orderNumber || ""))}" target="_blank" rel="noopener noreferrer" class="orders-card-link" title="${esc(it.buyerName || "")}">${esc(it.orderNumber || "Online")} ↗</a></td>`
+      : "";
+    const rowClasses = [
+      it.qty > 1 ? "orders-row--multi" : "",
+      isPulled ? "orders-row--pulled" : "",
+    ].filter(Boolean).join(" ");
     return `
-      <tr${it.qty > 1 ? ` class="orders-row--multi"` : ""}>
+      <tr${rowClasses ? ` class="${rowClasses}"` : ""}>
+        <td style="text-align:center;width:28px"><input type="checkbox" data-order-pull-key="${esc(pullKey)}" ${isPulled ? "checked" : ""} aria-label="Mark ${esc(displayName)} as pulled" /></td>
         <td style="padding:2px 4px 2px 2px"><img class="orders-thumb card-img-fallback" data-plid="${plId}" src="${esc(tSrc)}" alt="" loading="lazy" /></td>
         <td>${tcgUrl ? `<a href="${esc(tcgUrl)}" target="_blank" rel="noreferrer" class="orders-card-link"><strong>${esc(displayName)}</strong></a>` : `<strong>${esc(displayName)}</strong>`}</td>
         <td style="color:var(--muted);white-space:nowrap;font-size:11px">${esc(displaySetNum)}</td>
         <td>${colorCell}</td>
         <td>${renderConditionBadge(it.condition)} <span style="font-size:11px;color:var(--muted)">${esc(it.foilType || "Normal")}</span></td>
+        ${orderNumCell}
         <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:700">${price > 0 ? fmt(price) : "—"}</td>
         <td style="text-align:right;font-weight:700;color:var(--amber)">${it.qty}</td>
       </tr>`;
   };
 
-  body.innerHTML = `
-    <table class="pc-table">
-      <thead>
-        <tr>
-          <th style="width:38px"></th>
-          <th>Card</th>
-          <th>#</th>
-          <th>Color</th>
-          <th>Cond / Print</th>
-          <th style="text-align:right">Price</th>
-          <th style="text-align:right">Qty</th>
-        </tr>
-      </thead>
-      ${[...byOrder.values()].map(o => `
-        <tbody>
-          <tr class="orders-modal-order-hdr">
-            <td colspan="7">
-              <a href="https://sellerportal.tcgplayer.com/orders/${esc(encodeURIComponent(o.orderNumber))}" target="_blank" rel="noopener noreferrer" class="orders-card-link">${esc(o.orderNumber)} ↗</a>${o.buyerName ? ` — ${esc(o.buyerName)}` : ""}
-            </td>
+  if (isGrouped) {
+    const byOrder = new Map();
+    for (const it of sortedItems) {
+      const k = it.orderNumber || "Online";
+      if (!byOrder.has(k)) byOrder.set(k, { orderNumber: k, buyerName: it.buyerName || "", items: [] });
+      byOrder.get(k).items.push(it);
+    }
+
+    body.innerHTML = `
+      <table class="pc-table">
+        <thead>
+          <tr>
+            <th style="width:28px"></th>
+            <th style="width:38px"></th>
+            <th>Card</th>
+            <th>#</th>
+            <th>Color</th>
+            <th>Cond / Print</th>
+            <th style="text-align:right">Price</th>
+            <th style="text-align:right">Qty</th>
           </tr>
-          ${o.items.map(makeItemRow).join("")}
-        </tbody>`).join("")}
-    </table>`;
+        </thead>
+        ${[...byOrder.values()].map(o => `
+          <tbody>
+            <tr class="orders-modal-order-hdr">
+              <td colspan="8">
+                <a href="https://sellerportal.tcgplayer.com/orders/${esc(encodeURIComponent(o.orderNumber))}" target="_blank" rel="noopener noreferrer" class="orders-card-link">${esc(o.orderNumber)} ↗</a>${o.buyerName ? ` — ${esc(o.buyerName)}` : ""}
+              </td>
+            </tr>
+            ${o.items.map(makeItemRow).join("")}
+          </tbody>`).join("")}
+      </table>`;
+  } else {
+    body.innerHTML = `
+      <table class="pc-table">
+        <thead>
+          <tr>
+            <th style="width:28px"></th>
+            <th style="width:38px"></th>
+            <th>Card</th>
+            <th>#</th>
+            <th>Color</th>
+            <th>Cond / Print</th>
+            <th>Order #</th>
+            <th style="text-align:right">Price</th>
+            <th style="text-align:right">Qty</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${sortedItems.map(makeItemRow).join("")}
+        </tbody>
+      </table>`;
+  }
 }
 
-export async function openOrdersModal() {
+export async function openOrdersModal(filterQuery = "") {
   if (!el.ordersModal) return;
+  if (el.ordersSearch) {
+    el.ordersSearch.value = typeof filterQuery === "string" ? filterQuery : "";
+  }
   renderOrdersModalBody();
-  el.ordersModal.classList.add("open");
-  _modalTrapCleanup = trapFocus(el.ordersModal);
+  hooks.switchView?.("orders");
   // If hydration is already complete, kick off color/set enrichment immediately.
   // If still running, startHydration's completion callback handles it.
   if (_hydratedCount >= _hydratedTotal && _hydratedTotal > 0) {
@@ -718,8 +826,7 @@ export async function openOrdersModal() {
 
 export function closeOrdersModal() {
   if (!el.ordersModal) return;
-  el.ordersModal.classList.remove("open");
-  if (_modalTrapCleanup) { _modalTrapCleanup(); _modalTrapCleanup = null; }
+  hooks.switchView?.("register");
 }
 
 /* ── Live sync & polling ─────────────────────────────────────────────────── */
@@ -760,12 +867,15 @@ export async function refreshUnshippedOrders() {
       // set-code hydration run when all line items have been fetched.
       startHydration(res.orders || []);
     } else {
+      const prev = app.unshippedOrders;
+      const hasPrev = Boolean(prev?.items?.length || prev?.orders?.length);
       setOrderState({
-        items:    [],
-        orders:   [],
-        source:   "none",
-        syncedAt: Date.now(),
-        error:    res.reason || "Endpoint not available",
+        items:      hasPrev ? prev.items : [],
+        orders:     hasPrev ? prev.orders : [],
+        orderCount: hasPrev ? prev.orderCount : 0,
+        source:     hasPrev ? "stale" : "none",
+        syncedAt:   hasPrev ? (prev.syncedAt || 0) : Date.now(),
+        error:      res.reason || "Endpoint not available",
       });
     }
   } finally {
@@ -822,17 +932,19 @@ function buildOrdersPrintHtml() {
   const store = app.unshippedOrders;
   if (!store?.items?.length) return "<p>No unshipped orders to print.</p>";
 
-  const stamp     = new Date().toLocaleString();
-  const sortMode  = el.ordersSortSelect?.value || "color";
-  const sortedItems = sortOrderItems(store.items, { sortMode });
+  const q = (el.ordersSearch?.value || "").trim().toLowerCase();
+  const baseItems = q
+    ? store.items.filter(it => {
+        const hay = `${it.cardName || ""} ${it.rawProductName || ""} ${it.setName || ""} ${it.setCode || ""} ${it.number || ""} ${it.orderNumber || ""} ${it.buyerName || ""} ${it.skuId || ""}`.toLowerCase();
+        return hay.includes(q);
+      })
+    : store.items;
+  if (!baseItems.length) return `<p>No unshipped order items match "${esc(q)}".</p>`;
 
-  // Group by order number, preserving sort order
-  const byOrder = new Map();
-  for (const it of sortedItems) {
-    const k = it.orderNumber || "Online";
-    if (!byOrder.has(k)) byOrder.set(k, { orderNumber: k, buyerName: it.buyerName || "", items: [] });
-    byOrder.get(k).items.push(it);
-  }
+  const stamp       = new Date().toLocaleString();
+  const sortMode    = el.ordersSortSelect?.value || "color";
+  const sortedItems = sortOrderItems(baseItems, { sortMode });
+  const isGrouped   = sortMode === "order";
 
   const makeRow = (it, rowNum) => {
     const invMatch = it.skuId ? app.inventory.get(String(it.skuId)) : null;
@@ -860,6 +972,9 @@ function buildOrdersPrintHtml() {
     const thumbCell = imgSrc
       ? `<td class="orders-print-thumb"><img src="${esc(imgSrc)}" alt="" /></td>`
       : `<td class="orders-print-thumb"></td>`;
+    const orderColCell = !isGrouped
+      ? `<td style="font-size:10px;white-space:nowrap">${esc(it.orderNumber || "Online")}</td>`
+      : "";
     return `
       <tr${it.qty > 1 ? ` class="orders-row--multi"` : ""}>
         <td style="text-align:right;color:#64748b">${rowNum}</td>
@@ -868,41 +983,26 @@ function buildOrdersPrintHtml() {
         <td style="font-variant-numeric:tabular-nums;white-space:nowrap">${esc(setNum)}</td>
         ${colorCell}
         <td>${esc(it.condition)}${it.foilType && it.foilType !== "Normal" ? ` <em style="color:#64748b">${esc(it.foilType)}</em>` : ""}</td>
+        ${orderColCell}
         <td style="text-align:right;font-variant-numeric:tabular-nums">${price > 0 ? fmt(price) : "—"}</td>
         <td style="text-align:right">${it.qty}</td>
       </tr>`;
   };
 
-  // Build one flat <tbody> per order (each preceded by a spanning header row)
-  // so a single <colgroup> keeps every column aligned across the whole sheet.
   let rowNum = 0;
-  const tbodies = [...byOrder.values()].map(o => {
-    const totalQty = o.items.reduce((s, it) => s + (it.qty || 0), 0);
-    const totalVal = o.items.reduce((s, it) => {
-      const inv = it.skuId ? app.inventory.get(String(it.skuId)) : null;
-      return s + (resolveOrderItemPrice(it, inv) || 0) * (it.qty || 0);
-    }, 0);
-    const orderRows = o.items.map(it => makeRow(it, ++rowNum)).join("");
-    return `
-      <tbody>
-        <tr class="print-order-hdr">
-          <td colspan="8">
-            <strong>Order ${esc(o.orderNumber)}</strong>${o.buyerName ? ` — ${esc(o.buyerName)}` : ""}
-            <span style="font-weight:normal;margin-left:8px">${totalQty} card${totalQty === 1 ? "" : "s"} · ${fmt(totalVal)}</span>
-          </td>
-        </tr>
-        ${orderRows}
-      </tbody>`;
-  }).join("");
+  let tableContentHtml = "";
+  let colgroupHtml = "";
+  let theadHtml = "";
 
-  return `
-    <div class="print-header">
-      <h2 style="margin:0 0 4px">Magickal POS — Unshipped Online Orders Pull Sheet</h2>
-      <div style="font-size:11px;color:#475569">
-        Generated ${esc(stamp)} · ${store.orderCount} order${store.orderCount === 1 ? "" : "s"} · ${store.totalUnits} reserved card${store.totalUnits === 1 ? "" : "s"}
-      </div>
-    </div>
-    <table class="print-table orders-print-table">
+  if (isGrouped) {
+    const byOrder = new Map();
+    for (const it of sortedItems) {
+      const k = it.orderNumber || "Online";
+      if (!byOrder.has(k)) byOrder.set(k, { orderNumber: k, buyerName: it.buyerName || "", items: [] });
+      byOrder.get(k).items.push(it);
+    }
+
+    colgroupHtml = `
       <colgroup>
         <col style="width:28px">
         <col style="width:36px">
@@ -912,7 +1012,8 @@ function buildOrdersPrintHtml() {
         <col style="width:110px">
         <col style="width:52px">
         <col style="width:28px">
-      </colgroup>
+      </colgroup>`;
+    theadHtml = `
       <thead>
         <tr>
           <th style="text-align:right">#</th>
@@ -924,8 +1025,67 @@ function buildOrdersPrintHtml() {
           <th style="text-align:right">Price</th>
           <th style="text-align:right">Qty</th>
         </tr>
-      </thead>
-      ${tbodies}
+      </thead>`;
+    tableContentHtml = [...byOrder.values()].map(o => {
+      const totalQty = o.items.reduce((s, it) => s + (it.qty || 0), 0);
+      const totalVal = o.items.reduce((s, it) => {
+        const inv = it.skuId ? app.inventory.get(String(it.skuId)) : null;
+        return s + (resolveOrderItemPrice(it, inv) || 0) * (it.qty || 0);
+      }, 0);
+      const orderRows = o.items.map(it => makeRow(it, ++rowNum)).join("");
+      return `
+        <tbody>
+          <tr class="print-order-hdr">
+            <td colspan="8">
+              <strong>Order ${esc(o.orderNumber)}</strong>${o.buyerName ? ` — ${esc(o.buyerName)}` : ""}
+              <span style="font-weight:normal;margin-left:8px">${totalQty} card${totalQty === 1 ? "" : "s"} · ${fmt(totalVal)}</span>
+            </td>
+          </tr>
+          ${orderRows}
+        </tbody>`;
+    }).join("");
+  } else {
+    colgroupHtml = `
+      <colgroup>
+        <col style="width:26px">
+        <col style="width:34px">
+        <col>
+        <col style="width:64px">
+        <col style="width:74px">
+        <col style="width:98px">
+        <col style="width:78px">
+        <col style="width:50px">
+        <col style="width:26px">
+      </colgroup>`;
+    theadHtml = `
+      <thead>
+        <tr>
+          <th style="text-align:right">#</th>
+          <th></th>
+          <th>Card</th>
+          <th>Set / #</th>
+          <th>Color</th>
+          <th>Cond / Print</th>
+          <th>Order #</th>
+          <th style="text-align:right">Price</th>
+          <th style="text-align:right">Qty</th>
+        </tr>
+      </thead>`;
+    tableContentHtml = `<tbody>${sortedItems.map(it => makeRow(it, ++rowNum)).join("")}</tbody>`;
+  }
+
+  const filterNote = q ? ` · Filtered: "${esc(q)}" (${baseItems.length} of ${store.items.length} items)` : "";
+  return `
+    <div class="print-header">
+      <h2 style="margin:0 0 4px">Magickal POS — Unshipped Online Orders Pull Sheet</h2>
+      <div style="font-size:11px;color:#475569">
+        Generated ${esc(stamp)} · ${store.orderCount} order${store.orderCount === 1 ? "" : "s"} · ${store.totalUnits} reserved card${store.totalUnits === 1 ? "" : "s"}${filterNote}
+      </div>
+    </div>
+    <table class="print-table orders-print-table">
+      ${colgroupHtml}
+      ${theadHtml}
+      ${tableContentHtml}
     </table>`;
 }
 
@@ -956,17 +1116,45 @@ export function initOrderConflictsUI() {
   app.unshippedOrders.syncedAt = 0;
   app.unshippedOrders.error    = "";
 
-  el.ordersPill?.addEventListener("click", openOrdersModal);
+  el.ordersPill?.addEventListener("click", () => openOrdersModal());
   el.closeOrdersBtn?.addEventListener("click", closeOrdersModal);
-  el.ordersModal?.addEventListener("click", e => {
-    if (e.target === el.ordersModal) closeOrdersModal();
-  });
 
   el.ordersRefreshBtn?.addEventListener("click", () => {
     refreshUnshippedOrders();
   });
 
+  el.ordersSearch?.addEventListener("input", renderOrdersModalBody);
   el.ordersSortSelect?.addEventListener("change", renderOrdersModalBody);
 
   el.ordersPrintBtn?.addEventListener("click", printOrdersModal);
+  el.ordersResetPulledBtn?.addEventListener("click", () => {
+    _pulledKeys.clear();
+    savePulledSet();
+    renderOrdersModalBody();
+  });
+  el.ordersModalList?.addEventListener("change", e => {
+    const chk = e.target.closest("[data-order-pull-key]");
+    if (!chk) return;
+    const key = chk.dataset.orderPullKey;
+    if (chk.checked) _pulledKeys.add(key);
+    else _pulledKeys.delete(key);
+    savePulledSet();
+    chk.closest("tr")?.classList.toggle("orders-row--pulled", chk.checked);
+    const allChks = el.ordersModalList.querySelectorAll("[data-order-pull-key]");
+    const pulledN = [...allChks].filter(c => c.checked).length;
+    if (el.ordersPulledCount) {
+      el.ordersPulledCount.textContent = allChks.length ? `${pulledN} / ${allChks.length} pulled` : "";
+    }
+    if (el.ordersResetPulledBtn) {
+      el.ordersResetPulledBtn.hidden = _pulledKeys.size === 0;
+    }
+  });
+
+  document.addEventListener("click", e => {
+    const btn = e.target.closest("button.badge-order-conflict[data-order-conflict-query]");
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openOrdersModal(btn.dataset.orderConflictQuery || "");
+  });
 }

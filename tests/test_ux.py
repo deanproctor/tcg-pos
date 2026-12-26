@@ -423,8 +423,9 @@ class TestUX(POSFunctionalTestBase):
     def test_ux__tool_help_icons_and_popover(self, s, run):
         """Every POS tool must have a help icon button that opens the shared help popover."""
         expected_keys = [
-            "checkout-cart", "price-check", "scanner", "orders", "alerts",
-            "reprice", "displays", "history", "stock-adjust", "verify", "settings",
+            "checkout-cart", "price-check", "scanner", "orders",
+            "reprice", "displays", "prune", "customers", "store-credit",
+            "history", "stock-adjust", "verify", "settings",
         ]
         dom_info = s.js(f"""(function(){{
             const keys = {json.dumps(expected_keys)};
@@ -450,7 +451,7 @@ class TestUX(POSFunctionalTestBase):
             }};
         }})()""")
         run._assert("ux", "tool-help-popover exists in DOM", dom_info.get("hasPopover") is True)
-        run._assert("ux", "All 11 tools have help icon buttons",
+        run._assert("ux", "All 13 tools have help icon buttons",
                     dom_info.get("missingBtns") == [], f"missing: {dom_info.get('missingBtns')}")
         run._assert("ux", "Every tool help button maps to valid help content",
                     dom_info.get("invalidBtns") == [], f"invalid: {dom_info.get('invalidBtns')}")

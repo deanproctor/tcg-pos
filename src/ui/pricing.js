@@ -284,9 +284,21 @@ export async function hydrateRowMarketPricing(row) {
   row._pricingLoading = true;
   const info = await fetchProductMarketPricing(row.tcgplayerId);
   row._pricingLoading = false;
-  if (!info) return;
+  if (!info) {
+    const stillInBuy  = state.buyList.some(r => r.rowId === row.rowId);
+    const stillInCart = !stillInBuy && state.cart.some(r => r.rowId === row.rowId);
+    if (stillInBuy) {
+      hooks.renderBuyList?.();
+      hooks.updateBuyTotals?.();
+    } else if (stillInCart) {
+      hooks.renderCart?.();
+    }
+    return;
+  }
 
-  const liveRow = state.cart.find(r => r.rowId === row.rowId);
+  const liveCartRow = state.cart.find(r => r.rowId === row.rowId);
+  const liveBuyRow  = !liveCartRow ? state.buyList.find(r => r.rowId === row.rowId) : null;
+  const liveRow     = liveCartRow ?? liveBuyRow;
   if (!liveRow) return;
 
   if (info.variants?.length)   liveRow.availableVariants   = info.variants;
@@ -310,6 +322,14 @@ export async function hydrateRowMarketPricing(row) {
   }
 
   invalidateRowPriceCache(liveRow.rowId);
+
+  if (liveBuyRow) {
+    // Buy list row — no persistCart, trigger buy list render
+    hooks.renderBuyList?.();
+    hooks.updateBuyTotals?.();
+    return;
+  }
+
   persistCart();
   hooks.renderCart();
 
@@ -324,7 +344,12 @@ export async function hydrateRowMarketPricing(row) {
 export function computeCartTotals() {
   const itemCount = state.cart.reduce((s, r) => s + r.qty, 0);
   const subtotal  = roundCents(state.cart.reduce((s, r) => s + roundCents(resolvePrice(r).unitPrice * r.qty), 0));
-  const credit    = roundCents(Math.min(subtotal, Math.max(0, parseFloat(el.creditInput.value) || 0)));
+  const rawCredit = Math.max(0, parseFloat(el.creditInput.value) || 0);
+  const linkedBal = Number(app.storeCreditCustomer?.balance);
+  const maxCredit = app.storeCreditCustomer?.id && Number.isFinite(linkedBal)
+    ? Math.min(subtotal, Math.max(0, linkedBal))
+    : subtotal;
+  const credit    = roundCents(Math.min(maxCredit, rawCredit));
   const net       = roundCents(subtotal - credit);
   const taxPct    = Math.min(20, Math.max(0, parseFloat(el.taxInput.value) || 0));
   const tax       = roundCents(net * (taxPct / 100));

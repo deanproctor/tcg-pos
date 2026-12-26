@@ -10,7 +10,7 @@ import {
   getAuthToken, refreshAuthToken, getSheetConfig, sheetsReadAll, sheetsReadTab, sheetsDeleteRows,
 } from "./sheetsIntegration.js";
 import { idbGet, idbSet, idbDelete, IDB_KEYS } from "../api/idbCache.js";
-import { isToolHelpOpen } from "./toolHelp.js";
+import { showConfirmModal } from "./checkout.js";
 
 function fmt(n) { return "$" + (Number(n)||0).toFixed(2); }
 function esc(s) {
@@ -112,13 +112,73 @@ export function rowToOnlineHit(row) {
   };
 }
 
+/** Maps a row from the `Card Buys` tab into a normalized history line hit. */
+export function rowToBuyHit(row) {
+  const buyId        = row[1] || "";
+  const qty          = parseNum(row[8]);
+  const market       = parseNum(row[9]);
+  const cash         = parseNum(row[10]);
+  const credit       = parseNum(row[11]);
+  const payoutMethod = String(row[13] || "").trim();
+  const customerName = String(row[14] || "").trim();
+  const isCredit     = payoutMethod.toLowerCase().includes("credit");
+  const effective    = isCredit ? credit : cash;
+  return {
+    channel:       "buy",
+    channelLabel:  "Card Buy",
+    channelSource: isCredit ? "Card Buy (Store Credit)" : "Card Buy (Cash)",
+    txnKey:        `buy:${buyId}`,
+    ts:            row[0] || "",
+    saleId:        buyId,
+    name:          row[2] || "",
+    set:           row[3] || "",
+    setName:       row[4] || "",
+    num:           row[5] || "",
+    foilType:      row[6] || "",
+    condition:     row[7] || "",
+    qty,
+    unitPrice:     effective,
+    lineTotal:     +(effective * qty).toFixed(2),
+    marketPrice:   market,
+    cashOffer:     cash,
+    creditOffer:   credit,
+    payoutLabel:   isCredit ? "Store Credit" : (payoutMethod || "Cash"),
+    customerName,
+    sku:           row[12] || "",
+    credit:        null,
+    tax:           null,
+    saleTotal:     null,
+    shipping:      null,
+    estFees:       null,
+    estNet:        null,
+    status:        "",
+    _sheetRow:     0,
+  };
+}
+
+function matchesDateFilter(sortTs, dateFilter) {
+  if (!dateFilter || dateFilter === "all") return true;
+  if (!sortTs) return false;
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (dateFilter === "today") return sortTs >= startOfToday;
+  if (dateFilter === "7d")    return sortTs >= startOfToday - 6 * 86_400_000;
+  if (dateFilter === "30d")   return sortTs >= startOfToday - 29 * 86_400_000;
+  if (dateFilter === "month") {
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    return sortTs >= startOfMonth;
+  }
+  return true;
+}
+
 /**
- * Groups normalized line hits by `txnKey`, applies channel and text filters,
+ * Groups normalized line hits by `txnKey`, applies channel, date and text filters,
  * computes transaction summaries, and returns `{ txnMap, txnList }`.
  */
 export function groupAndFilterTxns(allHits, {
   query         = "",
   channelFilter = "all",
+  dateFilter    = "all",
   sortCol       = "ts",
   sortDir       = -1,
 } = {}) {
@@ -134,10 +194,19 @@ export function groupAndFilterTxns(allHits, {
     const first = hits[0];
     if (channelFilter !== "all" && first.channel !== channelFilter) continue;
 
+    const sortTs = parseSortableTimestamp(first.ts, first.saleId);
+    if (!matchesDateFilter(sortTs, dateFilter)) continue;
+
     let matchHits;
     if (q) {
-      const cardOrSet = hits.filter(
-        h => h.name.toLowerCase().includes(q) || h.set.toLowerCase().includes(q)
+      const cardOrSet = hits.filter(h =>
+        h.name.toLowerCase().includes(q) ||
+        h.set.toLowerCase().includes(q) ||
+        (h.setName || "").toLowerCase().includes(q) ||
+        String(h.num || "").toLowerCase().includes(q) ||
+        String(h.sku || "").toLowerCase().includes(q) ||
+        (h.condition || "").toLowerCase().includes(q) ||
+        (h.foilType || "").toLowerCase().includes(q)
       );
       const idMatch = String(first.saleId || "").toLowerCase().includes(q);
       matchHits = cardOrSet.length ? cardOrSet : (idMatch ? hits.slice() : []);
@@ -153,12 +222,18 @@ export function groupAndFilterTxns(allHits, {
     let shipping = 0;
     let estFees = 0;
     let estNet = null;
+    let marketTotal = 0;
+    let creditTotal = 0;
 
     if (first.channel === "in-store") {
       const metaHit = hits.find(h => h.saleTotal != null);
       total  = metaHit ? metaHit.saleTotal : +lineSum.toFixed(2);
       credit = metaHit?.credit ?? 0;
       tax    = metaHit?.tax    ?? 0;
+    } else if (first.channel === "buy") {
+      marketTotal = +hits.reduce((s, h) => s + (h.marketPrice || 0) * h.qty, 0).toFixed(2);
+      creditTotal = +hits.reduce((s, h) => s + (h.creditOffer || 0) * h.qty, 0).toFixed(2);
+      total       = +lineSum.toFixed(2);
     } else {
       const shipHit = hits.find(h => h.shipping != null);
       const feeHit  = hits.find(h => h.estFees != null);
@@ -169,15 +244,16 @@ export function groupAndFilterTxns(allHits, {
       total    = +(lineSum + shipping).toFixed(2);
     }
 
-    const itemCount = hits.reduce((s, h) => s + (h.qty || 1), 0);
+    const itemCount = hits.reduce((s, h) => s + (Number(h.qty) || 0), 0);
     const ts        = first.ts;
-    const sortTs    = parseSortableTimestamp(ts, first.saleId);
     txnList.push({
       txnKey,
       saleId:        first.saleId,
       channel:       first.channel,
       channelLabel:  first.channelLabel,
       channelSource: first.channelSource,
+      payoutLabel:   first.payoutLabel || "",
+      customerName:  first.customerName || "",
       status:        first.status,
       ts,
       sortTs,
@@ -189,6 +265,8 @@ export function groupAndFilterTxns(allHits, {
       shipping,
       estFees,
       estNet,
+      marketTotal,
+      creditTotal,
       itemCount,
     });
   }
@@ -206,19 +284,20 @@ export function groupAndFilterTxns(allHits, {
   return { txnMap, txnList };
 }
 
-export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStatusChange = null) {
+export function initHistoryModal(_trapFocus, getPageSize = () => 10, onSheetsStatusChange = null, { onOpen, onClose } = {}) {
   const modal           = document.getElementById("history-modal");
   const searchInput     = document.getElementById("history-search");
   const channelFilterEl = document.getElementById("history-channel-filter");
+  const dateFilterEl    = document.getElementById("history-date-filter");
+  const refreshBtn      = document.getElementById("history-refresh-btn");
+  const errorBox        = document.getElementById("history-error");
   const resultsDiv      = document.getElementById("history-results");
   const countSpan       = document.getElementById("history-count");
   const openBtn         = document.getElementById("history-btn");
   const closeBtn        = document.getElementById("close-history-btn");
-  const closeFtrBtn     = document.getElementById("close-history-footer-btn");
   const sheetsPill      = document.getElementById("sheets-status-pill");
   const sheetsStatusDot = document.getElementById("sheets-status-dot");
   const sheetsStatusText = document.getElementById("sheets-status-text");
-  let trapCleanup       = null;
 
   function setSheetsStatus(state) {
     sheetsPill.classList.remove("checking", "expired");
@@ -250,7 +329,6 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
   let sortDir = -1;
   let page    = 0;
   const expanded = {};
-  let pendingDelete = null;
 
   const DATA_COLS = [
     { key: "name",      label: "Card",       align: "left",  cellStyle: "" },
@@ -283,11 +361,18 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
     return "";
   }
 
-  /** Build txnMap and txnList from allHits, applying query + channel filters. */
+  function setHistoryError(msg = "") {
+    if (!errorBox) return;
+    errorBox.textContent = msg;
+    errorBox.classList.toggle("visible", Boolean(msg));
+  }
+
+  /** Build txnMap and txnList from allHits, applying query + channel + date filters. */
   function buildTxnList(query) {
     const res = groupAndFilterTxns(allHits, {
       query,
       channelFilter: channelFilterEl?.value || "all",
+      dateFilter:    dateFilterEl?.value    || "all",
       sortCol,
       sortDir,
     });
@@ -303,31 +388,45 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
 
     const q = searchInput.value.trim().toLowerCase();
     const channelVal = channelFilterEl?.value || "all";
-    const totalQty = allHits.reduce((s, h) => s + (h.qty || 1), 0);
-    if (txnList.length === txnMap.size) {
-      let inStoreTxns = 0;
-      let onlineTxns = 0;
+    const salesSum = txnList.filter(t => t.channel !== "buy").reduce((s, t) => s + (Number(t.total) || 0), 0);
+    const buysSum  = txnList.filter(t => t.channel === "buy").reduce((s, t) => s + (Number(t.total) || 0), 0);
+    if (txnList.length === txnMap.size && channelVal === "all") {
+      let inStoreTxns = 0, onlineTxns = 0, buyTxns = 0;
       for (const hits of txnMap.values()) {
         if (hits[0]?.channel === "online") onlineTxns++;
+        else if (hits[0]?.channel === "buy") buyTxns++;
         else inStoreTxns++;
       }
-      const breakdown = (inStoreTxns > 0 && onlineTxns > 0)
-        ? ` (${inStoreTxns} in-store, ${onlineTxns} online)`
-        : "";
+      const parts = [];
+      if (inStoreTxns > 0) parts.push(`${inStoreTxns} in-store`);
+      if (onlineTxns  > 0) parts.push(`${onlineTxns} online`);
+      if (buyTxns     > 0) parts.push(`${buyTxns} buys`);
+      const breakdown = parts.length > 1 ? ` (${parts.join(", ")})` : "";
+      const moneySummary = buysSum > 0
+        ? `Sales ${fmt(salesSum)} · Buys ${fmt(buysSum)}`
+        : `${fmt(salesSum)} sales`;
       countSpan.textContent =
-        `${totalQty} item${totalQty !== 1 ? "s" : ""} across ${txnMap.size} sale${txnMap.size !== 1 ? "s" : ""}${breakdown}`;
+        `${txnList.length} transaction${txnList.length !== 1 ? "s" : ""}${breakdown} · ${moneySummary}`;
+    } else if (channelVal === "buy") {
+      countSpan.textContent =
+        `${txnList.length} card buy${txnList.length !== 1 ? "s" : ""} (of ${txnMap.size}) · ${fmt(buysSum)} paid out`;
     } else {
+      const chLabel = channelVal === "online" ? "Online" : channelVal === "in-store" ? "In-Store" : "";
+      const moneySummary = (channelVal === "all" && buysSum > 0)
+        ? `Sales ${fmt(salesSum)} · Buys ${fmt(buysSum)}`
+        : `${fmt(salesSum)} sales`;
       countSpan.textContent =
-        `${txnList.length} matching sale${txnList.length !== 1 ? "s" : ""} (of ${txnMap.size})`
-        + (channelVal !== "all" ? ` \u00b7 ${channelVal === "online" ? "Online" : "In-Store"}` : "");
+        `${txnList.length} matching transaction${txnList.length !== 1 ? "s" : ""} (of ${txnMap.size}) · ${moneySummary}`
+        + (chLabel ? ` \u00b7 ${chLabel}` : "");
     }
 
     if (!txnList.length) {
+      const chName = channelVal === "online" ? "Online" : channelVal === "buy" ? "Card Buy" : channelVal === "in-store" ? "In-Store" : "";
       const emptyMsg = allHits.length
         ? (q
-          ? `No results for \u201c${esc(searchInput.value.trim())}\u201d${channelVal !== "all" ? ` in ${channelVal === "online" ? "Online" : "In-Store"} sales` : ""}.`
-          : `No ${channelVal === "online" ? "Online" : "In-Store"} sales found.`)
-        : "No sales recorded yet.";
+          ? `No results for \u201c${esc(searchInput.value.trim())}\u201d${chName ? ` in ${chName}` : ""}.`
+          : `No ${chName || "matching"} transactions found.`)
+        : "No transactions recorded yet.";
       resultsDiv.innerHTML = `<div class="history-empty">${emptyMsg}</div>`;
       return;
     }
@@ -343,42 +442,30 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
       + `<th style="width:32px"></th>`;
 
     const tbHtml = pageTxns.map(txn => {
-      const isOpen    = !!expanded[txn.txnKey];
-      const isPending = txn.txnKey === pendingDelete;
+      const isOpen = !!expanded[txn.txnKey];
 
       let metaNote = "";
       if (txn.channel === "online") {
         const extras = [];
         if (txn.shipping > 0) extras.push(`+${fmt(txn.shipping)} ship`);
         if (txn.estNet != null) extras.push(`net ${fmt(txn.estNet)}`);
-        metaNote = ` <span style="color:var(--muted);font-size:10px">(Order #${esc(txn.saleId)}${extras.length ? ` \u00b7 ${extras.join(", ")}` : ""})</span>`;
+        const statusPill = txn.status && !/^(shipped|completed|delivered)$/i.test(txn.status.trim())
+          ? ` <span class="history-status-pill">${esc(txn.status)}</span>`
+          : "";
+        metaNote = ` <span style="color:var(--muted);font-size:10px">(Order #${esc(txn.saleId)}${extras.length ? ` \u00b7 ${extras.join(", ")}` : ""})</span>${statusPill}`;
+      } else if (txn.channel === "buy") {
+        const extraBuy = [txn.payoutLabel || "Cash", txn.customerName || "", `Mkt ${fmt(txn.marketTotal)}`].filter(Boolean).join(" \u00b7 ");
+        metaNote = ` <span style="color:var(--muted);font-size:10px">(${esc(txn.saleId)} \u00b7 ${esc(extraBuy)})</span>`;
       } else if (txn.credit > 0 || txn.tax > 0) {
         metaNote = ` <span style="color:var(--muted);font-size:10px">(${txn.credit > 0 ? `−${fmt(txn.credit)} cr` : ""}${txn.credit > 0 && txn.tax > 0 ? ", " : ""}${txn.tax > 0 ? `+${fmt(txn.tax)} tax` : ""})</span>`;
       }
 
       const channelBadge = `<span class="history-channel-badge history-channel-badge--${txn.channel}" title="${esc(txn.channelSource)}">${esc(txn.channelLabel)}</span>`;
       const delCell = txn.channel === "in-store"
-        ? `<td><button class="history-del-btn" title="Delete transaction" data-sale="${esc(txn.txnKey)}">\u2715</button></td>`
-        : `<td title="Online orders synced from TCGplayer cannot be deleted here"></td>`;
+        ? `<td><button class="history-del-btn" title="Delete transaction log from Google Sheets" aria-label="Delete in-store sale log" data-sale="${esc(txn.txnKey)}">\u2715</button></td>`
+        : `<td title="${txn.channel === "buy" ? "Card buys cannot be deleted here" : "Online orders synced from TCGplayer cannot be deleted here"}"></td>`;
 
-      let txnRow;
-      if (isPending) {
-        txnRow = `<tr class="history-txn-row history-txn-row--pending${isOpen ? " open" : ""}" data-sale="${esc(txn.txnKey)}">
-          <td><span class="history-txn-toggle">\u25B6</span></td>
-          <td colspan="${DATE_SPAN + 1}" style="color:var(--text)">
-            <strong>Delete this transaction?</strong>
-            <span style="color:var(--muted);margin-left:8px">${txn.itemCount} item${txn.itemCount !== 1 ? "s" : ""} \u00b7 ${fmt(txn.total)}</span>
-          </td>
-          <td style="text-align:right">
-            <button class="btn-sm history-confirm-del" data-sale="${esc(txn.txnKey)}" style="background:var(--red,#ef4444);color:#fff;border:none">Delete</button>
-          </td>
-          <td style="text-align:right">
-            <button class="btn-sm history-cancel-del" data-sale="${esc(txn.txnKey)}">Cancel</button>
-          </td>
-          <td></td>
-        </tr>`;
-      } else {
-        txnRow = `<tr class="history-txn-row${isOpen ? " open" : ""}" data-sale="${esc(txn.txnKey)}">
+      const txnRow = `<tr class="history-txn-row${isOpen ? " open" : ""}" data-sale="${esc(txn.txnKey)}">
           <td><span class="history-txn-toggle">\u25B6</span></td>
           <td colspan="${DATE_SPAN}">
             <strong>${esc(txn.ts)}</strong>
@@ -390,7 +477,6 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
           <td style="text-align:right">${txn.itemCount} item${txn.itemCount !== 1 ? "s" : ""}</td>
           ${delCell}
         </tr>`;
-      }
 
       const dataHeader = `<tr class="history-sibling-row${isOpen ? "" : " hidden"}" data-sale="${esc(txn.txnKey)}">
         <th></th>
@@ -448,27 +534,19 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
     });
 
     resultsDiv.querySelectorAll(".history-del-btn").forEach(btn => {
-      btn.addEventListener("click", e => {
-        e.stopPropagation();
-        pendingDelete = btn.dataset.sale;
-        render();
-      });
-    });
-
-    resultsDiv.querySelectorAll(".history-confirm-del").forEach(btn => {
       btn.addEventListener("click", async e => {
         e.stopPropagation();
+        const key = btn.dataset.sale;
+        const txn = txnList.find(t => t.txnKey === key);
+        if (!txn) return;
+        const ok = await showConfirmModal(
+          `<p>Delete this in-store sale log entry (<strong>${txn.itemCount} item${txn.itemCount !== 1 ? "s" : ""} · ${fmt(txn.total)}</strong>)?</p>` +
+          `<p style="margin-top:6px;color:var(--muted);font-size:12.5px">Removes rows from Google Sheets only — does not restock TCGplayer inventory or refund store credit.</p>`,
+          { title: "Delete Sale Log Entry", proceedLabel: "Delete Entry", danger: true, focusCancel: true }
+        );
+        if (!ok) return;
         btn.disabled = true;
-        btn.textContent = "\u2026";
-        await deleteTransaction(btn.dataset.sale);
-      });
-    });
-
-    resultsDiv.querySelectorAll(".history-cancel-del").forEach(btn => {
-      btn.addEventListener("click", e => {
-        e.stopPropagation();
-        pendingDelete = null;
-        render();
+        await deleteTransaction(key);
       });
     });
 
@@ -480,14 +558,12 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
   /** Delete all sheet rows for an in-store transaction, shift remaining _sheetRow indices, and re-render. */
   async function deleteTransaction(txnKey) {
     const hitsForTxn = allHits.filter(h => h.txnKey === txnKey && h.channel === "in-store");
-    if (!hitsForTxn.length) { pendingDelete = null; render(); return; }
+    if (!hitsForTxn.length) { render(); return; }
 
     const rowNums = hitsForTxn.map(h => h._sheetRow).filter(n => n > 0);
     if (rowNums.length !== hitsForTxn.length) {
-      pendingDelete = null;
       render();
-      resultsDiv.insertAdjacentHTML("beforeend",
-        `<div style="color:var(--red,#ef4444);padding:6px 8px;font-size:12px">\u26a0 Row numbers missing \u2014 please reload the history and try again.</div>`);
+      setHistoryError("Row numbers missing — click Refresh and try again.");
       return;
     }
 
@@ -495,13 +571,14 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
     try { token = await getAuthToken(false); }
     catch {
       setSheetsStatus("error");
-      pendingDelete = null; render(); return;
+      render();
+      return;
     }
 
     try {
       await sheetsDeleteRows(rowNums, token);
       // Adjust remaining in-store _sheetRow indices to account for deleted rows above them
-      // so subsequent deletions in the same modal session never hit the wrong rows.
+      // so subsequent deletions in the same session never hit the wrong rows.
       allHits = allHits
         .filter(h => h.txnKey !== txnKey)
         .map(h => {
@@ -510,7 +587,6 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
           return shift ? { ...h, _sheetRow: h._sheetRow - shift } : h;
         });
       delete expanded[txnKey];
-      pendingDelete = null;
       idbDelete(IDB_KEYS.HISTORY_CACHE).catch(() => {});
       buildTxnList(searchInput.value);
       render();
@@ -521,17 +597,16 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
       } else {
         console.error("[POS] History delete failed:", err);
       }
-      pendingDelete = null;
       render();
       if (err.status !== 401) {
-        resultsDiv.insertAdjacentHTML("beforeend",
-          `<div style="color:var(--red,#ef4444);padding:6px 8px;font-size:12px">\u26a0 Delete failed: ${esc(err.message)}</div>`);
+        setHistoryError(`Delete failed: ${err.message}`);
       }
     }
   }
 
   async function loadAll({ keepCachedOnError = false } = {}) {
     setSheetsStatus("checking");
+    setHistoryError("");
     let token;
     try { token = await getAuthToken(false); }
     catch {
@@ -541,15 +616,17 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
       } else {
         allHits = []; txnMap = new Map(); txnList = [];
         countSpan.textContent = "";
-        resultsDiv.innerHTML = `<div class="history-empty">\u26a0 Not authorized \u2014 click <strong>Re-authorize</strong> in the header to connect.</div>`;
+        resultsDiv.innerHTML = `<div class="history-empty">\u26a0 Not authorized \u2014 click <strong>Re-authorize</strong> in this modal header to connect.</div>`;
       }
       return false;
     }
-    let inStoreRows, onlineRows;
+    let inStoreRows, onlineRows, buysRows;
     try {
-      [inStoreRows, onlineRows] = await Promise.all([
+      const sheetCfg = getSheetConfig();
+      [inStoreRows, onlineRows, buysRows] = await Promise.all([
         sheetsReadAll(token),
-        sheetsReadTab(getSheetConfig().onlineTab, token, { allowMissing: true }),
+        sheetsReadTab(sheetCfg.onlineTab, token, { allowMissing: true }),
+        sheetsReadTab(sheetCfg.buysTab,   token, { allowMissing: true }),
       ]);
     } catch (err) {
       setSheetsStatus("error");
@@ -565,17 +642,18 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
         allHits = []; txnMap = new Map(); txnList = [];
         countSpan.textContent = "";
         if (err.status === 401) {
-          resultsDiv.innerHTML = `<div class="history-empty">\u26a0 Session expired \u2014 click <strong>Re-authorize</strong> in the header.</div>`;
+          resultsDiv.innerHTML = `<div class="history-empty">\u26a0 Session expired \u2014 click <strong>Re-authorize</strong> in this modal header.</div>`;
         } else {
-          resultsDiv.innerHTML = `<div class="history-empty">\u26a0 Could not load sales history: ${esc(err.message)}</div>`;
+          resultsDiv.innerHTML = `<div class="history-empty">\u26a0 Could not load transaction history: ${esc(err.message)}</div>`;
         }
       }
       return false;
     }
     const inStoreHits = inStoreRows.map((row, i) => rowToInStoreHit(row, i + 2));
     const onlineHits  = onlineRows.map(row => rowToOnlineHit(row));
-    allHits = [...inStoreHits, ...onlineHits];
-    idbSet(IDB_KEYS.HISTORY_CACHE, { inStoreRows, onlineRows, ts: Date.now() }).catch(() => {});
+    const buyHits     = (buysRows || []).map(row => rowToBuyHit(row));
+    allHits = [...inStoreHits, ...onlineHits, ...buyHits];
+    idbSet(IDB_KEYS.HISTORY_CACHE, { inStoreRows, onlineRows, buysRows, ts: Date.now() }).catch(() => {});
     setSheetsStatus("connected");
     return true;
   }
@@ -587,19 +665,19 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
   }
 
   async function open() {
+    onOpen?.();
     modal.classList.add("open");
-    trapCleanup = trapFocus(modal);
-    if (channelFilterEl) channelFilterEl.value = "all";
     searchInput.focus();
-    pendingDelete = null;
+    setHistoryError("");
 
     let hadCache = false;
     const cached = await idbGet(IDB_KEYS.HISTORY_CACHE);
-    if (Array.isArray(cached?.inStoreRows) || Array.isArray(cached?.onlineRows)) {
+    if (Array.isArray(cached?.inStoreRows) || Array.isArray(cached?.onlineRows) || Array.isArray(cached?.buysRows)) {
       const inStoreHits = (cached.inStoreRows || []).map((row, i) => rowToInStoreHit(row, i + 2));
       const onlineHits  = (cached.onlineRows  || []).map(row => rowToOnlineHit(row));
-      if (inStoreHits.length > 0 || onlineHits.length > 0) {
-        allHits = [...inStoreHits, ...onlineHits];
+      const buyHits     = (cached.buysRows    || []).map(row => rowToBuyHit(row));
+      if (inStoreHits.length > 0 || onlineHits.length > 0 || buyHits.length > 0) {
+        allHits = [...inStoreHits, ...onlineHits, ...buyHits];
         sortCol = "ts"; sortDir = -1;
         applyFilter();
         countSpan.textContent += " · refreshing…";
@@ -613,20 +691,17 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
 
     const ok = await loadAll({ keepCachedOnError: hadCache });
     if (!ok) return;
-    sortCol = "ts"; sortDir = -1;
-    applyFilter();
+    buildTxnList(searchInput.value);
+    render();
   }
 
   function close() {
-    if (trapCleanup) { trapCleanup(); trapCleanup = null; }
     modal.classList.remove("open");
+    onClose?.();
   }
 
-  openBtn.addEventListener("click", open);
+  openBtn?.addEventListener("click", open);
   closeBtn?.addEventListener("click", close);
-  closeFtrBtn.addEventListener("click", close);
-  modal.addEventListener("click", e => { if (e.target === modal) close(); });
-  modal.addEventListener("keydown", e => { if (e.key === "Escape" && !isToolHelpOpen()) close(); });
 
   let _debounce = null;
   searchInput.addEventListener("input", () => {
@@ -637,6 +712,16 @@ export function initHistoryModal(trapFocus, getPageSize = () => 10, onSheetsStat
     if (e.key === "Enter") { clearTimeout(_debounce); applyFilter(); }
   });
   channelFilterEl?.addEventListener("change", applyFilter);
+  dateFilterEl?.addEventListener("change", applyFilter);
+  refreshBtn?.addEventListener("click", async () => {
+    refreshBtn.disabled = true;
+    const ok = await loadAll({ keepCachedOnError: allHits.length > 0 });
+    refreshBtn.disabled = false;
+    if (ok) {
+      buildTxnList(searchInput.value);
+      render();
+    }
+  });
 
   sheetsPill.addEventListener("click", async () => {
     if (!sheetsPill.classList.contains("expired")) return;

@@ -21,7 +21,7 @@ import {
   getProductLineConfigById, conditionsByPl,
   getConditionsForProductLine, getFoilTypesForProductLine,
   mergeProductLineMetadata, persistCart,
-  focusManualSearch, trapFocus, showToast, esc,
+  focusManualSearch, pushModal, popModal, popTopModal, hasOpenModal, showToast, esc,
 } from "./posState.js";
 import {
   checkSession, checkSheetsConnection, enableConnectionGate,
@@ -34,7 +34,7 @@ import {
   setScannerCollapsed, updateScannerAvailability, captureFrame,
   renderQueue, initScannerEvents,
 } from "./scanner.js";
-import { closeVerifyModal, initVerifyModal } from "./verifyModal.js";
+import { initVerifyModal } from "./verifyModal.js";
 import { finishAndClear, initCheckoutEvents } from "./checkout.js";
 import {
   loadInventory, loadScryfallSets, loadCatalogSets,
@@ -50,42 +50,123 @@ import {
 import {
   initPriceCheckUI, openPriceCheckModal, closePriceCheckModal,
 } from "./priceCheck.js";
+import { initStockAdjustUI } from "./stockAdjust.js";
 import {
-  initStockAdjustUI, closeStockAdjustModal,
-} from "./stockAdjust.js";
-import {
-  initRepriceUI, closeRepriceModal, closeRepriceApplyModal,
+  initRepriceUI, closeRepriceApplyModal,
 } from "./repriceModal.js";
 import {
-  initDisplaysUI, closeDisplaysModal, refreshDisplaysIfOpen,
+  initDisplaysUI, refreshDisplaysIfOpen,
 } from "./displaysModal.js";
 import {
-  initPruneUI, closePruneModal, openPruneModal,
+  initPruneUI, openPruneModal,
 } from "./pruneModal.js";
 import {
   initToolHelp, isToolHelpOpen, openToolHelp, closeToolHelp, TOOL_HELP_CONTENT,
 } from "./toolHelp.js";
-import {
-  initStoreCreditModal, closeStoreCreditModal,
-} from "./storeCreditModal.js";
+import { initStoreCreditModal } from "./storeCreditModal.js";
 import {
   initCustomersModal, openCustomersModal, closeCustomersModal,
 } from "./customersModal.js";
+import { initBuyListEvents } from "./buyList.js";
 
 let _plSwitchSeq     = 0;
 let _scanSwitchSeq   = 0;
-let _helpTrapCleanup = null;
 
 function openHelpModal() {
   if (!el.helpModal) return;
   el.helpModal.classList.add("open");
-  _helpTrapCleanup = trapFocus(el.helpModal);
+  pushModal(el.helpModal, { onClose: closeHelpModal });
 }
 
 function closeHelpModal() {
   if (!el.helpModal) return;
   el.helpModal.classList.remove("open");
-  if (_helpTrapCleanup) { _helpTrapCleanup(); _helpTrapCleanup = null; }
+  popModal(el.helpModal);
+}
+
+/* ── Workspace Shell Navigation ─────────────────────────────────── */
+const WORKSPACE_VIEWS = ["register", "orders", "customers", "history", "inventory", "settings"];
+
+function switchWorkspaceView(viewName, { subTab = null, settingsTab = null, openAction = null } = {}) {
+  const target = WORKSPACE_VIEWS.includes(viewName) ? viewName : "register";
+  closeToolHelp();
+  state.activeView = target;
+
+  // Toggle workspace panels (keeping legacy .open class on desk/admin views for test & JS compatibility)
+  const map = {
+    register:  el.viewRegister,
+    orders:    el.ordersModal,
+    customers: el.customersModal,
+    history:   document.getElementById("history-modal"),
+    inventory: el.viewInventory,
+    settings:  el.settingsPane,
+  };
+  for (const [name, viewEl] of Object.entries(map)) {
+    if (!viewEl) continue;
+    const active = name === target;
+    viewEl.classList.toggle("active", active);
+    if (name !== "register" && name !== "inventory") {
+      viewEl.classList.toggle("open", active);
+    }
+    if (name === "settings") {
+      const overGate = active && Boolean(el.connectionGateModal?.classList.contains("open"));
+      viewEl.classList.toggle("settings-over-gate", overGate);
+      if (active) {
+        viewEl.removeAttribute("aria-hidden");
+        el.settingsBtn?.setAttribute("aria-expanded", "true");
+      } else {
+        viewEl.setAttribute("aria-hidden", "true");
+        el.settingsBtn?.setAttribute("aria-expanded", "false");
+      }
+    }
+  }
+
+  // Update left rail active button state
+  el.appNavRail?.querySelectorAll("[data-nav-view]").forEach(btn => {
+    const active = btn.dataset.navView === target;
+    btn.classList.toggle("active", active);
+    if (active) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
+  });
+
+  if (target === "inventory") {
+    const tab = subTab || state.activeInvTab || "reprice";
+    state.activeInvTab = tab;
+    switchInventorySubTab(tab, { openAction });
+  }
+  if (target === "settings" && settingsTab) {
+    hooks.openSettingsTab?.(settingsTab);
+  }
+  if (target === "register") {
+    setTimeout(() => { if (!hasOpenModal()) focusManualSearch(); }, 20);
+  }
+}
+hooks.switchView = switchWorkspaceView;
+
+function switchInventorySubTab(tab, { openAction = null } = {}) {
+  const valid = ["reprice", "displays", "prune"].includes(tab) ? tab : "reprice";
+  state.activeInvTab = valid;
+  const subviews = {
+    reprice:  el.repriceModal,
+    displays: el.displaysModal,
+    prune:    el.pruneModal,
+  };
+  const btns = {
+    reprice:  el.repriceBtn,
+    displays: el.displaysBtn,
+    prune:    el.pruneBtn,
+  };
+  for (const [k, viewEl] of Object.entries(subviews)) {
+    const active = k === valid;
+    viewEl?.classList.toggle("open", active);
+    if (k === "prune" && viewEl) {
+      if (active) viewEl.removeAttribute("hidden");
+      else viewEl.setAttribute("hidden", "");
+    }
+    btns[k]?.classList.toggle("active", active);
+    btns[k]?.setAttribute("aria-selected", String(active));
+  }
+  openAction?.();
 }
 
 /* ── Dynamic select builders ────────────────────────────────────── */
@@ -190,7 +271,11 @@ function syncProductLineUI(cfg, newId) {
   if (!showSet) el.manualSet.value = "";
 
   const showFoil = cfg.showFoilSelect !== false;
-  if (el.manualFoilWrap) el.manualFoilWrap.style.display = showFoil ? "" : "none";
+  if (el.manualFoilWrap) el.manualFoilWrap.classList.toggle("field-disabled", !showFoil);
+  if (el.manualFoil) {
+    el.manualFoil.disabled = !showFoil;
+    el.manualFoil.title = showFoil ? "" : "Printing filter not used for this game";
+  }
   if (!showFoil) el.manualFoil.value = "";
 
   el.manualSet.placeholder = cfg.setPlaceholder;
@@ -238,9 +323,10 @@ async function switchProductLine(newId) {
   updateFoilSelects();
   app.priceCache.clear();
   renderCart();
+  hooks.refreshSearchOnFilterChange?.();
 
-  // Keep scanner synced when user picks a scannable game tab, without disabling it on All/RFT
-  if (cfg.qlProductLineId != null && id !== app.scanProductLineId) {
+  // Keep scanner synced when user picks a scannable game tab — only when queue is empty
+  if (cfg.qlProductLineId != null && id !== app.scanProductLineId && state.queue.length === 0) {
     switchScanProductLine(id).catch(() => {});
   }
 
@@ -258,6 +344,7 @@ async function switchProductLine(newId) {
   updateFoilSelects();
   app.priceCache.clear();
   renderCart();
+  hooks.refreshSearchOnFilterChange?.();
 }
 hooks.switchProductLine = switchProductLine;
 
@@ -300,17 +387,45 @@ el.plQuickTabs?.addEventListener("click", async e => {
     const fb = previewImg.dataset.fallback;
     if (fb && previewImg.src !== fb) previewImg.src = fb;
   });
-  document.addEventListener("mouseover", e => {
-    const img = cardImgFromTarget(e.target);
+  let _previewTimer = null;
+  const clearPreviewTimer = () => {
+    if (_previewTimer) { clearTimeout(_previewTimer); _previewTimer = null; }
+  };
+  const showPreviewForImg = (img, clientX, clientY) => {
     const baseSrc = img ? (img.dataset.fbApplied ? img.src : (img.dataset.origSrc || img.src)) : "";
     if (!img || isPlaceholderImg(baseSrc)) { previewEl.style.display = "none"; return; }
     previewImg.src              = getLargeSrc(baseSrc);
     previewImg.dataset.fallback = getFallbackSrc(baseSrc);
     previewEl.style.display     = "block";
-    positionPreview(e.clientX, e.clientY);
+    positionPreview(clientX, clientY);
+  };
+  document.addEventListener("mouseover", e => {
+    const img = cardImgFromTarget(e.target);
+    clearPreviewTimer();
+    if (!img) { previewEl.style.display = "none"; return; }
+    const cx = e.clientX, cy = e.clientY;
+    if (window.__POS_TEST_MODE) {
+      showPreviewForImg(img, cx, cy);
+    } else {
+      _previewTimer = setTimeout(() => {
+        _previewTimer = null;
+        showPreviewForImg(img, cx, cy);
+      }, 180);
+    }
   }, true);
   document.addEventListener("mouseout", e => {
-    if (cardImgFromTarget(e.target)) previewEl.style.display = "none";
+    if (cardImgFromTarget(e.target)) {
+      clearPreviewTimer();
+      previewEl.style.display = "none";
+    }
+  }, true);
+  document.addEventListener("scroll", () => {
+    clearPreviewTimer();
+    previewEl.style.display = "none";
+  }, true);
+  document.addEventListener("mousedown", () => {
+    clearPreviewTimer();
+    previewEl.style.display = "none";
   }, true);
   document.addEventListener("mousemove", e => {
     if (previewEl.style.display !== "none") positionPreview(e.clientX, e.clientY);
@@ -367,11 +482,14 @@ document.addEventListener("error", e => {
 
 /* ── Global keyboard shortcuts ──────────────────────────────────── */
 function anyModalOrPaneOpen() {
+  if (hasOpenModal()) return true;
+  if (state.activeView !== "register") return true;
   return [
     "connection-gate-modal", "verify-modal", "checkout-modal", "confirm-modal",
     "history-modal", "settings-pane", "price-check-modal", "stock-adjust-modal",
     "orders-modal", "help-modal", "reprice-modal", "reprice-apply-modal",
-    "alerts-modal", "displays-modal", "store-credit-modal", "customers-modal",
+    "displays-modal", "store-credit-modal", "customers-modal",
+    "prune-modal", "buy-modal",
   ].some(id => document.getElementById(id)?.classList.contains("open"));
 }
 
@@ -381,14 +499,46 @@ window.addEventListener("keydown", e => {
 
   if (e.altKey && !e.ctrlKey && !e.metaKey) {
     const plByDigit = { Digit0: 0, Digit1: 1, Digit2: 3, Digit3: 4, Digit4: 89 };
-    if (plByDigit[e.code] !== undefined) { e.preventDefault(); switchProductLine(plByDigit[e.code]); return; }
-    if (e.code === "KeyS") { e.preventDefault(); closeToolHelp(); setScannerCollapsed(!state.scannerCollapsed); return; }
+    if (el.priceCheckModal?.classList.contains("open")) {
+      if (plByDigit[e.code] !== undefined) {
+        e.preventDefault();
+        hooks.setPriceCheckPl?.(plByDigit[e.code]);
+        return;
+      }
+    }
+    if (plByDigit[e.code] !== undefined && !anyModalOrPaneOpen()) {
+      e.preventDefault();
+      switchProductLine(plByDigit[e.code]);
+      return;
+    }
+    if (e.code === "KeyB" && !anyModalOrPaneOpen()) {
+      e.preventDefault();
+      hooks.toggleBuyMode?.();
+      return;
+    }
+    if (e.code === "KeyS" && !anyModalOrPaneOpen()) {
+      e.preventDefault();
+      closeToolHelp();
+      setScannerCollapsed(!state.scannerCollapsed);
+      return;
+    }
+
+    const toggleViewShortcut = (viewName, openTrigger) => {
+      if (hasOpenModal()) return;
+      e.preventDefault();
+      closeToolHelp();
+      if (state.activeView === viewName) {
+        switchWorkspaceView("register");
+      } else {
+        openTrigger?.();
+      }
+    };
 
     const toggleModalOrPane = (modalEl, onClose, onOpen) => {
       e.preventDefault();
       closeToolHelp();
       if (modalEl?.classList.contains("open")) onClose?.();
-      else if (!anyModalOrPaneOpen()) onOpen?.();
+      else if (!hasOpenModal()) onOpen?.();
     };
 
     if (e.code === "KeyP") {
@@ -396,39 +546,47 @@ window.addEventListener("keydown", e => {
       return;
     }
     if (e.code === "KeyR") {
-      toggleModalOrPane(el.repriceModal, closeRepriceModal, () => el.repriceBtn?.click());
+      if (hasOpenModal()) return;
+      e.preventDefault();
+      closeToolHelp();
+      if (state.activeView === "inventory" && state.activeInvTab === "reprice") switchWorkspaceView("register");
+      else el.repriceBtn?.click();
       return;
     }
     if (e.code === "KeyD") {
-      toggleModalOrPane(el.displaysModal, closeDisplaysModal, () => el.displaysBtn?.click());
-      return;
-    }
-    if (e.code === "KeyO") {
-      toggleModalOrPane(el.ordersModal, closeOrdersModal, () => el.ordersPill?.click());
-      return;
-    }
-    if (e.code === "KeyH") {
-      toggleModalOrPane(
-        document.getElementById("history-modal"),
-        () => document.getElementById("close-history-footer-btn")?.click(),
-        () => document.getElementById("history-btn")?.click()
-      );
-      return;
-    }
-    if (e.code === "KeyU") {
-      toggleModalOrPane(el.customersModal, closeCustomersModal, openCustomersModal);
+      if (hasOpenModal()) return;
+      e.preventDefault();
+      closeToolHelp();
+      if (state.activeView === "inventory" && state.activeInvTab === "displays") switchWorkspaceView("register");
+      else el.displaysBtn?.click();
       return;
     }
     if (e.code === "KeyN") {
-      toggleModalOrPane(el.pruneModal, closePruneModal, openPruneModal);
+      if (hasOpenModal()) return;
+      e.preventDefault();
+      closeToolHelp();
+      if (state.activeView === "inventory" && state.activeInvTab === "prune") switchWorkspaceView("register");
+      else openPruneModal();
+      return;
+    }
+    if (e.code === "KeyO") {
+      toggleViewShortcut("orders", () => el.ordersPill?.click());
+      return;
+    }
+    if (e.code === "KeyH") {
+      toggleViewShortcut("history", () => document.getElementById("history-btn")?.click());
+      return;
+    }
+    if (e.code === "KeyU") {
+      toggleViewShortcut("customers", openCustomersModal);
       return;
     }
     if (e.code === "Comma") {
-      toggleModalOrPane(
-        el.settingsPane,
-        () => el.closeSettingsBtn?.click(),
-        () => el.settingsBtn?.click()
-      );
+      if (hasOpenModal() && !el.connectionGateModal?.classList.contains("open")) return;
+      e.preventDefault();
+      closeToolHelp();
+      if (state.activeView === "settings") el.closeSettingsBtn?.click();
+      else el.settingsBtn?.click();
       return;
     }
     if (e.code === "KeyI" && !anyModalOrPaneOpen()) {
@@ -438,22 +596,40 @@ window.addEventListener("keydown", e => {
     }
     if (e.code === "KeyK" && !anyModalOrPaneOpen()) {
       e.preventDefault();
-      el.creditInput?.focus();
-      el.creditInput?.select();
+      if (state.isBuyMode) {
+        el.buyCustomerLookupBtn?.click();
+      } else {
+        el.creditInput?.focus();
+        el.creditInput?.select();
+      }
       return;
     }
-    if (e.code === "Backspace" && !anyModalOrPaneOpen() && state.cart.length > 0) {
-      e.preventDefault();
-      el.clearCartBtn?.click();
-      return;
+    if (e.code === "Backspace" && !anyModalOrPaneOpen()) {
+      if (state.isBuyMode && state.buyList.length > 0) {
+        e.preventDefault();
+        el.clearBuyBtn?.click();
+        return;
+      }
+      if (!state.isBuyMode && state.cart.length > 0) {
+        e.preventDefault();
+        el.clearCartBtn?.click();
+        return;
+      }
     }
   }
 
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === "Enter") {
-    if (!anyModalOrPaneOpen() && el.checkoutBtn && !el.checkoutBtn.disabled) {
-      e.preventDefault();
-      el.checkoutBtn.click();
-      return;
+    if (!anyModalOrPaneOpen()) {
+      if (state.isBuyMode && el.completeBuyBtn && !el.completeBuyBtn.disabled) {
+        e.preventDefault();
+        el.completeBuyBtn.click();
+        return;
+      }
+      if (!state.isBuyMode && el.checkoutBtn && !el.checkoutBtn.disabled) {
+        e.preventDefault();
+        el.checkoutBtn.click();
+        return;
+      }
     }
   }
 
@@ -463,7 +639,7 @@ window.addEventListener("keydown", e => {
       closeHelpModal();
       return;
     }
-    if (!anyModalOrPaneOpen()) {
+    if (!hasOpenModal()) {
       e.preventDefault();
       openHelpModal();
       return;
@@ -479,35 +655,21 @@ window.addEventListener("keydown", e => {
 
   if (e.key === "Escape") {
     if (isToolHelpOpen())                                { closeToolHelp({ restoreFocus: true }); return; }
-    if (el.helpModal?.classList.contains("open"))        { closeHelpModal(); return; }
-    if (el.repriceApplyModal?.classList.contains("open")) { closeRepriceApplyModal(); return; }
-    if (el.priceCheckModal?.classList.contains("open"))  { closePriceCheckModal(); return; }
-    if (el.stockAdjustModal?.classList.contains("open")) { closeStockAdjustModal(); return; }
-    if (el.repriceModal?.classList.contains("open"))     { closeRepriceModal(); return; }
-    if (el.displaysModal?.classList.contains("open"))    { closeDisplaysModal(); return; }
-    if (el.pruneModal?.classList.contains("open"))       { closePruneModal(); return; }
-    if (el.ordersModal?.classList.contains("open"))      { closeOrdersModal(); return; }
-    if (el.storeCreditModal?.classList.contains("open")) { closeStoreCreditModal(); return; }
-    if (el.customersModal?.classList.contains("open"))   { closeCustomersModal(); return; }
-    if (document.getElementById("history-modal")?.classList.contains("open")) {
-      document.getElementById("close-history-footer-btn")?.click();
-      return;
-    }
-    if (el.settingsPane?.classList.contains("open"))     { el.closeSettingsBtn?.click(); return; }
-    if (el.confirmModal.classList.contains("open"))      { el.confirmCancelBtn.click(); return; }
-    if (el.verifyModal.classList.contains("open"))       { closeVerifyModal(); return; }
-    if (el.checkoutModal.classList.contains("open") && !el.closeCheckoutX.disabled) {
-      el.closeCheckoutX.click();
+    if (popTopModal())                                   return;
+    if (state.activeView === "settings")                 { el.closeSettingsBtn?.click(); return; }
+    if (state.activeView === "orders")                   { closeOrdersModal(); return; }
+    if (state.activeView === "customers")                { closeCustomersModal(); return; }
+    if (state.activeView === "history")                  { document.getElementById("close-history-btn")?.click(); return; }
+    if (state.activeView === "inventory") {
+      if (el.repriceApplyModal?.classList.contains("open")) { closeRepriceApplyModal(); return; }
+      if (state.activeInvTab === "displays") el.closeDisplaysBtn?.click();
+      else if (state.activeInvTab === "prune") el.closePruneBtn?.click();
+      else el.closeRepriceBtn?.click();
       return;
     }
     if (el.manualTray.classList.contains("open")) {
       el.manualTray.classList.remove("open");
       focusManualSearch();
-      return;
-    }
-    if (el.toolsMenuPopover?.classList.contains("open")) {
-      el.toolsMenuPopover.classList.remove("open");
-      el.toolsMenuBtn?.setAttribute("aria-expanded", "false");
       return;
     }
   }
@@ -536,7 +698,9 @@ window.addEventListener("keydown", e => {
   };
   const moveDrag = clientX => {
     if (!dragging) return;
-    const maxW = Math.min(640, Math.round(window.innerWidth * 0.55));
+    const scannerW = state.scannerCollapsed ? 0 : (el.scannerSidebar?.getBoundingClientRect().width || 0);
+    const navW = el.appNavRail?.getBoundingClientRect().width || 0;
+    const maxW = Math.min(640, Math.max(340, Math.round(window.innerWidth - navW - scannerW - 440)));
     const newW = Math.max(340, Math.min(startW + (startX - clientX), maxW));
     mainLayout.style.setProperty("--cart-width", `${newW}px`);
   };
@@ -564,35 +728,21 @@ initPriceCheckUI();
 initStockAdjustUI();
 initRepriceUI();
 initDisplaysUI();
+hooks.refreshDisplaysIfOpen = refreshDisplaysIfOpen;
 initPruneUI();
 initCartEvents();
+initBuyListEvents();
 initInventoryRefreshUI();
 initToolHelp();
 
-/* ── Header Tools ▾ dropdown ────────────────────────────────────── */
-{
-  const closeToolsMenu = () => {
-    if (!el.toolsMenuPopover?.classList.contains("open")) return;
-    closeToolHelp({ onlyIfAnchoredIn: el.toolsMenuPopover });
-    el.toolsMenuPopover?.classList.remove("open");
-    el.toolsMenuBtn?.setAttribute("aria-expanded", "false");
-  };
-  el.toolsMenuBtn?.addEventListener("click", e => {
-    e.stopPropagation();
-    const opening = !el.toolsMenuPopover?.classList.contains("open");
-    if (!opening) closeToolHelp({ onlyIfAnchoredIn: el.toolsMenuPopover });
-    el.toolsMenuPopover?.classList.toggle("open", opening);
-    el.toolsMenuBtn?.setAttribute("aria-expanded", String(opening));
-  });
-  el.toolsMenuPopover?.addEventListener("click", e => {
-    if (e.target.closest(".tools-menu-item")) closeToolsMenu();
-  });
-  document.addEventListener("click", e => {
-    if (!e.target.closest("#tools-menu-wrap") && !e.target.closest("#tool-help-popover")) {
-      closeToolsMenu();
-    }
-  });
-}
+/* ── Left navigation rail bindings ──────────────────────────────── */
+el.navRegisterBtn?.addEventListener("click", () => switchWorkspaceView("register"));
+el.navInventoryBtn?.addEventListener("click", () => {
+  const tab = state.activeInvTab || "reprice";
+  if (tab === "displays") el.displaysBtn?.click();
+  else if (tab === "prune") openPruneModal();
+  else el.repriceBtn?.click();
+});
 
 hooks.onInventoryLoaded = (_opts = {}) => {
   refreshDisplaysIfOpen();
@@ -608,11 +758,15 @@ initScannerEvents();
 initVerifyModal();
 initCheckoutEvents();
 initHistoryModal(
-  trapFocus,
+  null,
   () => app.settingsCfg.posHistPageSize || 15, // fallback matches SETTINGS_DEFAULTS
   connected => {
     if (connected) markSheetsConnected();
     else markSheetsDisconnected("Google Sheets authorization required.");
+  },
+  {
+    onOpen:  () => switchWorkspaceView("history"),
+    onClose: () => switchWorkspaceView("register"),
   }
 );
 
@@ -646,18 +800,33 @@ initHistoryModal(
     summaryTab:   app.settingsCfg.posSheetSummaryTab,
     creditTab:    app.settingsCfg.posSheetCreditTab,
     customersTab: app.settingsCfg.posSheetCustomersTab,
+    buysTab:      app.settingsCfg.posSheetBuysTab,
   });
 
   try {
-    const saved = await chrome.storage.session.get(["posCart", "posHeldCarts"]);
+    const saved = await chrome.storage.session.get(["posCart", "posHeldCarts", "posBuyList", "posHeldBuys"]);
     if (Array.isArray(saved.posHeldCarts)) {
       state.heldCarts = saved.posHeldCarts;
       renderHeldCartsBar();
     }
+    if (Array.isArray(saved.posHeldBuys)) {
+      state.heldBuys = saved.posHeldBuys;
+      hooks.renderBuyList?.();
+    }
     if (saved.posCart && Array.isArray(saved.posCart) && saved.posCart.length) {
       state.cart    = saved.posCart;
-      app.nextRowId = Math.max(0, ...state.cart.map(r => Number(r.rowId) || 0)) + 1;
+      app.nextRowId = Math.max(app.nextRowId, Math.max(0, ...state.cart.map(r => Number(r.rowId) || 0)) + 1);
       showToast(`Restored ${saved.posCart.length} cart item(s) from previous session.`, {
+        variant:    "info",
+        durationMs: 3200,
+      });
+    }
+    if (Array.isArray(saved.posBuyList) && saved.posBuyList.length) {
+      state.buyList = saved.posBuyList;
+      app.nextRowId = Math.max(app.nextRowId, Math.max(0, ...state.buyList.map(r => Number(r.rowId) || 0)) + 1);
+      hooks.renderBuyList?.();
+      hooks.updateBuyTotals?.();
+      showToast(`Restored ${saved.posBuyList.length} buy list item(s) from previous session.`, {
         variant:    "info",
         durationMs: 3200,
       });

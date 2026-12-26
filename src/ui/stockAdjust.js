@@ -12,7 +12,7 @@ import {
   app, el, hooks,
   getRowProductLineId, getRowProductLineConfig,
   getConditionsForProductLine, getFoilTypesForProductLine, renderConditionBadge,
-  markSessionExpired, trapFocus, fmt, esc, iconSvg,
+  markSessionExpired, pushModal, popModal, fmt, esc, iconSvg,
 } from "./posState.js";
 import { adjPrice, applyOptimisticStockAdjustment } from "./pricing.js";
 
@@ -20,9 +20,9 @@ let _ctx            = null;
 let _mode           = "adjust"; // "adjust" | "recondition"
 let _submitting     = false;
 let _lastCsv        = "";
-let _trapCleanup    = null;
 let _refreshTimer   = null;
 let _marketInfo     = null;
+let _savedOnce      = false;
 
 /* ── Target SKU resolution for Change Condition / Printing mode ──────────── */
 
@@ -89,13 +89,30 @@ function updatePreview() {
   if (!submitBtn || !preview) return;
 
   if (_mode === "adjust") {
-    const actual = Math.max(0, Math.trunc(Number(el.saActualQty.value) || 0));
-    const delta  = actual - _ctx.stock;
-    const price  = Math.max(0.01, Number(el.saPrice.value) || _ctx.listedPrice || 0.01);
+    const actual       = Math.max(0, Math.trunc(Number(el.saActualQty.value) || 0));
+    const delta        = actual - _ctx.stock;
+    const origPrice    = Number(_ctx.listedPrice) || 0;
+    const price        = Math.max(0.01, Number(el.saPrice.value) || origPrice || 0.01);
+    const priceChanged = _ctx.stock > 0 && Math.abs(price - origPrice) >= 0.005;
 
-    if (delta === 0) {
-      preview.innerHTML = `<span style="color:var(--muted)">Change the quantity above to update your TCGplayer inventory.</span>`;
+    if (delta === 0 && !priceChanged) {
+      if (_ctx.stock === 0 && Math.abs(price - origPrice) >= 0.005) {
+        preview.innerHTML = `<span style="color:var(--amber)">Cannot update listed price while quantity is 0 — increase quantity to list this SKU.</span>`;
+      } else {
+        preview.innerHTML = `<span style="color:var(--muted)">Change the quantity or listed price above to update your TCGplayer inventory.</span>`;
+      }
       submitBtn.disabled = true;
+      return;
+    }
+    if (delta === 0 && priceChanged) {
+      preview.innerHTML =
+        `<div class="sa-summary-head">Price Update Summary</div>` +
+        `<div class="sa-summary-row">` +
+        `${renderConditionBadge(_ctx.condition)} <span class="variant-tag">${esc(_ctx.foilType)}</span>` +
+        `<span><strong>${fmt(origPrice)} → ${fmt(price)}</strong></span>` +
+        `<span style="color:var(--muted)">(qty stays ${_ctx.stock})</span>` +
+        `</div>`;
+      submitBtn.disabled = _submitting;
       return;
     }
     const signStr  = delta > 0 ? `+${delta}` : String(delta);
@@ -219,6 +236,21 @@ function syncTargetPriceInput() {
 
 /* ── Submit to Pricing Hub pipeline ──────────────────────────────────────── */
 
+function buildCardMeta(condition, foilType) {
+  return {
+    cardName:       _ctx.card?.name || "",
+    rawProductName: _ctx.card?.rawProductName || _ctx.card?.name || "",
+    number:         _ctx.card?.num || "",
+    condition,
+    foilType,
+    setName:        _ctx.card?.setName || "",
+    productLine:    _ctx.card?.productLine || getRowProductLineConfig(_ctx.card)?.productLineName || "",
+    tcgplayerId:    _ctx.card?.tcgplayerId || null,
+    img:            _ctx.card?.img || "",
+    setCode:        _ctx.card?.set || "",
+  };
+}
+
 async function submitStockAdjustment() {
   if (_submitting || !_ctx) return;
   if (!app.sessionOk) {
@@ -234,10 +266,18 @@ async function submitStockAdjustment() {
     : Math.max(0.01, Number(_ctx.listedPrice) || 0.01);
 
   if (_mode === "adjust") {
-    const actual = Math.max(0, Math.trunc(Number(el.saActualQty.value) || 0));
-    const delta  = actual - _ctx.stock;
-    if (delta === 0) return;
-    adjustments.push({ sku: _ctx.sku, deltaQty: delta, price: sourcePrice });
+    const actual       = Math.max(0, Math.trunc(Number(el.saActualQty.value) || 0));
+    const delta        = actual - _ctx.stock;
+    const origPrice    = Number(_ctx.listedPrice) || 0;
+    const priceChanged = _ctx.stock > 0 && Math.abs(sourcePrice - origPrice) >= 0.005;
+    if (delta === 0 && !priceChanged) return;
+    adjustments.push({
+      sku:            _ctx.sku,
+      deltaQty:       delta,
+      price:          sourcePrice,
+      allowZeroDelta: delta === 0,
+      meta:           buildCardMeta(_ctx.condition, _ctx.foilType),
+    });
   } else {
     const moveQty     = Math.trunc(Number(el.saMoveQty.value) || 0);
     const targetCond  = el.saTargetCond?.value || _ctx.condition;
@@ -252,18 +292,7 @@ async function submitStockAdjustment() {
       sku:      targetInfo.sku,
       deltaQty: moveQty,
       price:    targetPrice,
-      meta: {
-        cardName:       _ctx.card?.name || "",
-        rawProductName: _ctx.card?.rawProductName || _ctx.card?.name || "",
-        number:         _ctx.card?.num || "",
-        condition:      targetCond,
-        foilType:       targetFoil,
-        setName:        _ctx.card?.setName || "",
-        productLine:    _ctx.card?.productLine || getRowProductLineConfig(_ctx.card)?.productLineName || "",
-        tcgplayerId:    _ctx.card?.tcgplayerId || null,
-        img:            _ctx.card?.img || "",
-        setCode:        _ctx.card?.set || "",
-      },
+      meta:     buildCardMeta(targetCond, targetFoil),
     });
   }
 
@@ -288,11 +317,16 @@ async function submitStockAdjustment() {
 
     applyOptimisticStockAdjustment(adjustments);
     const updatedEntry = app.inventory.get(String(_ctx.sku));
-    if (updatedEntry) _ctx.stock = updatedEntry.qty;
+    if (updatedEntry) {
+      _ctx.stock = updatedEntry.qty;
+      if (updatedEntry.price > 0) _ctx.listedPrice = updatedEntry.price;
+    }
 
     hooks.renderCart();
+    hooks.renderBuyList?.();
     hooks.rerenderSearchTray?.();
     hooks.refreshOpenPriceCheck?.();
+    hooks.refreshDisplaysIfOpen?.();
 
     if (el.saCsvPreview && _lastCsv) {
       el.saCsvPreview.textContent = _lastCsv;
@@ -321,6 +355,8 @@ async function submitStockAdjustment() {
     if (_mode === "adjust") el.saActualQty.value = String(_ctx.stock);
     else el.saMoveQty.max = String(Math.max(1, _ctx.stock));
     syncTargetPriceInput();
+    _savedOnce = true;
+    if (el.saDoneBtn) el.saDoneBtn.hidden = false;
   } catch (err) {
     el.saError.textContent = `Save failed: ${err.message}`;
     el.saError.classList.add("visible");
@@ -374,6 +410,8 @@ export async function openStockAdjustModal(ctx) {
   };
   _marketInfo = ctx.card?._marketInfo || null;
   _lastCsv    = "";
+  _savedOnce  = false;
+  if (el.saDoneBtn) el.saDoneBtn.hidden = true;
 
   renderHeaderCard();
   el.saActualQty.value = String(_ctx.stock);
@@ -392,7 +430,10 @@ export async function openStockAdjustModal(ctx) {
   setMode("adjust");
 
   el.stockAdjustModal.classList.add("open");
-  _trapCleanup = trapFocus(el.stockAdjustModal);
+  pushModal(el.stockAdjustModal, {
+    canClose: () => !_submitting,
+    onClose:  closeStockAdjustModal,
+  });
   el.saActualQty.focus();
   el.saActualQty.select();
 
@@ -412,15 +453,21 @@ export async function openStockAdjustModal(ctx) {
 export function closeStockAdjustModal() {
   if (!el.stockAdjustModal || _submitting) return;
   el.stockAdjustModal.classList.remove("open");
-  if (_trapCleanup) { _trapCleanup(); _trapCleanup = null; }
+  popModal(el.stockAdjustModal);
 }
 
 export function initStockAdjustUI() {
   hooks.openStockAdjustModal = openStockAdjustModal;
 
   el.saCloseBtn?.addEventListener("click", closeStockAdjustModal);
+  el.saDoneBtn?.addEventListener("click", closeStockAdjustModal);
   el.stockAdjustModal?.addEventListener("click", e => {
     if (e.target === el.stockAdjustModal && !_submitting) closeStockAdjustModal();
+  });
+  el.saForm?.addEventListener("submit", e => {
+    e.preventDefault();
+    if (!el.saSubmitBtn?.disabled) submitStockAdjustment();
+    else if (_savedOnce) closeStockAdjustModal();
   });
 
   el.saTabAdjust?.addEventListener("click", () => setMode("adjust"));

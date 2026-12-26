@@ -8,15 +8,16 @@
 
 import { runStockAdjustmentPipeline } from "../api/pricingApi.js";
 import {
-  app, el, hooks,
+  app, state, el, hooks,
   renderConditionBadge,
-  markSessionExpired, trapFocus, fmt, esc, iconSvg,
+  markSessionExpired, fmt, esc, iconSvg,
   buildTcgUrl, getRowProductLineId,
 } from "./posState.js";
 import { applyOptimisticStockAdjustment } from "./pricing.js";
+import { showConfirmModal } from "./checkout.js";
 import { productImageUrl, placeholderSvgDataUri } from "../api/httpHelpers.js";
-import { MTG_COLOR_BUCKETS } from "../api/mtgMetaCache.js";
-import { resolveOrderItemColor } from "./orderConflicts.js";
+import { MTG_COLOR_BUCKETS, loadMtgMetaCache } from "../api/mtgMetaCache.js";
+import { resolveOrderItemColor, getOrderConflict } from "./orderConflicts.js";
 
 // ── Module state ──────────────────────────────────────────────────────────────
 const COLOR_SORT_RANK = new Map(MTG_COLOR_BUCKETS.map((b, i) => [b.key, i]));
@@ -30,14 +31,20 @@ const _PRINT_DOT_COLOR = {
   fairy:"#ec4899", dragon:"#d97706", purple:"#a855f7", yellow:"#facc15",
 };
 
-let _threshold      = 0.25;   // market price ceiling (inclusive)
-let _includeNoPrice = false;  // include SKUs with no market price data (0)
-let _productLine    = "";     // "" = all games, otherwise exact productLine string
-let _matches        = [];     // current filtered entries
-let _submitting     = false;
-let _confirmed      = false;  // first-click confirm gate for the remove button
-let _trapCleanup    = null;
-let _refreshTimer   = null;
+let _threshold         = 0.25;   // market price ceiling (inclusive)
+let _includeNoPrice    = false;  // include SKUs with no market price data (0)
+let _productLine       = "";     // "" = all games, otherwise exact productLine string
+let _matches           = [];     // current filtered entries
+let _skippedConflicts  = 0;      // count excluded due to unshipped online orders
+let _submitting        = false;
+let _refreshTimer      = null;
+let _visibleLimit      = 200;
+let _pruneSort         = "market";
+const _excludedPruneSkus = new Set();
+
+function getSelectedMatches() {
+  return _matches.filter(e => !_excludedPruneSkus.has(String(e.skuId)));
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -75,8 +82,10 @@ function buildMatchList() {
   const thresh   = _threshold;
   const noPrice  = _includeNoPrice;
   const plFilter = _productLine.toLowerCase();
+  const q        = (el.pruneSearch?.value || "").trim().toLowerCase();
   const result   = [];
 
+  let skippedConflicts = 0;
   for (const [key, entry] of app.inventory) {
     // Skip secondary (name|num|cond|foil) keys — only process primary SKU keys
     if (!entry.skuId || String(entry.skuId) !== key) continue;
@@ -87,26 +96,51 @@ function buildMatchList() {
 
     const mkt = entry.marketPrice || 0;
     if (mkt === 0 && !noPrice) continue;
-    if (mkt > 0  && mkt >= thresh) continue;
+    if (mkt > 0  && mkt > thresh) continue;
+
+    if (getOrderConflict(entry)) {
+      skippedConflicts++;
+      continue;
+    }
+
+    if (q) {
+      const hay = `${entry.cardName} ${entry.setName || ""} ${entry.number || ""} ${entry.skuId}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
 
     result.push(entry);
   }
+  _skippedConflicts = skippedConflicts;
 
-  result.sort((a, b) =>
-    (a.marketPrice || 0) - (b.marketPrice || 0) ||
-    a.cardName.localeCompare(b.cardName)
-  );
+  if (_pruneSort === "color") {
+    result.sort((a, b) => {
+      const colA  = resolveOrderItemColor(null, a);
+      const colB  = resolveOrderItemColor(null, b);
+      const rankA = colA.key === "unclassified" ? 999 : (COLOR_SORT_RANK.get(colA.key) ?? 100);
+      const rankB = colB.key === "unclassified" ? 999 : (COLOR_SORT_RANK.get(colB.key) ?? 100);
+      if (rankA !== rankB) return rankA - rankB;
+      return (a.cardName || "").localeCompare(b.cardName || "");
+    });
+  } else {
+    result.sort((a, b) =>
+      (a.marketPrice || 0) - (b.marketPrice || 0) ||
+      a.cardName.localeCompare(b.cardName)
+    );
+  }
   return result;
 }
 
 // ── Rendering ─────────────────────────────────────────────────────────────────
 
 function summaryLine(list) {
-  if (!list.length) return "No matching SKUs.";
+  const conflictNote = _skippedConflicts > 0
+    ? ` · ${_skippedConflicts.toLocaleString()} reserved in unshipped online order${_skippedConflicts !== 1 ? "s" : ""} (excluded)`
+    : "";
+  if (!list.length) return `No matching SKUs.${conflictNote}`;
   const skus   = list.length;
   const copies = list.reduce((s, e) => s + e.qty, 0);
   const value  = list.reduce((s, e) => s + (e.price || 0) * e.qty, 0);
-  return `${skus.toLocaleString()} SKU${skus !== 1 ? "s" : ""} · ${copies.toLocaleString()} cop${copies !== 1 ? "ies" : "y"} · ${fmt(value)} listed value`;
+  return `${skus.toLocaleString()} SKU${skus !== 1 ? "s" : ""} · ${copies.toLocaleString()} cop${copies !== 1 ? "ies" : "y"} · ${fmt(value)} listed value${conflictNote}`;
 }
 
 function _setNum(e) {
@@ -121,20 +155,23 @@ function renderTable(list) {
     return `<p class="prune-empty">No cards below the threshold${_includeNoPrice ? "" : " (cards with no market price are excluded)"}.</p>`;
   }
 
-  const MAX_ROWS = 300;
-  const rows = list.slice(0, MAX_ROWS).map(e => {
+  const shown = list.slice(0, _visibleLimit);
+  const allSelected = list.every(e => !_excludedPruneSkus.has(String(e.skuId)));
+  const rows = shown.map(e => {
     const pid    = e.tcgplayerId || 0;
     const plId   = getRowProductLineId(e) || 0;
     const tSrc   = e.img || (pid > 0 ? productImageUrl(pid) : placeholderSvgDataUri("TCG"));
     const tcgUrl = buildTcgUrl(pid, { condition: e.condition, foilType: e.foilType });
+    const isChecked = !_excludedPruneSkus.has(String(e.skuId));
     const nameCell = tcgUrl
       ? `<a href="${esc(tcgUrl)}" target="_blank" rel="noreferrer" class="orders-card-link"><strong>${esc(e.cardName)}</strong></a>`
       : `<strong>${esc(e.cardName)}</strong>`;
     const mktCell = e.marketPrice
-      ? `<span style="color:var(--warn)">${fmt(e.marketPrice)}</span>`
+      ? `<span style="color:var(--amber)">${fmt(e.marketPrice)}</span>`
       : `<span style="color:var(--muted)">—</span>`;
     return `
-      <tr>
+      <tr${isChecked ? "" : ` class="reprice-row--excluded"`}>
+        <td style="text-align:center"><input type="checkbox" data-prune-sku="${esc(String(e.skuId))}" ${isChecked ? "checked" : ""} aria-label="Include ${esc(e.cardName)}" /></td>
         <td style="padding:2px 4px 2px 2px"><img class="orders-thumb card-img-fallback" data-plid="${plId}" src="${esc(tSrc)}" alt="" loading="lazy" /></td>
         <td>${nameCell}</td>
         <td style="color:var(--muted);white-space:nowrap;font-size:11px">${esc(_setNum(e))}</td>
@@ -145,14 +182,15 @@ function renderTable(list) {
       </tr>`;
   }).join("");
 
-  const overflow = list.length > MAX_ROWS
-    ? `<tr><td colspan="7" style="text-align:center;color:var(--muted);font-size:12px;padding:8px 0">… and ${(list.length - MAX_ROWS).toLocaleString()} more (all will be removed)</td></tr>`
+  const moreBtn = list.length > shown.length
+    ? `<div style="margin-top:10px;text-align:center"><button type="button" class="btn-sm" data-prune-more>Show ${Math.min(200, list.length - shown.length)} more (${(list.length - shown.length).toLocaleString()} remaining)</button></div>`
     : "";
 
   return `
     <table class="pc-table">
       <thead>
         <tr>
+          <th style="width:28px;text-align:center"><input type="checkbox" id="prune-select-all" aria-label="Select all ${list.length.toLocaleString()} matching SKUs" ${allSelected ? "checked" : ""} /></th>
           <th style="width:38px"></th>
           <th>Card</th>
           <th>#</th>
@@ -162,28 +200,32 @@ function renderTable(list) {
           <th style="text-align:right;width:36px">Qty</th>
         </tr>
       </thead>
-      <tbody>${rows}${overflow}</tbody>
-    </table>`;
+      <tbody>${rows}</tbody>
+    </table>
+    ${moreBtn}`;
 }
 
 // ── Print pull sheet ──────────────────────────────────────────────────────────
 
 function buildPrunePrintHtml() {
-  if (!_matches.length) return "<p>Nothing to print.</p>";
+  const selected = getSelectedMatches();
+  if (!selected.length) return "<p>Nothing to print.</p>";
 
   const stamp  = new Date().toLocaleString();
-  const skus   = _matches.length;
-  const copies = _matches.reduce((s, e) => s + (e.qty || 0), 0);
-  const value  = _matches.reduce((s, e) => s + (e.price || 0) * (e.qty || 0), 0);
+  const skus   = selected.length;
+  const copies = selected.reduce((s, e) => s + (e.qty || 0), 0);
+  const value  = selected.reduce((s, e) => s + (e.price || 0) * (e.qty || 0), 0);
 
-  const sorted = [..._matches].sort((a, b) => {
-    const colA  = resolveOrderItemColor(null, a);
-    const colB  = resolveOrderItemColor(null, b);
-    const rankA = colA.key === "unclassified" ? 999 : (COLOR_SORT_RANK.get(colA.key) ?? 100);
-    const rankB = colB.key === "unclassified" ? 999 : (COLOR_SORT_RANK.get(colB.key) ?? 100);
-    if (rankA !== rankB) return rankA - rankB;
-    return (a.cardName || "").localeCompare(b.cardName || "");
-  });
+  const sorted = _pruneSort === "color"
+    ? [...selected].sort((a, b) => {
+        const colA  = resolveOrderItemColor(null, a);
+        const colB  = resolveOrderItemColor(null, b);
+        const rankA = colA.key === "unclassified" ? 999 : (COLOR_SORT_RANK.get(colA.key) ?? 100);
+        const rankB = colB.key === "unclassified" ? 999 : (COLOR_SORT_RANK.get(colB.key) ?? 100);
+        if (rankA !== rankB) return rankA - rankB;
+        return (a.cardName || "").localeCompare(b.cardName || "");
+      })
+    : [...selected];
 
   let rowNum = 0;
   const rows = sorted.map(e => {
@@ -251,8 +293,9 @@ function buildPrunePrintHtml() {
     </table>`;
 }
 
-function printPrune() {
+async function printPrune() {
   if (!el.prunePrintRoot || !_matches.length) return;
+  await loadMtgMetaCache();
   if (el.ordersPrintRoot)   el.ordersPrintRoot.innerHTML   = "";
   if (el.displaysPrintRoot) el.displaysPrintRoot.innerHTML = "";
   el.prunePrintRoot.innerHTML = buildPrunePrintHtml();
@@ -275,48 +318,58 @@ function renderGameSelect() {
   el.pruneGameSelect.innerHTML = opts.join("");
 }
 
+function updatePruneButtons() {
+  const selected = getSelectedMatches();
+  const selCount = selected.length;
+  if (el.pruneRemoveBtn) {
+    el.pruneRemoveBtn.disabled = selCount === 0 || _submitting;
+    el.pruneRemoveBtn.textContent = _excludedPruneSkus.size > 0
+      ? `Remove ${selCount.toLocaleString()} of ${_matches.length.toLocaleString()} SKUs`
+      : `Remove ${selCount.toLocaleString()} SKU${selCount !== 1 ? "s" : ""} from inventory`;
+  }
+  if (el.pruneExportBtn) el.pruneExportBtn.disabled = selCount === 0;
+  if (el.prunePrintBtn)  el.prunePrintBtn.disabled  = selCount === 0;
+}
+
 function renderBody() {
   if (!el.pruneContent || !el.pruneSummary || !el.pruneRemoveBtn) return;
 
-  _matches  = buildMatchList();
-  _confirmed = false;
+  _matches = buildMatchList();
 
   el.pruneContent.innerHTML = renderTable(_matches);
-  el.pruneSummary.textContent = summaryLine(_matches);
-
-  const hasMatches = _matches.length > 0;
-  el.pruneRemoveBtn.disabled   = !hasMatches || _submitting;
-  el.pruneRemoveBtn.textContent = `Remove ${_matches.length.toLocaleString()} SKU${_matches.length !== 1 ? "s" : ""} from inventory`;
-  el.pruneRemoveBtn.classList.remove("prune-remove-btn--confirm");
-  if (el.pruneExportBtn)  el.pruneExportBtn.disabled  = !hasMatches;
-  if (el.prunePrintBtn)   el.prunePrintBtn.disabled   = !hasMatches;
+  el.pruneSummary.textContent = summaryLine(getSelectedMatches());
+  updatePruneButtons();
   if (el.pruneStatus) el.pruneStatus.textContent = "";
 }
 
 // ── Remove pipeline ───────────────────────────────────────────────────────────
 
 async function runPrune() {
-  if (_submitting || !_matches.length) return;
-
-  // Two-click confirm: first click arms the button; second executes.
-  if (!_confirmed) {
-    _confirmed = true;
-    el.pruneRemoveBtn.textContent = `⚠ Confirm — remove ${_matches.length.toLocaleString()} SKU${_matches.length !== 1 ? "s" : ""}?`;
-    el.pruneRemoveBtn.classList.add("prune-remove-btn--confirm");
-    if (el.pruneStatus) el.pruneStatus.textContent = "Click again to confirm. This cannot be undone.";
+  const selected = getSelectedMatches();
+  if (_submitting || !selected.length) return;
+  if (!app.sessionOk) {
+    if (el.pruneStatus) el.pruneStatus.textContent = "Seller Portal session expired — sign in first.";
+    markSessionExpired();
     return;
   }
 
+  const copies = selected.reduce((s, e) => s + (e.qty || 0), 0);
+  const value  = selected.reduce((s, e) => s + (e.price || 0) * (e.qty || 0), 0);
+  const confirmed = await showConfirmModal(
+    `<p>Zero out <strong>${selected.length.toLocaleString()} SKU${selected.length !== 1 ? "s" : ""}</strong> (${copies.toLocaleString()} cop${copies !== 1 ? "ies" : "y"}, <strong>${fmt(value)}</strong> listed value) on live TCGplayer listings?</p>` +
+    `<p style="margin-top:6px;color:var(--muted);font-size:12.5px">This cannot be undone from the POS. Consider exporting a CSV first for your records.</p>`,
+    { title: "Confirm Inventory Prune", proceedLabel: `Remove ${selected.length.toLocaleString()} SKUs`, danger: true, focusCancel: true }
+  );
+  if (!confirmed) return;
+
   _submitting = true;
-  _confirmed  = false;
   el.pruneRemoveBtn.disabled = true;
   el.closePruneBtn.disabled  = true;
-  el.pruneRemoveBtn.classList.remove("prune-remove-btn--confirm");
 
   const setStatus = msg => { if (el.pruneStatus) el.pruneStatus.textContent = msg; };
   setStatus("Building removal CSV…");
 
-  const adjustments = _matches.map(e => ({
+  const adjustments = selected.map(e => ({
     sku:      e.skuId,
     deltaQty: -(e.qty),
     price:    Math.max(0.01, e.price || 0.01),
@@ -332,11 +385,15 @@ async function runPrune() {
     hooks.renderCart?.();
     hooks.rerenderSearchTray?.();
 
-    const count = _matches.length;
+    const count = selected.length;
+    _excludedPruneSkus.clear();
     _matches = [];
-    el.pruneContent.innerHTML = `<p class="prune-empty" style="color:var(--ok)">${iconSvg("check","ui-icon ui-icon--sm")} ${count.toLocaleString()} SKU${count !== 1 ? "s" : ""} removed from inventory.</p>`;
+    el.pruneContent.innerHTML = `<p class="prune-empty" style="color:var(--green)">${iconSvg("check","ui-icon ui-icon--sm")} ${count.toLocaleString()} SKU${count !== 1 ? "s" : ""} removed from inventory.</p>`;
     el.pruneSummary.textContent = "";
-    el.pruneRemoveBtn.disabled  = true;
+    el.pruneRemoveBtn.disabled    = true;
+    el.pruneRemoveBtn.textContent = "Remove 0 SKUs from inventory";
+    if (el.pruneExportBtn) el.pruneExportBtn.disabled = true;
+    if (el.prunePrintBtn)  el.prunePrintBtn.disabled  = true;
 
     if (res.moveToLiveFailed) {
       setStatus("Staged on TCGplayer but Move to Live did not confirm. Open Pricing Manager and click Move to Live.");
@@ -353,8 +410,7 @@ async function runPrune() {
     }
   } catch (err) {
     setStatus(`Error: ${err.message}`);
-    el.pruneRemoveBtn.disabled  = false;
-    el.pruneRemoveBtn.textContent = `Remove ${_matches.length.toLocaleString()} SKUs from inventory`;
+    updatePruneButtons();
     if (err.message === "SessionExpired") markSessionExpired();
   } finally {
     _submitting = false;
@@ -364,62 +420,124 @@ async function runPrune() {
 
 // ── Open / close ──────────────────────────────────────────────────────────────
 
+function syncPresetActive() {
+  el.prunePresetsBar?.querySelectorAll("[data-prune-preset]").forEach(btn => {
+    const val = parseFloat(btn.dataset.prunePreset);
+    btn.classList.toggle("active", !Number.isNaN(val) && Math.abs(val - _threshold) < 0.001);
+  });
+}
+
 export function openPruneModal() {
   if (!el.pruneModal) return;
+  if (_submitting) {
+    hooks.switchView?.("inventory", { subTab: "prune" });
+    return;
+  }
 
-  // Sync UI controls to current state
   if (el.pruneThresholdInput) el.pruneThresholdInput.value = _threshold.toFixed(2);
   if (el.pruneNoPriceChk)     el.pruneNoPriceChk.checked   = _includeNoPrice;
+  if (el.pruneSort)           el.pruneSort.value           = _pruneSort;
+  syncPresetActive();
 
-  _submitting = false;
-  _confirmed  = false;
+  _visibleLimit = 200;
 
   renderGameSelect();
   renderBody();
 
-  el.pruneModal.classList.add("open");
-  el.pruneModal.removeAttribute("hidden");
-  _trapCleanup = trapFocus(el.pruneModal);
+  hooks.switchView?.("inventory", { subTab: "prune" });
   el.pruneThresholdInput?.focus();
 }
 
 export function closePruneModal() {
-  if (!el.pruneModal) return;
+  if (!el.pruneModal || _submitting) return;
   el.pruneModal.classList.remove("open");
   el.pruneModal.setAttribute("hidden", "");
-  _trapCleanup?.();
-  _trapCleanup = null;
+  if (state.activeView === "inventory") {
+    hooks.switchView?.("register");
+  }
 }
 
 // ── Event wiring ──────────────────────────────────────────────────────────────
 
 export function initPruneUI() {
   if (!el.pruneModal) return;
+  hooks.openPruneModal = openPruneModal;
 
   el.pruneModal.setAttribute("hidden", "");
-
-  // Close buttons (header + footer) + backdrop click
   el.closePruneBtn?.addEventListener("click", closePruneModal);
 
-  // Game / product-line filter
   el.pruneGameSelect?.addEventListener("change", () => {
     _productLine = el.pruneGameSelect.value;
+    _visibleLimit = 200;
     renderBody();
   });
-  el.pruneModal.addEventListener("click", e => {
-    if (e.target === el.pruneModal) closePruneModal();
+
+  el.pruneSearch?.addEventListener("input", () => {
+    _visibleLimit = 200;
+    renderBody();
   });
 
-  // Keyboard: Escape closes
-  el.pruneModal.addEventListener("keydown", e => {
-    if (e.key === "Escape") { e.stopPropagation(); closePruneModal(); }
+  el.pruneSort?.addEventListener("change", () => {
+    _pruneSort = el.pruneSort.value || "market";
+    renderBody();
   });
 
-  // Threshold input — re-filter on change
+  el.pruneContent?.addEventListener("change", e => {
+    const target = e.target;
+    if (target.id === "prune-select-all") {
+      const checked = Boolean(target.checked);
+      for (const item of _matches) {
+        const key = String(item.skuId);
+        if (checked) _excludedPruneSkus.delete(key);
+        else _excludedPruneSkus.add(key);
+      }
+      renderTableOnly();
+      return;
+    }
+    const sku = target.dataset?.pruneSku;
+    if (!sku) return;
+    if (target.checked) _excludedPruneSkus.delete(sku);
+    else _excludedPruneSkus.add(sku);
+    target.closest("tr")?.classList.toggle("reprice-row--excluded", !target.checked);
+    const selectAll = el.pruneContent.querySelector("#prune-select-all");
+    if (selectAll) selectAll.checked = _matches.every(m => !_excludedPruneSkus.has(String(m.skuId)));
+    el.pruneSummary.textContent = summaryLine(getSelectedMatches());
+    updatePruneButtons();
+  });
+
+  el.pruneContent?.addEventListener("click", e => {
+    if (e.target.closest("[data-prune-more]")) {
+      _visibleLimit += 200;
+      renderTableOnly();
+    }
+  });
+
+  function renderTableOnly() {
+    el.pruneContent.innerHTML = renderTable(_matches);
+    el.pruneSummary.textContent = summaryLine(getSelectedMatches());
+    updatePruneButtons();
+  }
+
+  // Threshold input — re-filter on input (debounced) and normalize on change
+  let _threshInputTimer = null;
+  el.pruneThresholdInput?.addEventListener("input", () => {
+    if (_threshInputTimer) clearTimeout(_threshInputTimer);
+    _threshInputTimer = setTimeout(() => {
+      _threshInputTimer = null;
+      const v = parseFloat(el.pruneThresholdInput.value);
+      if (!isNaN(v) && v >= 0) {
+        _threshold = Math.round(v * 100) / 100;
+        syncPresetActive();
+        renderBody();
+      }
+    }, 200);
+  });
   el.pruneThresholdInput?.addEventListener("change", () => {
+    if (_threshInputTimer) { clearTimeout(_threshInputTimer); _threshInputTimer = null; }
     const v = parseFloat(el.pruneThresholdInput.value);
     if (!isNaN(v) && v >= 0) { _threshold = Math.round(v * 100) / 100; }
     el.pruneThresholdInput.value = _threshold.toFixed(2);
+    syncPresetActive();
     renderBody();
   });
 
@@ -429,6 +547,7 @@ export function initPruneUI() {
     if (!preset) return;
     _threshold = parseFloat(preset.dataset.prunePreset);
     if (el.pruneThresholdInput) el.pruneThresholdInput.value = _threshold.toFixed(2);
+    syncPresetActive();
     renderBody();
   });
 
@@ -446,8 +565,9 @@ export function initPruneUI() {
 
   // CSV export
   el.pruneExportBtn?.addEventListener("click", () => {
-    if (!_matches.length) return;
-    const csv  = buildCsv(_matches);
+    const selected = getSelectedMatches();
+    if (!selected.length) return;
+    const csv  = buildCsv(selected);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url  = URL.createObjectURL(blob);
     const a    = Object.assign(document.createElement("a"), {

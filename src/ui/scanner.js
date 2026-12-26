@@ -10,8 +10,9 @@ import {
 } from "../api/qlApi.js";
 import {
   app, state, el, hooks, MAX_QUEUE, PRODUCT_LINE_CONFIGS,
-  markSessionExpired, persistCart, sleep,
+  markSessionExpired, persistCart, persistBuyList, sleep,
 } from "./posState.js";
+import { showConfirmModal } from "./checkout.js";
 import { resolvePrice, hydrateRowMarketPricing } from "./pricing.js";
 import { renderCart, clearFlashForRowIds } from "./cart.js";
 import { saveSettings } from "./settings.js";
@@ -19,6 +20,7 @@ import { saveSettings } from "./settings.js";
 /* ── Collapsible scanner sidebar ────────────────────────────────── */
 export function setScannerCollapsed(collapsed, { persist = true } = {}) {
   state.scannerCollapsed = Boolean(collapsed);
+  if (state.scannerCollapsed && state.cameraActive) stopCamera();
   el.mainLayout?.classList.toggle("scanner-collapsed", state.scannerCollapsed);
   el.scannerSidebar?.setAttribute("aria-hidden", String(state.scannerCollapsed));
   if (el.scannerSidebar) el.scannerSidebar.inert = state.scannerCollapsed;
@@ -45,7 +47,7 @@ export function updateScannerAvailability() {
   el.scannerUnsupported?.classList.toggle("visible", !supported);
   if (!supported && state.cameraActive) stopCamera();
   if (el.toggleCamBtn) el.toggleCamBtn.disabled = !supported;
-  if (el.captureBtn)   el.captureBtn.disabled   = !supported;
+  if (el.captureBtn)   el.captureBtn.disabled   = !supported || state.isScanningBatch || (!state.cameraActive && !window.__POS_TEST_MODE);
   renderQueue();
 }
 
@@ -58,7 +60,9 @@ export async function toggleCamera() {
   }
   if (state.cameraActive) { stopCamera(); return; }
   if (!navigator.mediaDevices?.getUserMedia) {
-    el.scannerStatus.textContent = "Webcam API unavailable — press Space for a simulated frame.";
+    el.scannerStatus.textContent = window.__POS_TEST_MODE
+      ? "Webcam API unavailable — press Space for a simulated frame."
+      : "Webcam API unavailable in this browser.";
     return;
   }
   try {
@@ -76,8 +80,11 @@ export async function toggleCamera() {
     el.camStatus.textContent = "Live";
     el.camStatus.classList.add("cam-status--live");
     el.scannerStatus.textContent = "Webcam active. Fit card inside the brackets, then press Space.";
+    renderQueue();
   } catch {
-    el.scannerStatus.textContent = "Camera denied — press Space for simulated frames.";
+    el.scannerStatus.textContent = window.__POS_TEST_MODE
+      ? "Camera denied — press Space for simulated frames."
+      : "Camera permission denied — allow webcam access to scan cards.";
   }
 }
 
@@ -92,10 +99,16 @@ export function stopCamera() {
   el.toggleCamBtn.textContent = "Enable Camera";
   el.camStatus.textContent = "Standby";
   el.camStatus.classList.remove("cam-status--live");
+  renderQueue();
 }
 
 export function captureFrame() {
   if (state.isScanningBatch || getScanConfig().qlProductLineId == null) return;
+  if (!(state.cameraActive && el.webcam.videoWidth > 0) && !window.__POS_TEST_MODE) {
+    el.scannerStatus.textContent = "Enable the webcam first before capturing card frames.";
+    el.toggleCamBtn?.focus();
+    return;
+  }
   if (state.queue.length >= MAX_QUEUE) {
     el.scannerStatus.textContent = "Queue full (20/20). Send batch first.";
     return;
@@ -157,6 +170,9 @@ export function captureFrame() {
 export function renderQueue() {
   const unsupported = getScanConfig().qlProductLineId == null;
   el.queueCount.textContent = `${state.queue.length} / ${MAX_QUEUE}`;
+  if (el.captureBtn) {
+    el.captureBtn.disabled = unsupported || state.isScanningBatch || (!state.cameraActive && !window.__POS_TEST_MODE);
+  }
   el.sendBatchBtn.disabled  = unsupported || state.queue.length === 0 || state.isScanningBatch;
   el.clearQueueBtn.disabled = state.queue.length === 0 || state.isScanningBatch;
   el.queueThumbs.innerHTML = state.queue.length === 0
@@ -184,14 +200,20 @@ export async function sendBatchToRocaVision() {
     return;
   }
 
-  const scanPlId     = app.scanProductLineId;
-  const scanBatchOpt = app.batchOptions;
-  const frames       = state.queue.slice();
-  const hasRealFiles = frames.some(f => f.file);
+  const scanPlId      = app.scanProductLineId;
+  const scanBatchOpt  = app.batchOptions;
+  const targetBuyMode = Boolean(state.isBuyMode);
+  const frames        = state.queue.slice();
+  const realFiles     = frames.map(f => f.file).filter(Boolean);
+  const hasRealFiles  = realFiles.length > 0;
 
   state.isScanningBatch = true;
-  el.sendBatchBtn.disabled = true;
   el.sendBatchBtn.textContent = `Uploading ${frames.length} frame(s)…`;
+  if (el.cancelScanBtn) el.cancelScanBtn.hidden = false;
+  let scanCancelled = false;
+  const onCancelScan = () => { scanCancelled = true; };
+  el.cancelScanBtn?.addEventListener("click", onCancelScan, { once: true });
+  renderQueue();
 
   try {
     if (hasRealFiles) {
@@ -207,9 +229,6 @@ export async function sendBatchToRocaVision() {
       app.pendingBatchIds.push(batchDeleteId);
       el.scannerStatus.textContent = `Batch ${batch.id} created. Uploading frames to S3…`;
 
-      const realFiles = frames.map(f => f.file || new File(
-        [new Uint8Array(300)], `sim-${f.label}.jpg`, { type: "image/jpeg" }
-      ));
       const { uploadUrls } = await getUploadUrls(batch.id, realFiles, scanBatchOpt);
 
       let uploadedDone = 0;
@@ -234,7 +253,7 @@ export async function sendBatchToRocaVision() {
       const deadline      = Date.now() + 60_000;
       let timedOut        = true;
       await sleep(1500);
-      while (Date.now() < deadline) {
+      while (Date.now() < deadline && !scanCancelled) {
         // eslint-disable-next-line no-await-in-loop
         const status    = await getBatchStatus(batch.id);
         const processed = (status.identifiedCount ?? 0) + (status.unidentifiedCount ?? 0);
@@ -244,6 +263,15 @@ export async function sendBatchToRocaVision() {
         if (done) { timedOut = false; break; }
         // eslint-disable-next-line no-await-in-loop
         await sleep(2000);
+      }
+      if (scanCancelled) {
+        deleteScanBatch(batchDeleteId).catch(() => {});
+        el.scannerStatus.textContent = "Scan cancelled. Queued frames kept.";
+        state.isScanningBatch = false;
+        el.sendBatchBtn.textContent = "Identify Cards";
+        if (el.cancelScanBtn) el.cancelScanBtn.hidden = true;
+        renderQueue();
+        return;
       }
 
       const [matchedResp, unidentifiedResp] = await Promise.all([
@@ -256,7 +284,8 @@ export async function sendBatchToRocaVision() {
       const unidentified = unidentifiedResp.results || [];
 
       const newIds = [];
-      for (const item of matched) {
+      for (const [mIdx, item] of matched.entries()) {
+        const frameMeta   = frames.length === matched.length + unidentified.length ? frames[mIdx] : null;
         const scannedCond = item.condition || "Near Mint";
         const scannedFoil = toPosFoilType(item.printing || item.printingName || "Normal");
         const row = {
@@ -272,6 +301,8 @@ export async function sendBatchToRocaVision() {
           tcgplayerId:      item.productId       || item.productCatalogId || item.catalogProductId || null,
           marketPrice:      item.marketPrice     || item.pricing          || 0,
           img:              item.imageUrl        || item.image            || "",
+          scanThumb:        frameMeta?.thumbImgUrl || "",
+          scanFrameLabel:   frameMeta?.label || "",
           condition:        scannedCond,
           foilType:         scannedFoil,
           qty:              1,
@@ -279,21 +310,32 @@ export async function sendBatchToRocaVision() {
           lowConfidence:    !["high", "good"].includes(String(item.confidence ?? "").toLowerCase()),
           flash:            true,
         };
-        state.cart.unshift(row);
+        if (targetBuyMode) {
+          state.buyList.unshift(row);
+          if (row.tcgplayerId) hydrateRowMarketPricing(row);
+        } else {
+          state.cart.unshift(row);
+          if (row.tcgplayerId && resolvePrice(row).source === "market") hydrateRowMarketPricing(row);
+        }
         newIds.push(row.rowId);
-        if (row.tcgplayerId && resolvePrice(row).source === "market") hydrateRowMarketPricing(row);
       }
 
-      for (const _item of unidentified) {
+      for (const [uIdx, _item] of unidentified.entries()) {
+        const frameIdx  = matched.length + uIdx;
+        const frameMeta = frames[frameIdx] || (unidentified.length === 1 && frames.length === 1 ? frames[0] : null);
         const row = {
           rowId: app.nextRowId++,
           productLineId: scanPlId,
           name: "⚠ Unidentified Card",
           set: "???", setName: "", num: "0", baseSku: 0, marketPrice: 0,
-          img: "", condition: "Near Mint", foilType: "Normal",
+          img: "",
+          scanThumb: frameMeta?.thumbImgUrl || "",
+          scanFrameLabel: frameMeta?.label || "",
+          condition: "Near Mint", foilType: "Normal",
           qty: 1, lowConfidence: true, flash: true,
         };
-        state.cart.unshift(row);
+        if (targetBuyMode) state.buyList.unshift(row);
+        else state.cart.unshift(row);
         newIds.push(row.rowId);
       }
 
@@ -303,10 +345,26 @@ export async function sendBatchToRocaVision() {
       state.queue = [];
       state.isScanningBatch = false;
       el.sendBatchBtn.textContent = "Identify Cards";
+      if (el.cancelScanBtn) el.cancelScanBtn.hidden = true;
+      el.cancelScanBtn?.removeEventListener("click", onCancelScan);
       renderQueue();
-      persistCart();
-      renderCart();
-      clearFlashForRowIds(newIds);
+      if (targetBuyMode) {
+        persistBuyList();
+        hooks.renderBuyList?.();
+        hooks.updateBuyTotals?.();
+      } else {
+        persistCart();
+        renderCart();
+        clearFlashForRowIds(newIds);
+      }
+    } else if (!window.__POS_TEST_MODE) {
+      state.isScanningBatch = false;
+      el.sendBatchBtn.textContent = "Identify Cards";
+      if (el.cancelScanBtn) el.cancelScanBtn.hidden = true;
+      el.cancelScanBtn?.removeEventListener("click", onCancelScan);
+      el.scannerStatus.textContent = "No webcam frames captured.";
+      renderQueue();
+      return;
     } else {
       await sleep(1200);
       const DEMO = [
@@ -322,22 +380,33 @@ export async function sendBatchToRocaVision() {
           scannedCondition: "Near Mint", scannedFoilType: foil,
           qty: 1, lowConfidence: Math.random() < .3, flash: true,
         };
-        state.cart.unshift(row);
+        if (targetBuyMode) state.buyList.unshift(row);
+        else state.cart.unshift(row);
         newIds.push(row.rowId);
       }
       el.scannerStatus.textContent = `Simulated scan: ${frames.length} cards matched.`;
       state.queue = [];
       state.isScanningBatch = false;
       el.sendBatchBtn.textContent = "Identify Cards";
+      if (el.cancelScanBtn) el.cancelScanBtn.hidden = true;
+      el.cancelScanBtn?.removeEventListener("click", onCancelScan);
       renderQueue();
-      persistCart();
-      renderCart();
-      clearFlashForRowIds(newIds);
+      if (targetBuyMode) {
+        persistBuyList();
+        hooks.renderBuyList?.();
+        hooks.updateBuyTotals?.();
+      } else {
+        persistCart();
+        renderCart();
+        clearFlashForRowIds(newIds);
+      }
     }
   } catch (err) {
     state.isScanningBatch = false;
-    el.sendBatchBtn.disabled = false;
     el.sendBatchBtn.textContent = "Identify Cards";
+    if (el.cancelScanBtn) el.cancelScanBtn.hidden = true;
+    el.cancelScanBtn?.removeEventListener("click", onCancelScan);
+    renderQueue();
     if (err.message === "SessionExpired") markSessionExpired();
     const detail = err.body ? ` — ${JSON.stringify(err.body).substring(0, 600)}` : "";
     el.scannerStatus.textContent = `Scan error: ${err.message}${detail}`;
@@ -348,11 +417,21 @@ export async function sendBatchToRocaVision() {
 export function initScannerEvents() {
   el.toggleScannerBtn?.addEventListener("click", () => setScannerCollapsed(!state.scannerCollapsed));
   el.collapseScannerBtn?.addEventListener("click", () => setScannerCollapsed(true));
-  el.scannerPlTabs?.addEventListener("click", e => {
+  el.scannerPlTabs?.addEventListener("click", async e => {
     const tab = e.target.closest("[data-scan-plid]");
     if (!tab) return;
     const newId = Number(tab.dataset.scanPlid);
-    if (newId !== app.scanProductLineId) hooks.switchScanProductLine(newId);
+    if (newId === app.scanProductLineId) return;
+    if (state.queue.length > 0) {
+      const ok = await showConfirmModal(
+        `<p>Switch scanner game and clear <strong>${state.queue.length}</strong> queued frame${state.queue.length === 1 ? "" : "s"}?</p>`,
+        { title: "Switch Scan Game", proceedLabel: "Switch & Clear Queue", danger: true, focusCancel: true }
+      );
+      if (!ok) return;
+      state.queue = [];
+      renderQueue();
+    }
+    hooks.switchScanProductLine(newId);
   });
   el.toggleCamBtn.addEventListener("click", toggleCamera);
   el.captureBtn.addEventListener("click", captureFrame);

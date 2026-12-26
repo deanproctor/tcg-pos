@@ -133,10 +133,12 @@ export function buildProductDisplayList(
     mtgSectionMode  = null,      // new: "color" | "identity" | "type" | "set"
     edhrecData      = null,      // Map<name, {rank, inclusion}> from edhrecApi; null = no filter
     edhrecStapleNames = null,    // legacy alias kept for compatibility
+    filterToStaples = undefined, // explicit boolean; defaults to true when edhrecData is passed
   } = {}
 ) {
   // Legacy alias: edhrecStapleNames (old Set) is accepted alongside new edhrecData Map
   const _edhrecData = edhrecData ?? edhrecStapleNames ?? null;
+  const _filterToStaples = filterToStaples ?? Boolean(_edhrecData);
   // Resolve the effective section mode; new param wins over legacy
   const sectionMode  = mtgSectionMode ?? mtgColorMode ?? "color";
   const isColorBased = sectionMode === "color" || sectionMode === "identity";
@@ -184,7 +186,7 @@ export function buildProductDisplayList(
 
     // ── EDHREC staples filter ──────────────────────────────────────────────
     // Accepts either the new Map<name,{rank,inclusion}> or the old Set<name>.
-    if (_edhrecData != null && _edhrecData.size > 0) {
+    if (_filterToStaples && _edhrecData != null && _edhrecData.size > 0) {
       if (!_edhrecData.has(cardName.trim().toLowerCase())) continue;
     }
 

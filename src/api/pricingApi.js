@@ -688,22 +688,24 @@ export function buildStockAdjustmentCSV(adjustments) {
   for (const adj of adjustments || []) {
     const skuNum = Math.round(Number(adj.sku));
     const delta  = Math.trunc(Number(adj.deltaQty));
-    if (!skuNum || skuNum <= 0 || !delta) continue;
+    const allowZero = Boolean(adj.allowZeroDelta);
+    if (!skuNum || skuNum <= 0 || (!delta && !allowZero)) continue;
     const key   = String(skuNum);
     const price = Math.max(0.01, Number(adj.price) || 0.01);
     if (aggMap.has(key)) {
       const prev = aggMap.get(key);
       prev.qty += delta;
+      prev.allowZeroDelta = prev.allowZeroDelta || allowZero;
       if (adj.price != null && Number(adj.price) > 0) prev.price = price;
     } else {
-      aggMap.set(key, { sku: key, qty: delta, price });
+      aggMap.set(key, { sku: key, qty: delta, price, allowZeroDelta: allowZero });
     }
   }
 
   const finalRows = new Map();
   const lines = ["TCGplayer Id,Add to Quantity,TCG Marketplace Price"];
   for (const [key, row] of aggMap) {
-    if (row.qty === 0) continue;
+    if (row.qty === 0 && !row.allowZeroDelta) continue;
     finalRows.set(key, row);
     const sign = row.qty > 0 ? `+${row.qty}` : String(row.qty);
     lines.push(`${row.sku},${sign},${row.price.toFixed(2)}`);

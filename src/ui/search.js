@@ -16,13 +16,15 @@ import {
   app, state, el, hooks, SUPPORTED_PL_NAMES,
   resolveProductLineIdFromName, getRowProductLineId, getRowProductLineConfig,
   renderProductLineBadge, normSetToken, setsCompatible, renderConditionBadge,
-  clearManualInputs, focusManualSearch, fmt, esc, iconSvg,
+  clearManualInputs, focusManualSearch, fmt, esc, iconSvg, roundCents,
 } from "./posState.js";
 import { resolvePrice } from "./pricing.js";
 import { addCardToCartWithFlash } from "./cart.js";
 import { getOrderConflict, renderConflictBadge } from "./orderConflicts.js";
 
 let _searchAbortCtrl = null;
+let _sellInStockOnly = true;
+let _buyInStockOnly  = false;
 
 export const hasRealImg = entry => !isPlaceholderImg(entry?.img);
 
@@ -524,8 +526,8 @@ async function backfillTrayImages(results, { mpSlug, mySeq, signal, resolvedName
   }
 }
 
-function getCartQtyForResult(c, p, dispCond, dispFoil) {
-  if (!state.cart?.length) return 0;
+function getCartQtyForResult(c, p, dispCond, dispFoil, list = state.cart) {
+  if (!list?.length) return 0;
   const cPid  = Math.round(Number(c?.tcgplayerId)) || 0;
   const cPlId = c?.productLineId != null ? Number(c.productLineId) : getRowProductLineId(c);
   const cName = String(c?.name || "").trim().toLowerCase();
@@ -533,7 +535,7 @@ function getCartQtyForResult(c, p, dispCond, dispFoil) {
   const cNum  = String(c?.num || "").trim().toLowerCase();
   let total = 0;
 
-  for (const r of state.cart) {
+  for (const r of list) {
     if ((r.condition || "Near Mint") !== dispCond) continue;
     if ((r.foilType || "Normal") !== dispFoil) continue;
     if (p?.sku > 0 && resolvePrice(r).sku === p.sku) {
@@ -559,12 +561,16 @@ function getCartQtyForResult(c, p, dispCond, dispFoil) {
 }
 
 export function renderTrayResults() {
-  const results   = el.manualResultsGrid._results   || [];
-  const foilType  = el.manualResultsGrid._foilType  || "";
-  const condition = el.manualResultsGrid._condition || "";
-  const sortKey   = el.traySort ? el.traySort.value : "stock";
-  const pager     = el.manualResultsGrid._catalogPager;
-  const hasMore   = Boolean(pager && pager.streams.some(s => s.hasMore));
+  const results     = el.manualResultsGrid._results   || [];
+  const foilType    = el.manualResultsGrid._foilType  || "";
+  const condition   = el.manualResultsGrid._condition || "";
+  const sortKey     = el.traySort ? el.traySort.value : "stock";
+  const pager       = el.manualResultsGrid._catalogPager;
+  const hasMore     = Boolean(pager && pager.streams.some(s => s.hasMore));
+  const inBuyMode   = Boolean(state.isBuyMode);
+  const cashRate    = Number(app.settingsCfg?.posBuyCashRate)   || 0.55;
+  const creditRate  = Number(app.settingsCfg?.posBuyCreditRate) || 0.70;
+  const focusedIdx  = document.activeElement?.closest?.("#manual-results-grid [data-idx]")?.dataset?.idx ?? null;
 
   const priceByCard = new Map();
   for (const c of results) {
@@ -599,7 +605,7 @@ export function renderTrayResults() {
   });
 
   el.trayTitle.textContent =
-    `${results.length}${hasMore ? "+" : ""} match${results.length === 1 && !hasMore ? "" : "es"} — click to add`;
+    `${results.length}${hasMore ? "+" : ""} match${results.length === 1 && !hasMore ? "" : "es"} — click to ${state.isBuyMode ? "add to buy list" : "add"}`;
   if (el.trayFooter) el.trayFooter.style.display = hasMore ? "flex" : "none";
   if (el.trayLoadMoreBtn) {
     el.trayLoadMoreBtn.disabled    = Boolean(pager?.loading);
@@ -609,15 +615,24 @@ export function renderTrayResults() {
     const origIdx    = results.indexOf(c);
     const p          = priceByCard.get(c);
     const inStock    = p.stock != null && p.stock > 0;
-    const badge      = `<span class="result-price${inStock ? " result-price--in-stock" : ""}">${fmt(p.unitPrice)}</span>`;
+    const isZeroStk  = p.stock != null && p.stock === 0;
+    const mkt        = p.marketPrice || p.unitPrice || 0;
+    const badge      = inBuyMode
+      ? `<span class="result-price">${mkt > 0 ? fmt(mkt) : "—"}</span>`
+      : `<span class="result-price${inStock ? " result-price--in-stock" : ""}">${fmt(p.unitPrice)}</span>`;
+    const buyOfferHtml = inBuyMode && mkt > 0
+      ? `<div class="buy-offer-line">Cash ${fmt(roundCents(mkt * cashRate))} · Cr ${fmt(roundCents(mkt * creditRate))}</div>`
+      : "";
     const stockBadge = inStock
       ? `<span class="result-stock-ok">✓ ${p.stock} in stock</span>`
-      : `<span class="result-stock-none">not in inventory</span>`;
+      : isZeroStk
+        ? `<span class="result-stock-zero">Listed · 0 in stock</span>`
+        : `<span class="result-stock-none">not in inventory</span>`;
     const skuLabel   = p.sku > 0 ? `SKU ${p.sku}` : "";
     const dispCond   = c.condition || condition || "Near Mint";
     const dispFoil   = c.foilType  || foilType  || "Normal";
     const condHtml   = renderConditionBadge(dispCond);
-    const conflict   = getOrderConflict({ ...c, condition: dispCond, foilType: dispFoil }, p);
+    const conflict   = inBuyMode ? null : getOrderConflict({ ...c, condition: dispCond, foilType: dispFoil }, p);
     const conflictHtml = conflict ? `<div class="result-conflict-line">${renderConflictBadge(conflict, p.stock, 0)}</div>` : "";
     const tags       = c.variantTags || [];
     const tagHtml    = tags.length
@@ -629,11 +644,15 @@ export function renderTrayResults() {
         }).join("")}</div>`
       : "";
     const plBadgeHtml = renderProductLineBadge(c);
-    const cartQty     = getCartQtyForResult(c, p, dispCond, dispFoil);
-    const inCartHtml  = cartQty > 0 ? `<span class="badge-in-cart">In cart ×${cartQty}</span>` : "";
-    const fixBtnHtml  = p.sku > 0
-      ? `<span class="result-micro-actions"><button type="button" class="result-micro-btn" data-card-action="fix-stock" data-idx="${origIdx}" title="Edit inventory quantity, condition, or printing (SKU ${p.sku})" aria-label="Edit inventory for ${esc(c.name)}">${iconSvg("sliders", "ui-icon ui-icon--sm")} Edit</button></span>`
+    const activeQty   = getCartQtyForResult(c, p, dispCond, dispFoil, inBuyMode ? state.buyList : state.cart);
+    const inCartHtml  = activeQty > 0
+      ? `<span class="badge-in-cart">${inBuyMode ? `In buy list ×${activeQty}` : `In cart ×${activeQty}`}</span>`
       : "";
+    const pcBtnHtml   = `<button type="button" class="result-micro-btn" data-card-action="price-check" data-idx="${origIdx}" title="Quick Price Check across all conditions" aria-label="Check prices for ${esc(c.name)}">${iconSvg("dollar", "ui-icon ui-icon--sm")}</button>`;
+    const editBtnHtml = p.sku > 0
+      ? `<button type="button" class="result-micro-btn" data-card-action="fix-stock" data-idx="${origIdx}" title="Edit inventory quantity, condition, or printing (SKU ${p.sku})" aria-label="Edit inventory for ${esc(c.name)}">${iconSvg("sliders", "ui-icon ui-icon--sm")} Edit</button>`
+      : "";
+    const fixBtnHtml  = `<span class="result-micro-actions">${pcBtnHtml}${editBtnHtml}</span>`;
 
     return `<div class="result-card${inStock ? " result-card--in-stock" : ""}${conflict ? " result-card--conflict" : ""}" data-idx="${origIdx}" tabindex="0" role="button">
       <img class="card-img-fallback" data-plid="${getRowProductLineId(c)}" src="${esc(c.img)}" />
@@ -647,8 +666,12 @@ export function renderTrayResults() {
         ${tagHtml}
         ${conflictHtml}
         <div class="result-price-line">${badge} ${stockBadge} ${inCartHtml}${skuLabel ? ` <span class="result-sku">${esc(skuLabel)}</span>` : ""}</div>
+        ${buyOfferHtml}
       </div></div>`;
   }).join("");
+  if (focusedIdx != null) {
+    el.manualResultsGrid.querySelector(`.result-card[data-idx="${focusedIdx}"]`)?.focus({ preventScroll: true });
+  }
 }
 
 export async function handleManualSubmit(e) {
@@ -680,6 +703,9 @@ export async function handleManualSubmit(e) {
 
   try {
     el.manualStatus.textContent = "Searching…";
+    if (el.manualTray.classList.contains("open")) {
+      el.manualResultsGrid.classList.add("is-loading");
+    }
 
     let sfImg     = "";
     const upperSet    = setCode.toUpperCase();
@@ -834,6 +860,10 @@ export async function handleManualSubmit(e) {
     if (err?.name === "AbortError") return;
     el.manualStatus.textContent = `Lookup error: ${err.message}`;
     return;
+  } finally {
+    if (app.searchSeq === mySeq) {
+      el.manualResultsGrid.classList.remove("is-loading");
+    }
   }
 
   if (!results.length) {
@@ -846,6 +876,7 @@ export async function handleManualSubmit(e) {
       document.getElementById("btn-fallback-catalog")?.addEventListener("click", () => {
         el.btnInStockToggle.classList.remove("active");
         el.btnInStockToggle.setAttribute("aria-pressed", "false");
+        updateFilterModeHint();
         handleManualSubmit();
       });
     } else {
@@ -855,16 +886,6 @@ export async function handleManualSubmit(e) {
   }
 
   const hasMore = Boolean(catalogPager && catalogPager.streams.some(s => s.hasMore));
-  if (results.length === 1 && !hasMore) {
-    el.manualResultsGrid._catalogPager = null;
-    if (el.trayFooter) el.trayFooter.style.display = "none";
-    el.manualTray.classList.remove("open");
-    addCardToCartWithFlash(results[0], foilType, condition);
-    clearManualInputs();
-    focusManualSearch();
-    return;
-  }
-
   el.manualResultsGrid._results      = results;
   el.manualResultsGrid._foilType     = foilType;
   el.manualResultsGrid._condition    = condition;
@@ -872,7 +893,7 @@ export async function handleManualSubmit(e) {
   renderTrayResults();
   el.manualTray.classList.add("open");
   el.manualStatus.textContent =
-    `${results.length} match${results.length === 1 ? "" : "es"} found${hasMore ? " (more available)" : ""}.`;
+    `${results.length} match${results.length === 1 ? "" : "es"} found${hasMore ? " (more available)" : ""} — click to ${state.isBuyMode ? "add to buy list" : "add"}.`;
 
   const mpSlug = app.activeConfig.mpProductLineSlug || "";
   backfillTrayImages(results, {
@@ -967,7 +988,24 @@ async function handleLoadMore() {
   }
 }
 
+function addResultToActiveList(item, foilType, condition) {
+  if (state.isBuyMode && hooks.addCardToBuyList) {
+    const ft   = foilType  || item?.foilType  || "";
+    const cond = condition || item?.condition || "";
+    hooks.addCardToBuyList(item, ft, cond);
+    return;
+  }
+  addCardToCartWithFlash(item, foilType, condition);
+}
+
+function updateFilterModeHint() {
+  if (!el.manualFilterModeHint) return;
+  const inStock = Boolean(el.btnInStockToggle?.classList.contains("active"));
+  el.manualFilterModeHint.textContent = inStock ? "Filter inventory:" : "Add-as defaults:";
+}
+
 export function initSearchEvents() {
+  updateFilterModeHint();
   hooks.rerenderSearchTray = () => {
     if (el.manualTray.classList.contains("open") && el.manualResultsGrid._results?.length) {
       renderTrayResults();
@@ -978,31 +1016,86 @@ export function initSearchEvents() {
     const list = el.manualResultsGrid._results || [];
     const item = list[+cardEl.dataset.idx];
     if (!item) return;
-    addCardToCartWithFlash(item, el.manualFoil.value, el.manualCond.value);
+    const foilVal = app.activeConfig.showFoilSelect === false ? "" : el.manualFoil.value;
+    addResultToActiveList(item, foilVal, el.manualCond.value);
+  };
+
+  hooks.syncInStockForMode = isBuy => {
+    if (isBuy) _sellInStockOnly = el.btnInStockToggle.classList.contains("active");
+    else       _buyInStockOnly  = el.btnInStockToggle.classList.contains("active");
+    const next = isBuy ? _buyInStockOnly : _sellInStockOnly;
+    el.btnInStockToggle.classList.toggle("active", next);
+    el.btnInStockToggle.setAttribute("aria-pressed", String(next));
+    updateFilterModeHint();
+    if (el.manualTray.classList.contains("open") || el.manualName.value.trim() || el.manualSet.value.trim() || el.manualNum.value.trim()) {
+      handleManualSubmit();
+    }
+  };
+  hooks.refreshSearchOnFilterChange = () => {
+    if (el.manualTray.classList.contains("open") || el.manualName.value.trim() || el.manualSet.value.trim() || el.manualNum.value.trim()) {
+      handleManualSubmit();
+    }
   };
 
   el.btnInStockToggle.addEventListener("click", () => {
     el.btnInStockToggle.classList.toggle("active");
-    el.btnInStockToggle.setAttribute("aria-pressed", String(el.btnInStockToggle.classList.contains("active")));
+    const active = el.btnInStockToggle.classList.contains("active");
+    el.btnInStockToggle.setAttribute("aria-pressed", String(active));
+    if (state.isBuyMode) _buyInStockOnly = active;
+    else                 _sellInStockOnly = active;
+    updateFilterModeHint();
+    if (el.manualTray.classList.contains("open") || el.manualName.value.trim() || el.manualSet.value.trim() || el.manualNum.value.trim()) {
+      handleManualSubmit();
+    }
+  });
+  el.manualCond?.addEventListener("change", () => {
+    if (!el.manualTray.classList.contains("open")) return;
+    el.manualResultsGrid._condition = el.manualCond.value;
+    if (el.btnInStockToggle.classList.contains("active")) handleManualSubmit();
+    else renderTrayResults();
+  });
+  el.manualFoil?.addEventListener("change", () => {
+    if (!el.manualTray.classList.contains("open")) return;
+    el.manualResultsGrid._foilType = (app.activeConfig.showFoilSelect === false) ? "" : el.manualFoil.value;
+    if (el.btnInStockToggle.classList.contains("active")) handleManualSubmit();
+    else renderTrayResults();
+  });
+  [el.manualName, el.manualSet, el.manualNum].forEach(inp => {
+    inp?.addEventListener("keydown", e => {
+      if (e.key !== "ArrowDown") return;
+      const openList = inp.closest(".field")?.querySelector(".set-typeahead-list:not([hidden])");
+      if (openList) return;
+      if (!el.manualTray.classList.contains("open")) return;
+      const firstCard = el.manualResultsGrid.querySelector(".result-card[data-idx]");
+      if (firstCard) {
+        e.preventDefault();
+        firstCard.focus();
+      }
+    });
   });
   el.traySort?.addEventListener("change", () => {
     if ((el.manualResultsGrid._results?.length ?? 0) > 1) renderTrayResults();
   });
   el.manualForm.addEventListener("submit", handleManualSubmit);
   el.trayLoadMoreBtn?.addEventListener("click", handleLoadMore);
-  el.closeTrayBtn.addEventListener("click", () => {
+  const clearSearchAndTray = () => {
     _searchAbortCtrl?.abort();
     el.manualTray.classList.remove("open");
     el.manualResultsGrid._results      = [];
     el.manualResultsGrid._catalogPager = null;
     if (el.trayFooter) el.trayFooter.style.display = "none";
     el.manualResultsGrid.innerHTML = "";
+    el.manualResultsGrid.classList.remove("is-loading");
     clearManualInputs();
-    el.manualFoil.value = "";
-    el.manualCond.value = "";
+    const savedFoil = (app.settingsCfg?.posDefaultFoil || {})[String(app.productLineId)] ?? "";
+    el.manualFoil.value = (app.activeConfig.showFoilSelect !== false && [...el.manualFoil.options].some(o => o.value === savedFoil)) ? savedFoil : "";
+    const savedCond = app.settingsCfg?.posDefaultCond ?? "";
+    el.manualCond.value = [...el.manualCond.options].some(o => o.value === savedCond) ? savedCond : "";
     el.manualStatus.textContent = "Enter Set+# or Name and press Enter.";
     focusManualSearch();
-  });
+  };
+  el.closeTrayBtn.addEventListener("click", clearSearchAndTray);
+  el.manualClearBtn?.addEventListener("click", clearSearchAndTray);
   el.manualResultsGrid.addEventListener("click", e => {
     const micro = e.target.closest("[data-card-action]");
     if (micro) {
@@ -1010,6 +1103,10 @@ export function initSearchEvents() {
       const list = el.manualResultsGrid._results || [];
       const item = list[+micro.dataset.idx];
       if (!item) return;
+      if (micro.dataset.cardAction === "price-check") {
+        hooks.openPriceCheckModal?.(item);
+        return;
+      }
       if (micro.dataset.cardAction === "fix-stock") {
         const cond = item.condition || el.manualResultsGrid._condition || "Near Mint";
         const foil = item.foilType  || el.manualResultsGrid._foilType  || "Normal";
@@ -1027,6 +1124,7 @@ export function initSearchEvents() {
     if (card) pickTrayCard(card);
   });
   el.manualResultsGrid.addEventListener("keydown", e => {
+    if (e.target.closest("[data-card-action]")) return;
     const card = e.target.closest("[data-idx]");
     if (!card) return;
     if (e.key === "Enter" || e.key === " ") {
@@ -1034,14 +1132,27 @@ export function initSearchEvents() {
       pickTrayCard(card);
       return;
     }
-    const cards = [...el.manualResultsGrid.querySelectorAll("[data-idx]")];
+    const cards = [...el.manualResultsGrid.querySelectorAll(".result-card[data-idx]")];
     const idx   = cards.indexOf(card);
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+    if (e.key === "ArrowRight") {
       e.preventDefault();
       cards[Math.min(idx + 1, cards.length - 1)]?.focus();
-    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+    } else if (e.key === "ArrowLeft") {
       e.preventDefault();
       cards[Math.max(idx - 1, 0)]?.focus();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const firstTop = cards[0]?.getBoundingClientRect().top ?? 0;
+      let cols = 0;
+      for (const c of cards) {
+        if (Math.abs(c.getBoundingClientRect().top - firstTop) < 8) cols++;
+        else break;
+      }
+      const step = Math.max(1, cols);
+      const nextIdx = e.key === "ArrowDown"
+        ? Math.min(idx + step, cards.length - 1)
+        : Math.max(idx - step, 0);
+      cards[nextIdx]?.focus();
     }
   });
 }

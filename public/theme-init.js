@@ -2,16 +2,17 @@
 // Must be an external file — Manifest V3's default CSP blocks inline scripts.
 // Default theme is light; dark is applied only when explicitly stored.
 (function () {
+  // Synchronous pre-paint read avoids a Dark-to-Light FOUC when :root is dark.
+  let cached = null;
+  try { cached = localStorage.getItem("posTheme"); } catch { /* ignore */ }
+  document.documentElement.setAttribute("data-theme", cached === "dark" ? "dark" : "light");
+
+  // Reconcile with authoritative extension storage.
   try {
     chrome.storage.local.get("posTheme", function (r) {
-      if (r.posTheme === "dark")
-        document.documentElement.setAttribute("data-theme", "dark");
-      else
-        document.documentElement.setAttribute("data-theme", "light");
+      const theme = r.posTheme === "dark" ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", theme);
+      try { localStorage.setItem("posTheme", theme); } catch { /* ignore */ }
     });
-  } catch (e) {
-    // Fallback: check localStorage (non-extension / dev context)
-    const saved = localStorage.getItem("posTheme");
-    document.documentElement.setAttribute("data-theme", saved === "dark" ? "dark" : "light");
-  }
+  } catch { /* non-extension / dev context */ }
 })();

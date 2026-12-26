@@ -168,6 +168,9 @@ export const SETTINGS_DEFAULTS = {
   posSheetSummaryTab:      "Summary",
   posSheetCreditTab:       "Store Credit",
   posSheetCustomersTab:    "Customers",
+  posSheetBuysTab:         "Card Buys",
+  posBuyCashRate:          0.55,
+  posBuyCreditRate:        0.70,
   posTaxRate:              7,
   posDefaultCond:          "",
   posDefaultFoil:          { "0": "", "1": "", "3": "", "4": "", "89": "" },
@@ -250,7 +253,8 @@ export const app = {
   settingsCfg:          { ...SETTINGS_DEFAULTS },
   unshippedOrders:      null,
   inventoryLoadedAt:    0,
-  storeCreditCustomer:  null, // null | { id?:string, name:string, phone:string, email?:string, notes?:string }
+  storeCreditCustomer:  null, // null | { id?:string, name:string, phone:string, email?:string, notes?:string, balance?:number }
+  buyCustomer:          null, // null | { id?:string, name:string, phone:string, balance?:number }
 };
 
 export const state = {
@@ -262,6 +266,13 @@ export const state = {
   verifyingRowId:   null,
   cart:             [],
   heldCarts:        [],
+  buyList:          [],
+  heldBuys:         [],
+  isBuyMode:        false,
+  buyPayoutMethod:  "cash",
+  activeView:       "register",
+  activeInvTab:     "reprice",
+  repriceReturnTo:  false,
 };
 
 /** Cross-module callback registry (avoids circular imports). */
@@ -286,32 +297,68 @@ export const hooks = {
   onInventoryLoaded:        () => {},
   onSheetsTabsLoaded:       () => {},
   openDisplaysModal:        () => {},
+  refreshDisplaysIfOpen:    () => {},
   renderCreditCustomerPill: () => {},
+  invalidateCustomersCaches:() => {},
+  clearStoreCreditCustomer: () => {},
+  openCustomersModal:       null,
+  refreshSheetsQueueUI:     null,
+  pauseGateFocusTrap:       null,
+  resumeGateFocusTrap:      null,
+  openStoreCreditPicker:    null,
+  syncInStockForMode:       null,
+  refreshSearchOnFilterChange: null,
+  toggleBuyMode:            null,
+  setPriceCheckPl:          null,
+  switchView:               null,
+  // Buy list
+  renderBuyList:            () => {},
+  updateBuyTotals:          () => {},
+  addCardToBuyList:         null,
+  openCustomerInWorkspace:  null,
+  openRepriceFromSettings:  null,
 };
 
 /* ── DOM references ─────────────────────────────────────────────── */
 const $ = id => document.getElementById(id);
 
 export const el = {
+  // App shell & navigation rail
+  appShell:             $("app-shell"),
+  appNavRail:           $("app-nav-rail"),
+  navRegisterBtn:       $("nav-register-btn"),
+  navInventoryBtn:      $("nav-inventory-btn"),
+  viewRegister:         $("view-register"),
+  viewInventory:        $("view-inventory"),
   mainLayout:           $("main-layout"),
   scannerSidebar:       $("scanner-sidebar"),
+  scannerTargetPill:    $("scanner-target-pill"),
+  cancelScanBtn:        $("cancel-scan-btn"),
   toggleScannerBtn:     $("toggle-scanner-btn"),
   collapseScannerBtn:   $("collapse-scanner-btn"),
   scannerUnsupported:   $("scanner-unsupported-banner"),
   scannerPlTabs:        $("scanner-pl-tabs"),
   plQuickTabs:          $("pl-quick-tabs"),
   cartCol:              $("cart-col"),
-  cartColHeaders:       $("cart-col-headers"),
+  cartColTitle:         $("cart-col-title"),
   cartCountBadge:       $("cart-count-badge"),
+  buyModeBanner:        $("buy-mode-banner"),
+  buyModeExitBtn:       $("buy-mode-exit-btn"),
+  sellTabCount:         $("sell-tab-count"),
+  buyTabCount:          $("buy-tab-count"),
   heldCartsBar:         $("held-carts-bar"),
   holdCartBtn:          $("hold-cart-btn"),
-  toolsMenuBtn:         $("tools-menu-btn"),
-  toolsMenuPopover:     $("tools-menu-popover"),
+  heldBuysBar:          $("held-buys-bar"),
+  holdBuyBtn:           $("hold-buy-btn"),
+  scUnlinkedWarn:       $("sc-unlinked-warn"),
   toastStack:           $("toast-stack"),
   pcPlTabs:             $("pc-pl-tabs"),
+  pcModeBadge:          $("pc-mode-badge"),
   ordersSortSelect:     $("orders-sort-select"),
   ordersPrintBtn:       $("orders-print-btn"),
   ordersPrintRoot:      $("orders-print-root"),
+  ordersPulledCount:    $("orders-pulled-count"),
+  ordersResetPulledBtn: $("orders-reset-pulled-btn"),
   connectionGateModal:  $("connection-gate-modal"),
   gateTcgpCard:         $("gate-tcgp-card"),
   gateTcgpBadge:        $("gate-tcgp-badge"),
@@ -324,7 +371,10 @@ export const el = {
   gateSheetsBody:       $("gate-sheets-body"),
   gateAuthSheetsBtn:    $("gate-auth-sheets-btn"),
   gateOpenSettingsBtn:  $("gate-open-settings-btn"),
+  gateContinueOfflineBtn: $("gate-continue-offline-btn"),
   gateSheetsMsg:        $("gate-sheets-msg"),
+  sheetsQueuePill:      $("sheets-queue-pill"),
+  sheetsQueuePillText:  $("sheets-queue-pill-text"),
   camStatus:            $("cam-status"),
   webcam:               $("webcam"),
   camPlaceholder:       $("cam-placeholder"),
@@ -347,6 +397,8 @@ export const el = {
   manualFoil:           $("manual-foil"),
   manualFoilWrap:       $("manual-foil-wrap"),
   manualCond:           $("manual-cond"),
+  manualClearBtn:       $("manual-clear-btn"),
+  manualFilterModeHint: $("manual-filter-mode-hint"),
   manualStatus:         $("manual-status"),
   manualTray:           $("manual-results-tray"),
   trayTitle:            $("tray-title"),
@@ -372,6 +424,9 @@ export const el = {
   verifyFoil:           $("verify-foil"),
   verifyStatus:         $("verify-status"),
   verifyResults:        $("verify-results"),
+  verifyScanPreview:    $("verify-scan-preview"),
+  verifyScanImg:        $("verify-scan-img"),
+  verifyScanCaption:    $("verify-scan-caption"),
   checkoutModal:        $("checkout-modal"),
   closeCheckoutX:       $("close-checkout-x"),
   pipelineStatus:       $("pipeline-status"),
@@ -393,7 +448,6 @@ export const el = {
   clearCartBtn:         $("clear-cart-btn"),
   settingsBtn:          $("settings-btn"),
   settingsPane:         $("settings-pane"),
-  settingsOverlay:      $("settings-overlay"),
   closeSettingsBtn:     $("close-settings-btn"),
   settingsNav:          $("settings-nav"),
   themeDarkBtn:         $("theme-dark-btn"),
@@ -411,7 +465,11 @@ export const el = {
   settingsSheetsStatus:         $("settings-sheets-status"),
   settingsSyncOnlineSheets:     $("settings-sync-online-sheets"),
   settingsBackfillOnlineSheets: $("settings-backfill-online-sheets"),
+  settingsCancelOnlineSheets:   $("settings-cancel-online-sheets"),
   settingsOnlineSheetsStatus:   $("settings-online-sheets-status"),
+  settingsRetryQueueSummary:    $("settings-retry-queue-summary"),
+  settingsRetryQueueBtn:        $("settings-retry-queue-btn"),
+  settingsRetryQueueStatus:     $("settings-retry-queue-status"),
   settingsReloadInv:    $("settings-reload-inv"),
   settingsInvStatus:    $("settings-inv-status"),
   settingsSyncImages:   $("settings-sync-images"),
@@ -437,17 +495,22 @@ export const el = {
   settingsRepriceLiveCheckMinMarket: $("settings-reprice-live-check-min-market"),
   settingsRepriceReset:            $("settings-reprice-reset"),
   settingsRepriceOpenBtn:          $("settings-reprice-open-btn"),
+  settingsSavedPill:               $("settings-saved-pill"),
+  settingsReturnRepriceBtn:        $("settings-return-reprice-btn"),
   // Reprice modal
   repriceBtn:               $("reprice-btn"),
   repriceModal:             $("reprice-modal"),
   closeRepriceBtn:          $("close-reprice-btn"),
   repriceConfigSummary:     $("reprice-config-summary"),
+  repriceSummaryLine:       $("reprice-summary-line"),
   repriceEditSettingsBtn:   $("reprice-edit-settings-btn"),
   repriceRunBtn:            $("reprice-run-btn"),
+  repriceCancelBtn:         $("reprice-cancel-btn"),
   repriceStatus:            $("reprice-status"),
   repriceError:             $("reprice-error"),
   repriceKpis:              $("reprice-kpis"),
   repriceFilterInput:       $("reprice-filter-input"),
+  repriceQuickFilters:      $("reprice-quick-filters"),
   repriceTableWrap:         $("reprice-table-wrap"),
   repriceDownloadBtn:       $("reprice-download-btn"),
   repriceVelocityBtn:       $("reprice-velocity-btn"),
@@ -464,52 +527,21 @@ export const el = {
   repriceStep2:             $("reprice-step-2"),
   repriceStep3:             $("reprice-step-3"),
   repriceStep4:             $("reprice-step-4"),
-  // Online Orders conflict modal & header pill
+  // Online Orders conflict workspace & nav button
   ordersPill:           $("orders-pill"),
   ordersPillText:       $("orders-pill-text"),
+  ordersPillBadge:      $("orders-pill-badge"),
   ordersModal:          $("orders-modal"),
   closeOrdersBtn:       $("close-orders-btn"),
   ordersRefreshBtn:     $("orders-refresh-btn"),
+  ordersSearch:         $("orders-search"),
+  ordersModalError:     $("orders-modal-error"),
   ordersModalStatus:    $("orders-modal-status"),
   ordersModalList:      $("orders-modal-list"),
-  // Price-Spike & Banlist Alerts modal
-  alertsPill:                 $("alerts-pill"),
-  alertsModal:                $("alerts-modal"),
-  closeAlertsBtn:             $("close-alerts-btn"),
-  alertsStatus:               $("alerts-status"),
-  alertsError:                $("alerts-error"),
-  alertsKpis:                 $("alerts-kpis"),
-  alertsTabSpikes:            $("alerts-tab-spikes"),
-  alertsTabBanlist:           $("alerts-tab-banlist"),
-  alertsSpikesPanel:          $("alerts-spikes-panel"),
-  alertsBanlistPanel:         $("alerts-banlist-panel"),
-  alertsSpikeSearch:          $("alerts-spike-search"),
-  alertsSpikeGame:            $("alerts-spike-game"),
-  alertsSpikeSignal:          $("alerts-spike-signal"),
-  alertsShowDismissed:        $("alerts-show-dismissed"),
-  alertsSpikesTable:          $("alerts-spikes-table"),
-  alertsResetBaselineBtn:     $("alerts-reset-baseline-btn"),
-  alertsExportBtn:            $("alerts-export-btn"),
-  alertsRepriceSelectedBtn:   $("alerts-reprice-selected-btn"),
-  alertsEditSettingsBtn:      $("alerts-edit-settings-btn"),
-  alertsBanSearch:            $("alerts-ban-search"),
-  alertsBanFormat:            $("alerts-ban-format"),
-  alertsBanRecentOnly:        $("alerts-ban-recent-only"),
-  alertsSyncBanlistBtn:       $("alerts-sync-banlist-btn"),
-  alertsBanlistTable:         $("alerts-banlist-table"),
-  alertsBanStatus:            $("alerts-ban-status"),
-  alertsBanError:             $("alerts-ban-error"),
-  alertsWatchlistChips:       $("alerts-watchlist-chips"),
-  alertsWatchlistForm:        $("alerts-watchlist-form"),
-  alertsWatchName:            $("alerts-watch-name"),
-  alertsWatchGame:            $("alerts-watch-game"),
-  alertsWatchTag:             $("alerts-watch-tag"),
-  alertsWatchNote:            $("alerts-watch-note"),
   // Quick Price-Check modal
   priceCheckBtn:        $("price-check-btn"),
   priceCheckModal:      $("price-check-modal"),
   closePriceCheckBtn:   $("close-price-check-btn"),
-  pcPlBadge:            $("pc-pl-badge"),
   pcForm:               $("pc-form"),
   pcSetWrap:            $("pc-set-wrap"),
   pcSet:                $("pc-set"),
@@ -547,6 +579,8 @@ export const el = {
   saCsvPreview:         $("sa-csv-preview"),
   saCopyCsvBtn:         $("sa-copy-csv-btn"),
   saSubmitBtn:          $("sa-submit-btn"),
+  saDoneBtn:            $("sa-done-btn"),
+  saForm:               $("sa-form"),
   // Card Displays modal & header button
   displaysBtn:                  $("displays-btn"),
   displaysModal:                $("displays-modal"),
@@ -579,6 +613,8 @@ export const el = {
   pruneThresholdInput:   $("prune-threshold-input"),
   prunePresetsBar:       $("prune-presets-bar"),
   pruneNoPriceChk:       $("prune-no-price-chk"),
+  pruneSearch:           $("prune-search"),
+  pruneSort:             $("prune-sort"),
   pruneSummary:          $("prune-summary"),
   pruneContent:          $("prune-content"),
   pruneStatus:           $("prune-status"),
@@ -597,9 +633,46 @@ export const el = {
   helpModal:            $("help-modal"),
   closeHelpBtn:         $("close-help-btn"),
   toolHelpPopover:      $("tool-help-popover"),
-  // Settings — credit / customers tabs
+  // Settings — credit / customers / buys tabs
   settingsSheetCreditTab:    $("settings-sheet-credit-tab"),
   settingsSheetCustomersTab: $("settings-sheet-customers-tab"),
+  settingsSheetBuysTab:      $("settings-sheet-buys-tab"),
+  settingsBuyCashRate:       $("settings-buy-cash-rate"),
+  settingsBuyCreditRate:     $("settings-buy-credit-rate"),
+  // Buy list panel
+  sellModeBtn:               $("sell-mode-btn"),
+  buyModeBtn:                $("buy-mode-btn"),
+  cartColSellContent:        $("cart-col-sell-content"),
+  cartColBuyContent:         $("cart-col-buy-content"),
+  buyList:                   $("buy-list"),
+  buyTotalItems:             $("buy-total-items"),
+  buyTotalMarket:            $("buy-total-market"),
+  buyTotalCash:              $("buy-total-cash"),
+  buyTotalCredit:            $("buy-total-credit"),
+  buyTotalCashItem:          $("buy-total-cash-item"),
+  buyTotalCreditItem:        $("buy-total-credit-item"),
+  buyPayoutCashBtn:          $("buy-payout-cash-btn"),
+  buyPayoutCreditBtn:        $("buy-payout-credit-btn"),
+  buyCustomerRow:            $("buy-customer-row"),
+  buyCustomerPill:           $("buy-customer-pill"),
+  buyCustomerName:           $("buy-customer-name"),
+  buyCustomerBalance:        $("buy-customer-balance"),
+  buyCustomerClearBtn:       $("buy-customer-clear-btn"),
+  buyCustomerLookupBtn:      $("buy-customer-lookup-btn"),
+  buyCustomerRequiredHint:   $("buy-customer-required-hint"),
+  completeBuyBtn:            $("complete-buy-btn"),
+  clearBuyBtn:               $("clear-buy-btn"),
+  // Buy pipeline modal
+  buyModal:                  $("buy-modal"),
+  closeBuyX:                 $("close-buy-x"),
+  buyPipelineStatus:         $("buy-pipeline-status"),
+  buyError:                  $("buy-error"),
+  buyCsvDisclosure:          $("buy-csv-disclosure"),
+  buyCsvRowCount:            $("buy-csv-row-count"),
+  buyCsvPreview:             $("buy-csv-preview"),
+  buyCopyCsvBtn:             $("buy-copy-csv-btn"),
+  finishBuyBtn:              $("finish-buy-btn"),
+  buySkippedWarning:         $("buy-skipped-warning"),
   // Settings — Shopify tab
   settingsShopifyEnabled:        $("settings-shopify-enabled"),
   settingsShopifyShop:           $("settings-shopify-shop"),
@@ -849,6 +922,9 @@ export const UI_ICONS = {
   table:        '<path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/>',
   moon:         '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
   sun:          '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+  printer:      '<polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/>',
+  users:        '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  trash:        '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
 };
 
 export function iconSvg(name, cls = "ui-icon") {
@@ -885,8 +961,17 @@ export function persistCart() {
   chrome.storage.session.set({ posCart: toSave }).catch(() => {});
 }
 
+export function persistBuyList() {
+  const toSave = state.buyList.map(({ _pricingLoading, ...r }) => ({ ...r, flash: false }));
+  chrome.storage.session.set({ posBuyList: toSave }).catch(() => {});
+}
+
 export function persistHeldCarts() {
   chrome.storage.session.set({ posHeldCarts: state.heldCarts }).catch(() => {});
+}
+
+export function persistHeldBuys() {
+  chrome.storage.session.set({ posHeldBuys: state.heldBuys }).catch(() => {});
 }
 
 /**
@@ -943,6 +1028,9 @@ export function showToast(
   closeBtn.addEventListener("click", dismiss);
   toast.appendChild(closeBtn);
 
+  while (host.children.length >= 3) {
+    host.firstElementChild?.remove();
+  }
   host.appendChild(toast);
   if (durationMs > 0) {
     timer = setTimeout(dismiss, durationMs);
@@ -973,23 +1061,158 @@ export function focusManualSearch() {
 }
 
 export function trapFocus(modalEl) {
-  const focusable = modalEl.querySelectorAll(
-    'a[href],button:not([disabled]),input,select,textarea,[tabindex]:not([tabindex="-1"])'
-  );
-  if (!focusable.length) return () => {};
-  const first = focusable[0];
-  const last  = focusable[focusable.length - 1];
+  const prevFocused = document.activeElement;
+  const FOCUSABLE_SEL =
+    'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+  const getFocusable = () =>
+    [...modalEl.querySelectorAll(FOCUSABLE_SEL)].filter(
+      node => node.offsetParent !== null || node === document.activeElement
+    );
+
   function handler(e) {
     if (e.key !== "Tab") return;
+    const focusable = getFocusable();
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last  = focusable[focusable.length - 1];
+    const active = document.activeElement;
     if (e.shiftKey) {
-      if (document.activeElement === first) { e.preventDefault(); last.focus(); }
-    } else if (document.activeElement === last) {
-      e.preventDefault(); first.focus();
+      if (active === first || !modalEl.contains(active)) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || !modalEl.contains(active)) {
+      e.preventDefault();
+      first.focus();
     }
   }
+
   modalEl.addEventListener("keydown", handler);
-  first.focus();
-  return () => modalEl.removeEventListener("keydown", handler);
+  const initial = getFocusable();
+  if (initial.length) initial[0].focus();
+
+  return () => {
+    modalEl.removeEventListener("keydown", handler);
+    if (
+      prevFocused &&
+      typeof prevFocused.focus === "function" &&
+      prevFocused.isConnected &&
+      prevFocused.getClientRects().length > 0 &&
+      !document.querySelector(".modal-backdrop.open")
+    ) {
+      prevFocused.focus();
+    }
+  };
+}
+
+/* ── Centralized Modal Stack Manager ────────────────────────────── */
+const _modalStack = []; // Array<{ modalEl, onClose, canClose, triggerEl, trapCleanup }>
+
+function syncModalStackZIndexes() {
+  for (let i = 0; i < _modalStack.length; i++) {
+    const entry = _modalStack[i];
+    if (!entry?.modalEl) continue;
+    if (entry.modalEl.id === "confirm-modal") {
+      entry.modalEl.style.zIndex = String(Math.max(1360, 1100 + i * 20 + 20));
+    } else if (entry.modalEl.id === "connection-gate-modal") {
+      entry.modalEl.style.zIndex = "1250";
+    } else {
+      entry.modalEl.style.zIndex = String(1100 + i * 20);
+    }
+  }
+}
+
+export function pushModal(modalEl, { onClose = null, canClose = () => true, triggerEl = null } = {}) {
+  if (!modalEl) return () => {};
+  const existingIdx = _modalStack.findIndex(m => m.modalEl === modalEl);
+  if (existingIdx >= 0) {
+    const prev = _modalStack.splice(existingIdx, 1)[0];
+    prev.trapCleanup?.();
+  }
+  const prevTop = _modalStack[_modalStack.length - 1];
+  if (prevTop?.trapCleanup) {
+    prevTop.trapCleanup();
+    prevTop.trapCleanup = null;
+  }
+
+  const entry = {
+    modalEl,
+    onClose,
+    canClose,
+    triggerEl: triggerEl || document.activeElement,
+    trapCleanup: null,
+  };
+  _modalStack.push(entry);
+  syncModalStackZIndexes();
+  // Create a lightweight focus trap scoped strictly to this modal (without stealing focus restore).
+  const FOCUSABLE_SEL =
+    'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+  const installTrap = target => {
+    const handler = e => {
+      if (e.key !== "Tab") return;
+      const focusable = [...target.querySelectorAll(FOCUSABLE_SEL)].filter(
+        node => node.offsetParent !== null || node === document.activeElement
+      );
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last  = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey) {
+        if (active === first || !target.contains(active)) { e.preventDefault(); last.focus(); }
+      } else if (active === last || !target.contains(active)) {
+        e.preventDefault(); first.focus();
+      }
+    };
+    target.addEventListener("keydown", handler);
+    return () => target.removeEventListener("keydown", handler);
+  };
+  entry._installTrap = installTrap;
+  entry.trapCleanup = installTrap(modalEl);
+  const initial = [...modalEl.querySelectorAll(FOCUSABLE_SEL)].filter(n => n.offsetParent !== null);
+  if (initial.length && !modalEl.contains(document.activeElement)) {
+    initial[0].focus();
+  }
+  return () => popModal(modalEl);
+}
+
+export function popModal(modalEl) {
+  const idx = _modalStack.findIndex(m => m.modalEl === modalEl);
+  if (idx < 0) return;
+  const entry = _modalStack.splice(idx, 1)[0];
+  entry.trapCleanup?.();
+  entry.trapCleanup = null;
+  if (entry.modalEl) entry.modalEl.style.zIndex = "";
+  syncModalStackZIndexes();
+
+  // Re-arm trap on the new topmost modal if any
+  const newTop = _modalStack[_modalStack.length - 1];
+  if (newTop && !newTop.trapCleanup && newTop._installTrap) {
+    newTop.trapCleanup = newTop._installTrap(newTop.modalEl);
+  }
+  const trig = entry.triggerEl;
+  if (trig && typeof trig.focus === "function" && trig.isConnected && trig.getClientRects().length > 0) {
+    if (!newTop || newTop.modalEl.contains(trig)) {
+      trig.focus();
+    } else {
+      const fallback = newTop.modalEl.querySelector('button:not([disabled]), input:not([disabled])');
+      fallback?.focus();
+    }
+  }
+}
+
+export function hasOpenModal() {
+  return _modalStack.length > 0 || Boolean(document.querySelector(".modal-backdrop.open"));
+}
+
+export function popTopModal() {
+  const top = _modalStack[_modalStack.length - 1];
+  if (!top) return false;
+  if (typeof top.canClose === "function" && !top.canClose()) return true;
+  if (typeof top.onClose === "function") {
+    top.onClose();
+    return true;
+  }
+  return false;
 }
 
 export function normSetToken(s) {

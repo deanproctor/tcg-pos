@@ -8,11 +8,13 @@
  */
 import { getProductLines } from "../api/qlApi.js";
 import { getAuthToken, refreshAuthToken, testSheetConnection } from "./sheetsIntegration.js";
-import { app, el, hooks, trapFocus } from "./posState.js";
+import { app, el, hooks, trapFocus, showToast } from "./posState.js";
 
-let _gateTrapCleanup = null;
-let _tcgpPollTimer   = null;
-let _gateReady       = false;
+let _gateTrapCleanup   = null;
+let _tcgpPollTimer     = null;
+let _gateReady         = false;
+let _sheetsBypassed    = false;
+let _sheetsBadgeLabel  = "Authorization Required";
 
 function stopTcgpPoll() {
   if (_tcgpPollTimer) {
@@ -25,9 +27,10 @@ function updateGateUI() {
   if (!el.connectionGateModal) return;
 
   // In automated CDP test mode, Google OAuth is not available; only gate on TCGplayer session.
-  const tcgpOk   = Boolean(app.sessionOk);
-  const sheetsOk = Boolean(app.sheetsOk || window.__POS_TEST_MODE);
-  const needsGate = _gateReady && (!tcgpOk || !sheetsOk);
+  const tcgpOk        = Boolean(app.sessionOk);
+  const sheetsOk      = Boolean(app.sheetsOk || window.__POS_TEST_MODE);
+  const sheetsBlocked = !sheetsOk && !_sheetsBypassed;
+  const needsGate     = _gateReady && (!tcgpOk || sheetsBlocked);
 
   // Update TCGplayer card
   el.gateTcgpCard?.classList.toggle("gate-card--ok",  tcgpOk);
@@ -43,10 +46,13 @@ function updateGateUI() {
   el.gateSheetsCard?.classList.toggle("gate-card--ok",  sheetsOk);
   el.gateSheetsCard?.classList.toggle("gate-card--err", !sheetsOk);
   if (el.gateSheetsBadge) {
-    el.gateSheetsBadge.textContent = sheetsOk ? "✓ Connected" : "Authorization Required";
+    el.gateSheetsBadge.textContent = sheetsOk ? "✓ Connected" : _sheetsBadgeLabel;
     el.gateSheetsBadge.className   = `gate-status-badge ${sheetsOk ? "gate-status-badge--ok" : "gate-status-badge--err"}`;
   }
   if (el.gateSheetsBody) el.gateSheetsBody.style.display = sheetsOk ? "none" : "";
+  if (el.gateContinueOfflineBtn) {
+    el.gateContinueOfflineBtn.style.display = (!sheetsOk && tcgpOk) ? "" : "none";
+  }
 
   const isOpen = el.connectionGateModal.classList.contains("open");
   if (needsGate && !isOpen) {
@@ -56,6 +62,7 @@ function updateGateUI() {
     el.connectionGateModal.classList.remove("open");
     if (_gateTrapCleanup) { _gateTrapCleanup(); _gateTrapCleanup = null; }
   }
+  hooks.refreshSheetsQueueUI?.();
 }
 
 export async function checkSession() {
@@ -88,16 +95,28 @@ export async function checkSheetsConnection() {
     updateGateUI();
     return true;
   }
+  const sheetId = String(app.settingsCfg.posSheetId || "").trim();
+  if (!sheetId) {
+    app.sheetsOk = false;
+    _sheetsBadgeLabel = "Setup Required";
+    if (el.gateSheetsMsg) {
+      el.gateSheetsMsg.textContent = "Enter your Google Spreadsheet ID in Settings → Google Sheets.";
+      el.gateSheetsMsg.className   = "gate-msg gate-msg--err";
+    }
+    updateGateUI();
+    return false;
+  }
   try {
     const token = await getAuthToken(false);
     const info  = await testSheetConnection(
-      app.settingsCfg.posSheetId,
+      sheetId,
       app.settingsCfg.posSheetTab,
       token
     );
-    hooks.onSheetsTabsLoaded?.(app.settingsCfg.posSheetId, info.visibleTabs || info.tabs || []);
+    hooks.onSheetsTabsLoaded?.(sheetId, info.visibleTabs || info.tabs || []);
     if (!info.tabFound) {
       app.sheetsOk = false;
+      _sheetsBadgeLabel = "Tab Missing";
       if (el.gateSheetsMsg) {
         el.gateSheetsMsg.textContent = `Tab "${app.settingsCfg.posSheetTab}" not found — check Settings.`;
         el.gateSheetsMsg.className   = "gate-msg gate-msg--err";
@@ -105,23 +124,25 @@ export async function checkSheetsConnection() {
       updateGateUI();
       return false;
     }
-    app.sheetsOk = true;
-    if (el.gateSheetsMsg) {
-      el.gateSheetsMsg.textContent = "";
-      el.gateSheetsMsg.className   = "gate-msg";
-    }
-    updateGateUI();
+    _sheetsBypassed = false;
+    markSheetsConnected();
     return true;
   } catch (err) {
     app.sheetsOk = false;
-    if (el.gateSheetsMsg) {
-      el.gateSheetsMsg.textContent = err.status === 404
-        ? "Spreadsheet not found — verify Spreadsheet ID in Settings."
-        : err.status === 401
-          ? "Google session expired — click Authorize Google Sheets."
-          : "";
-      el.gateSheetsMsg.className = err.status ? "gate-msg gate-msg--err" : "gate-msg";
+    if (err.status === 403) {
+      _sheetsBadgeLabel = "Access Denied";
+      if (el.gateSheetsMsg) el.gateSheetsMsg.textContent = "Access denied — sign in with a Google account that has Editor access to this spreadsheet.";
+    } else if (err.status === 404) {
+      _sheetsBadgeLabel = "Not Found";
+      if (el.gateSheetsMsg) el.gateSheetsMsg.textContent = "Spreadsheet not found — verify Spreadsheet ID in Settings.";
+    } else if (err.status === 401 || err.noAuth) {
+      _sheetsBadgeLabel = "Authorization Required";
+      if (el.gateSheetsMsg) el.gateSheetsMsg.textContent = "Google session expired — click Authorize Google Sheets.";
+    } else {
+      _sheetsBadgeLabel = "Connection Error";
+      if (el.gateSheetsMsg) el.gateSheetsMsg.textContent = err.message || "Could not connect to Google Sheets.";
     }
+    if (el.gateSheetsMsg) el.gateSheetsMsg.className = "gate-msg gate-msg--err";
     updateGateUI();
     return false;
   }
@@ -150,13 +171,17 @@ export function markSheetsDisconnected(reason = "") {
 
 export function markSheetsConnected() {
   app.sheetsOk = true;
+  _sheetsBypassed = false;
+  _sheetsBadgeLabel = "✓ Connected";
   if (el.gateSheetsMsg) {
     el.gateSheetsMsg.textContent = "";
     el.gateSheetsMsg.className   = "gate-msg";
   }
   updateGateUI();
   try {
-    chrome.runtime?.sendMessage?.({ type: "FLUSH_SHEETS_QUEUE" })?.catch?.(() => {});
+    chrome.runtime?.sendMessage?.({ type: "FLUSH_SHEETS_QUEUE" })?.then?.(() => {
+      hooks.refreshSheetsQueueUI?.();
+    })?.catch?.(() => {});
   } catch { /* ignore */ }
 }
 
@@ -170,6 +195,34 @@ export function initConnectionGate() {
   hooks.markSheetsDisconnected = markSheetsDisconnected;
   hooks.markSheetsConnected    = markSheetsConnected;
   hooks.checkSheetsConnection  = checkSheetsConnection;
+  hooks.pauseGateFocusTrap     = () => {
+    if (_gateTrapCleanup) { _gateTrapCleanup(); _gateTrapCleanup = null; }
+  };
+  hooks.resumeGateFocusTrap    = () => {
+    if (el.connectionGateModal?.classList.contains("open") && !_gateTrapCleanup) {
+      _gateTrapCleanup = trapFocus(el.connectionGateModal);
+    }
+  };
+
+  window.addEventListener("focus", () => {
+    if (_gateReady && !app.sessionOk && el.connectionGateModal?.classList.contains("open")) {
+      checkSession();
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && _gateReady && !app.sessionOk && el.connectionGateModal?.classList.contains("open")) {
+      checkSession();
+    }
+  });
+
+  el.gateContinueOfflineBtn?.addEventListener("click", () => {
+    _sheetsBypassed = true;
+    updateGateUI();
+    showToast("Continuing with Google Sheets offline — sales, buys, and credit entries will queue locally.", {
+      variant:    "warn",
+      durationMs: 5000,
+    });
+  });
 
   el.gateOpenTcgpBtn?.addEventListener("click", () => {
     chrome.tabs.create({ url: "https://store.tcgplayer.com/admin" });

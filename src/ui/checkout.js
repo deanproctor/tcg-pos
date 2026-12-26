@@ -4,18 +4,18 @@
  */
 import { runDeductionPipeline } from "../api/pricingApi.js";
 import { deleteScanBatch } from "../api/qlApi.js";
-import { appendSaleToSheets, appendCreditEntry } from "./sheetsIntegration.js";
+import { appendSaleToSheets, appendCreditEntryWithRetry } from "./sheetsIntegration.js";
 import {
   app, state, el, hooks, markSessionExpired,
-  trapFocus, focusManualSearch, showToast, fmt, esc,
+  pushModal, popModal, focusManualSearch, showToast, fmt, esc,
 } from "./posState.js";
 import { resolvePrice, computeCartTotals, applyOptimisticInventoryDeduction } from "./pricing.js";
 import { renderCart, updateTotals } from "./cart.js";
 import { getCartOrderConflicts } from "./orderConflicts.js";
 
-let _checkoutTrapCleanup  = null;
 let _saleRecordedForModal = false;
 let _checkoutSucceeded    = false;
+let _checkoutFailed       = false;
 let _pendingSaleRecord    = null;
 let _postCheckoutInvTimer = null;
 let _autoCloseTimer       = null;
@@ -41,18 +41,17 @@ export function showConfirmModal(
     proceedBtn.textContent = proceedLabel;
     proceedBtn.className   = danger ? "btn-danger-solid" : "btn-primary";
     backdrop.classList.add("open");
-    const trapCleanup = trapFocus(backdrop);
+    pushModal(backdrop, { onClose: () => cleanup(false), triggerEl: previouslyFocused });
     (focusCancel ? cancelBtn : proceedBtn)?.focus();
 
     function cleanup(result) {
+      if (!backdrop.classList.contains("open")) return;
       backdrop.classList.remove("open");
-      trapCleanup();
+      popModal(backdrop);
       proceedBtn.removeEventListener("click", onProceed);
       cancelBtn.removeEventListener("click", onCancel);
       backdrop.removeEventListener("click", onBackdrop);
       resolve(result);
-      // Return focus to whatever opened the modal so keyboard users keep their place.
-      previouslyFocused?.focus();
     }
     const onProceed  = () => cleanup(true);
     const onCancel   = () => cleanup(false);
@@ -129,12 +128,24 @@ export function recordSaleAndClearCart(prebuiltRecord = null) {
     // Write a "Redeem" ledger entry if a named customer had credit applied.
     if (app.storeCreditCustomer && record.credit > 0) {
       const { id = "" } = app.storeCreditCustomer;
-      appendCreditEntry({
+      appendCreditEntryWithRetry({
         customerId: id,
         type:   "Redeem",
         amount: record.credit,
         saleId: String(record.id),
         note:   "",
+      }).then(res => {
+        if (res?.ok) {
+          hooks.invalidateCustomersCaches?.();
+        } else if (res?.queued) {
+          showToast("Store credit redemption queued for automatic Google Sheets retry.", {
+            variant:    "warn",
+            durationMs: 5500,
+          });
+          if (res.noAuth || res.needsReauth) {
+            hooks.markSheetsDisconnected?.("Google Sheets authorization expired — re-authorize to record credit redemptions.");
+          }
+        }
       }).catch(err => console.warn("[POS] Credit ledger write failed:", err));
     }
   }
@@ -209,18 +220,30 @@ export async function runCheckoutPipeline() {
          </div>`
       : "";
 
+    const unlinkedCredit = credit > 0 && !app.storeCreditCustomer?.id;
+    const unlinkedCreditWarningHtml = unlinkedCredit
+      ? `<div class="warning-box" style="margin-bottom:10px">
+           <strong>⚠ Unlinked Store Credit (${fmt(credit)})</strong>
+           <div style="margin-top:3px;font-size:12px">No customer is linked to this sale, so this credit will <strong>not</strong> be deducted from any customer's ledger balance. Cancel and click <strong>Look Up</strong> to link a customer.</div>
+         </div>`
+      : "";
+
     const confirmed = await showConfirmModal(
-      conflictWarningHtml + confirmMsg.replace(/\n\n/g, "<br><br>").replace(/\n/g, "<br>"),
-      { focusCancel: orderConflicts.length > 0 }
+      unlinkedCreditWarningHtml + conflictWarningHtml + confirmMsg.replace(/\n\n/g, "<br><br>").replace(/\n/g, "<br>"),
+      { focusCancel: orderConflicts.length > 0 || unlinkedCredit }
     );
     if (!confirmed) return;
 
     cancelAutoCloseTimer();
     _saleRecordedForModal = false;
     _checkoutSucceeded    = false;
+    _checkoutFailed       = false;
     _pendingSaleRecord    = saleSnapshot;
     el.checkoutModal.classList.add("open");
-    _checkoutTrapCleanup = trapFocus(el.checkoutModal);
+    pushModal(el.checkoutModal, {
+      canClose: () => !el.closeCheckoutX.disabled,
+      onClose:  () => el.closeCheckoutX.click(),
+    });
     el.closeCheckoutX.disabled       = true;
     el.copyCsvBtn.disabled           = true;
     el.finishCheckoutBtn.disabled    = true;
@@ -323,6 +346,7 @@ export async function runCheckoutPipeline() {
       }
     } catch (err) {
       _checkoutSucceeded = false;
+      _checkoutFailed    = true;
       _pendingSaleRecord = null;
       for (const stepEl of [el.step1, el.step2, el.step3, el.step4]) {
         if (stepEl.classList.contains("running")) setStep(stepEl, "error", "✗ Error");
@@ -353,7 +377,7 @@ export function finishAndClear({ silentToast = false } = {}) {
   _saleRecordedForModal = false;
   _checkoutSucceeded    = false;
   _pendingSaleRecord    = null;
-  if (_checkoutTrapCleanup) { _checkoutTrapCleanup(); _checkoutTrapCleanup = null; }
+  popModal(el.checkoutModal);
   el.checkoutModal.classList.remove("open");
 
   // Always reset the credit input so the next sale starts clean.
@@ -411,9 +435,12 @@ export function initCheckoutEvents() {
     );
     if (!ok) return;
     state.cart = [];
+    app.storeCreditCustomer = null;
+    if (el.creditInput) el.creditInput.value = "0.00";
     app.priceCache.clear();
     chrome.storage.session.remove("posCart").catch(() => {});
     renderCart();
+    hooks.renderCreditCustomerPill?.();
     hooks.rerenderSearchTray?.();
   });
 
@@ -422,10 +449,19 @@ export function initCheckoutEvents() {
     cancelAutoCloseTimer();
     copyCsvToClipboard();
   });
-  el.finishCheckoutBtn.addEventListener("click", () => finishAndClear());
+  el.finishCheckoutBtn.addEventListener("click", () => {
+    if (_checkoutFailed) {
+      cancelAutoCloseTimer();
+      _checkoutFailed = false;
+      popModal(el.checkoutModal);
+      el.checkoutModal.classList.remove("open");
+      return;
+    }
+    finishAndClear();
+  });
   el.closeCheckoutX.addEventListener("click", () => {
     cancelAutoCloseTimer();
-    if (_checkoutTrapCleanup) { _checkoutTrapCleanup(); _checkoutTrapCleanup = null; }
+    popModal(el.checkoutModal);
     el.checkoutModal.classList.remove("open");
   });
 }

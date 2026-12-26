@@ -6,18 +6,19 @@ import { el, esc, iconSvg } from "./posState.js";
 
 export const TOOL_HELP_CONTENT = {
   "checkout-cart": {
-    title: "Checkout Cart & Card Search",
+    title: "Checkout Cart, Buy Mode & Card Search",
     shortcut: "/",
     summary:
-      "Search your live TCGplayer inventory and catalog, ring up singles or sealed items, apply store credit and tax, and deduct sold quantities directly from TCGplayer.",
+      "Search your live TCGplayer inventory and catalog to sell cards or buy cards into stock (Alt+B), apply store credit and tax, and update live TCGplayer quantities.",
     howTo: [
+      "Switch between Sell Mode and Buy Mode (Alt+B) in the top Register bar; each mode remembers its own In Stock Only filter.",
       "Pick a game tab (All, MTG, PKM, ONE, RFT) or press Alt+0–Alt+4 to filter searches.",
       "Type a Card Name (/ to focus), Set Code, or Card #, then press Enter or pick an autocomplete match.",
-      "Toggle In Stock Only (Alt+I) to limit results to items on hand, and click any result to add it to the cart (search results stay open until you search again, press Esc, or click Clear).",
-      "Adjust quantity, condition, printing, or click a unit price to override it; use Hold Cart to park a customer's cart while serving someone else.",
-      "Enter any Store Credit (Alt+K) and click Complete Sale & Deduct Inventory (Ctrl+Enter) to log the sale and update live stock.",
+      "Click any result to add it to the active Cart or Buy List; adjust quantity, condition, printing, or override a unit price/offer inline.",
+      "Use Hold Cart / Hold Buy to park a transaction while helping another customer.",
+      "Click Complete Sale & Deduct Inventory (or Complete Buy in Buy Mode) with Ctrl+Enter to update live stock and log to Google Sheets.",
     ],
-    tip: "In-stock matches show a green left border and pull your listed price automatically; unlisted cards fall back to live Market Price.",
+    tip: "In-stock matches show a green left border and pull your listed price automatically; Buy Mode calculates Cash and Store Credit offers from Market Price using your rates in Settings.",
   },
   "price-check": {
     title: "Quick Price Check",
@@ -27,7 +28,7 @@ export const TOOL_HELP_CONTENT = {
     howTo: [
       "Filter by game tab if needed, then enter a Card Name, Card #, or Set Code and click Check Price.",
       "Select any card on the left (green highlight indicates in-stock printings) to view its full condition & printing price matrix.",
-      "Click Add to Cart on any row to ring up that exact printing/condition, or Edit to adjust inventory.",
+      "Click + Cart (or + Buy in Buy Mode) on any row to add that exact printing/condition, or Edit to adjust inventory.",
     ],
     tip: "When TCGplayer lacks a direct Market Price for lower conditions, an estimated price is shown monotonically from Near Mint.",
   },
@@ -35,12 +36,13 @@ export const TOOL_HELP_CONTENT = {
     title: "Webcam Scanner",
     shortcut: "Alt+S",
     summary:
-      "Capture card frames from a connected USB webcam in batches and automatically match and add recognized cards to the checkout cart.",
+      "Capture card frames from a connected USB webcam in batches and automatically match and add recognized cards to the active Sell Cart or Buy List.",
     howTo: [
       "Choose the Scan Game (MTG, PKM, or ONE) at the top of the scanner sidebar.",
+      "Check the target pill (→ Sell Cart or → Buy List) so you know where identified cards will go.",
       "Click Enable Camera and align each card inside the frame brackets.",
       "Press Space or click Capture Frame to queue up to 20 card images.",
-      "Click Identify Cards to process the batch; matched cards are added to the cart, and any flagged items show a Verify badge.",
+      "Click Identify Cards to process the batch (or Cancel during lookup); flagged items show a Verify badge.",
     ],
     tip: "Clicking a Verify badge opens a quick search modal pre-filled with the card details so you can pick the exact printing.",
   },
@@ -48,74 +50,74 @@ export const TOOL_HELP_CONTENT = {
     title: "Unshipped Online Orders (Conflict Guard)",
     shortcut: "Alt+O",
     summary:
-      "Syncs Ready-to-Ship TCGplayer online orders so counter staff are warned before selling stock already committed to an online buyer, and provides a pull-sheet checklist.",
+      "Syncs Ready-to-Ship TCGplayer online orders so counter staff are warned before selling stock already committed to an online buyer, and provides a printable pull sheet.",
     howTo: [
       "Click Refresh Live Orders to fetch the latest unshipped Seller Portal orders.",
-      "Sort by Price ↓ → Color (default) to match price-and-color storage, or switch to By Order or Set → Card.",
-      "Check off items as you pull them (progress persists for the session) or click Reset Checks to clear checkmarks.",
+      "Use Color → Card (default), Price ↓ → Color, or Set → Card for a flat shelf-sorted pull sheet with an Order # column, or switch to By Order to group per buyer.",
+      "Filter items by card name, set, order #, or buyer using the search box.",
+      "Click Print to generate a pull sheet that matches your active sort order.",
     ],
-    tip: "Conflict badges automatically appear on search results, cart rows, Price Check rows, and the checkout confirmation dialog whenever an item overlaps an unshipped order.",
-  },
-  "alerts": {
-    title: "Price-Spike & Banlist Alerts",
-    shortcut: "Alt+A",
-    summary:
-      "Monitors your in-stock inventory for unusual price spikes, potential buyouts, and recent format-ban events so you can act before the market moves against you.",
-    howTo: [
-      "Open Alerts (Alt+A) to see the Spikes tab — cards whose current market price has jumped significantly above the baseline captured at last inventory sync.",
-      "Filter by game, signal type (Spike, Buyout Risk, Watchlist), or search by card name; click Dismiss on any row to suppress it until the next significant price change.",
-      "Switch to the Banlist tab to browse recently banned or restricted cards across formats; click Sync Banlist to refresh from the latest published ban lists.",
-      "Add cards to the Watchlist (enter name and optional tag) to track specific items regardless of price movement.",
-      "Click Reprice Selected to open the repricing tool pre-loaded with the highlighted spike cards.",
-    ],
-    tip: "Alert thresholds (minimum market price, spike %, buyout ratio) are configurable under Settings → Alerts.",
+    tip: "Click any conflict badge on search results, cart rows, or Price Check rows to open Online Orders pre-filtered to that order.",
   },
   "reprice": {
     title: "Inventory Repricing",
     shortcut: "Alt+R",
     summary:
-      "Evaluates live TCGplayer inventory using Standard Level 4 fees, pure ROI-on-buy-cost floors (40% for very high velocity, 20% for all others), your actual Google Sheets <$5 free-shipping cart average, and targeted live checks on #1 SKUs to recover up to 2nd lowest − $0.01.",
+      "Evaluates live TCGplayer inventory using Standard Level 4 fees, ROI-on-buy-cost floors (velocity-tiered from your Repricing settings), your actual Google Sheets <$5 free-shipping cart average, and targeted live checks on #1 SKUs to recover up to 2nd lowest − $0.01.",
     howTo: [
-      "Review the active rule chips at the top or click Edit Rules to adjust buy cost, ROI floors, velocity cutoffs, live #1 checks, and guardrails in Settings.",
+      "Review the active rule chips at the top or click Edit Rules to adjust buy cost %, ROI floors, velocity cutoffs, live #1 checks, and guardrails in Settings.",
       "Click Run Reprice Preview to fetch live inventory, 30-day transaction velocity, your Online Sales <$5 cart average, and live competing listings for #1 SKUs.",
-      "Filter the diff table by card name, set, #, game, or SKU to inspect individual changes.",
+      "Use the search box or quick-filter buttons (All, Raises ↑, Drops ↓, Spikes / Buyouts) and uncheck any row you want to skip before applying.",
       "Click Apply Price Changes to Live to upload via the 4-step Pricing Hub pipeline, or Download Repriced CSV.",
     ],
-    tip: "Sales Velocity Analysis exports a 90-day market-wide sales CSV for your in-stock SKUs without modifying any live prices.",
+    tip: "Sales Velocity Analysis exports a 30-day market-wide sales CSV for your in-stock SKUs without modifying any live prices.",
   },
   "displays": {
     title: "Card Displays",
     shortcut: "Alt+D",
     summary:
-      "Builds ranked showcase and binder lists of your in-stock cards ordered most expensive to least expensive per game, with Magic color and color-identity breakdowns.",
+      "Builds ranked showcase and binder lists of your in-stock cards per game, with Magic color, color-identity, card-type, and set breakdowns plus EDHREC staple ranking.",
     howTo: [
-      "Select a product line tab at the top (for Magic, filter by color pill or switch between Card Color and Color Identity).",
-      "Use Listed Price ↓ or Market Price ↓ sorting, minimum-price presets ($5+ to $50+) or custom Min $, and Exclude sealed.",
-      "Click Sync MTG Colors if any Magic cards need color metadata, or click Edit on any card row to adjust stock or price.",
-      "Click Print List for a formatted sheet or Export CSV to save the filtered display list.",
+      "Select a product line tab at the top; for Magic, pick a Section by mode (Card Color, Color Identity, Card Type, Set, or No Sections) and filter with the section pills.",
+      "Sort by Listed Price ↓, Market Price ↓, or Popularity (EDHREC) ↓ (Magic only), and refine with min-price presets ($5+ to $50+), custom Min $, type: searches, EDHREC Staples, and Exclude sealed.",
+      "Click + Cart / + Buy, Quick Price Check ($), or Edit inventory on any row to act on that printing directly.",
+      "Click Print List for a formatted sheet (top 30 per section) or Export CSV for the full list.",
     ],
     tip: "Click any card name in the display table to open its matching condition and printing listing on TCGplayer.",
   },
   "customers": {
-    title: "Manage Customers",
+    title: "Customers",
     shortcut: "Alt+U",
     summary:
-      "Displays all customer profiles stored in your Google Sheets Customers tab, with per-customer store credit balances loaded from the credit ledger.",
+      "Master-detail workspace for customer profiles and store credit ledgers stored in Google Sheets.",
     howTo: [
-      "Search by name, phone, or email to filter the list in real time.",
-      "Click Edit on any row to update a customer's name, phone, email, or internal notes and save back to Google Sheets.",
-      "Click Store Credit on any row to open the Store Credit modal pre-loaded with that customer's profile and current balance — no extra lookup needed.",
-      "Click New Customer in the footer to add a new profile; the customer is immediately appended to the Customers sheet.",
+      "Search by name, phone, email, or ID in the left list and click any customer to view their full profile and balance.",
+      "Click Apply to Active Sale (or Select for Active Buy) to link that customer directly to the Register.",
+      "Edit profile details, issue store credit, or expand Manager Balance Adjustment right inside the detail pane.",
+      "Click + New Customer to create a profile and immediately select it.",
     ],
-    tip: "Balances shown in the table are computed from the full credit ledger loaded when the modal opens. Editing or creating a customer automatically invalidates the Store Credit modal's cache so the next open reflects the latest data.",
+    tip: "Balances are computed from the live Store Credit ledger. Click Refresh to pull updates after checkout or Buy Mode trades.",
+  },
+  "store-credit": {
+    title: "Customer Picker & Store Credit",
+    shortcut: "",
+    summary:
+      "Quickly select a customer during checkout to apply store credit in Sell Mode, or to assign a customer for Store Credit payout in Buy Mode.",
+    howTo: [
+      "Type a name, phone number, email, or ID to live-filter the customer list and click a row to select them.",
+      "In Sell Mode, verify or adjust the credit amount (pre-filled up to the cart subtotal) and click Apply Credit.",
+      "In Buy Mode, click Use Customer for Buy (or double-click a customer row).",
+      "Need to edit a profile or issue/adjust credit manually? Click Open Full Customer Profile →.",
+    ],
+    tip: "Use + New Customer inside the picker to register a walk-in without leaving checkout.",
   },
   "history": {
-    title: "Sales History",
+    title: "Transaction History",
     shortcut: "Alt+H",
     summary:
-      "Searches, filters, and sorts your unified Google Sheets sales log across both In-Store Sales and synced Online Sales.",
+      "Searches, filters, and sorts your unified Google Sheets log across In-Store Sales, synced Online Sales, and Card Buys.",
     howTo: [
-      "Type a card name, set, or Order # in the search box and filter by All Channels, In-Store, or Online.",
+      "Search by card name, set name/code, card #, SKU, condition, or transaction ID, and filter by channel or date range.",
       "Click column headers (Date, Channel, Txn Total, Items) to sort transactions.",
       "Click any transaction row to expand or collapse its individual line items.",
     ],
@@ -149,27 +151,27 @@ export const TOOL_HELP_CONTENT = {
     title: "POS Settings",
     shortcut: "Alt+,",
     summary:
-      "Configures theme, register defaults, Seller Key & inventory sync, repricing rules, alert thresholds, fallback foil multipliers, and Google Sheets integration.",
+      "Configures theme, register defaults, Buy Mode payout rates, Seller Key & inventory sync, repricing rules, fallback foil multipliers, Google Sheets tabs & retry queue, and Shopify sync.",
     howTo: [
-      "Choose a category on the left (General, Inventory, Repricing, Alerts, Foil Multipliers, or Google Sheets); changes save automatically.",
+      "Choose a category on the left (General, Inventory, Repricing, Foil Multipliers, Google Sheets, or Shopify); changes save automatically.",
+      "In General, set your theme, tax rate, and default Buy Mode cash / store credit percentages.",
       "In Inventory, confirm your TCGplayer seller key, reload live inventory, or run Sync Missing Images.",
-      "In Google Sheets, select your In-Store Sales, Online Sales, and Summary tabs, test the connection, or run Sync Online Sales & Summary / Backfill 2 Years.",
+      "In Google Sheets, map all 6 sheet tabs, test the connection, retry queued offline records, or run Sync Online Sales & Summary / Backfill 2 Years.",
     ],
-    tip: "Use the Edit Rules or Alert Rules buttons inside Repricing and Alerts to jump straight to those settings tabs.",
+    tip: "Use the Edit Rules button inside Inventory Repricing to jump straight to the Repricing settings tab.",
   },
   "prune": {
     title: "Prune Inventory",
     shortcut: "Alt+N",
     summary:
-      "Scans your in-stock inventory for SKUs whose TCG Market Price falls below a chosen threshold and zeroes out their quantities in one operation.",
+      "Scans your in-stock inventory for SKUs whose TCG Market Price falls below a chosen threshold and zeroes out selected quantities in one operation.",
     howTo: [
-      "Choose a game from the Game dropdown or leave as All Games to scan everything.",
-      "Set a Market Price ceiling using the input field or the ¢25 / ¢50 / $1 / $2 quick-preset buttons.",
-      "Optionally check Include cards with no market price data to also catch SKUs with no TCGplayer pricing.",
-      "Review the filtered list sorted cheapest-first; click Download CSV to save a record before making changes.",
-      "Click Remove from inventory — the button asks for a second confirmation click — to zero out all matched quantities via the standard TCGplayer pipeline.",
+      "Choose a game, set a Market Price ceiling (25¢ / 50¢ / $1 / $2 presets or custom input), or filter by card name/set.",
+      "Sort by Market Price or Color, and uncheck any SKUs you want to keep.",
+      "Click Download CSV or Print Pull Sheet before making changes if you want a record.",
+      "Click Remove SKUs from inventory and confirm in the dialog to zero out selected quantities on TCGplayer.",
     ],
-    tip: "Download the CSV first if you want a record of what was removed — inventory removals cannot be undone from this tool.",
+    tip: "SKUs reserved in unshipped online orders are automatically excluded so you never prune a sold card.",
   },
 };
 
@@ -214,31 +216,12 @@ export function positionToolHelp(anchorEl, popEl) {
   const vh       = window.innerHeight;
   const anchorRc = anchorEl.getBoundingClientRect();
   const popRc    = popEl.getBoundingClientRect();
-  const menuEl   = anchorEl.closest("#tools-menu-popover");
 
-  let left;
-  let top;
-
-  if (menuEl) {
-    const menuRc  = menuEl.getBoundingClientRect();
-    const leftPos = menuRc.left - popRc.width - 10;
-    if (leftPos >= margin) {
-      left = leftPos;
-      top  = anchorRc.top - 8;
-    } else {
-      left = anchorRc.right - popRc.width;
-      top  = anchorRc.bottom + 8;
-      if (top + popRc.height > vh - margin) {
-        top = anchorRc.top - popRc.height - 8;
-      }
-    }
-  } else {
-    left = anchorRc.left;
-    top  = anchorRc.bottom + 8;
-    if (top + popRc.height > vh - margin) {
-      const aboveTop = anchorRc.top - popRc.height - 8;
-      if (aboveTop >= margin) top = aboveTop;
-    }
+  let left = anchorRc.left;
+  let top  = anchorRc.bottom + 8;
+  if (top + popRc.height > vh - margin) {
+    const aboveTop = anchorRc.top - popRc.height - 8;
+    if (aboveTop >= margin) top = aboveTop;
   }
 
   left = Math.max(margin, Math.min(left, vw - popRc.width - margin));
@@ -334,4 +317,19 @@ export function initToolHelp() {
       positionToolHelp(_activeBtn, popEl);
     }
   });
+
+  document.addEventListener("scroll", e => {
+    if (!isToolHelpOpen()) return;
+    if (e.target && popEl.contains(e.target)) return;
+    if (!_activeBtn || !_activeBtn.isConnected || _activeBtn.getClientRects().length === 0) {
+      closeToolHelp();
+      return;
+    }
+    const rc = _activeBtn.getBoundingClientRect();
+    if (rc.bottom < 0 || rc.top > window.innerHeight || rc.right < 0 || rc.left > window.innerWidth) {
+      closeToolHelp();
+    } else {
+      positionToolHelp(_activeBtn, popEl);
+    }
+  }, true);
 }

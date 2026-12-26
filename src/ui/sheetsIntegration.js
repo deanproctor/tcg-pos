@@ -13,6 +13,7 @@ const SHEET_ONLINE_TAB_DEFAULT  = "Online Sales";
 const SHEET_SUMMARY_TAB_DEFAULT = "Summary";
 const CREDIT_TAB_DEFAULT        = "Store Credit";
 const CUSTOMERS_TAB_DEFAULT     = "Customers";
+const BUYS_TAB_DEFAULT          = "Card Buys";
 const SHOPIFY_SYNC_TAB          = "Shopify Sync";
 const SHOPIFY_SYNC_COLS         = ["Sale ID", "Shopify Order #", "Synced At", "Shopify Order ID"];
 export const SHEETS_RETRY_QUEUE_KEY = "posSheetsRetryQueue";
@@ -32,6 +33,11 @@ const SHEET_COLS = [
   "Foil", "Condition", "Qty", "Unit Price", "Line Total", "SKU",
   "Credit", "Tax", "Sale Total", "Customer ID",
 ];
+const BUY_SHEET_COLS = [
+  "Date", "Buy ID", "Card", "Set", "Set Name", "#",
+  "Foil", "Condition", "Qty", "Market Price", "Cash Offer", "Credit Offer", "SKU",
+  "Payout Method", "Customer",
+];
 // Customer ID column added; old 7-column rows are detected and read as legacy format.
 export const CREDIT_COLS   = ["Date", "Customer ID", "Type", "Amount", "Sale ID", "Note"];
 export const CUSTOMER_COLS = ["Customer ID", "Name", "Phone", "Email", "Notes", "Created", "Disabled"];
@@ -42,11 +48,13 @@ let _sheetTab              = SHEET_TAB_DEFAULT;
 let _onlineTab             = SHEET_ONLINE_TAB_DEFAULT;
 let _summaryTab            = SHEET_SUMMARY_TAB_DEFAULT;
 let _creditTab             = CREDIT_TAB_DEFAULT;
-let _customersTab          = CUSTOMERS_TAB_DEFAULT;
-let _headerEnsured          = false;
-let _creditHeaderEnsured    = false;
-let _customersHeaderEnsured = false;
-let _orderNotesHeaderEnsured = false;
+let _customersTab            = CUSTOMERS_TAB_DEFAULT;
+let _buysTab                 = BUYS_TAB_DEFAULT;
+let _headerEnsured            = false;
+let _creditHeaderEnsured      = false;
+let _customersHeaderEnsured   = false;
+let _buysHeaderEnsured        = false;
+let _orderNotesHeaderEnsured  = false;
 const _numericSheetIdCache = new Map();
 let _flushPromise = null;
 
@@ -60,7 +68,7 @@ export async function loadSavedSheetConfig() {
     if (typeof chrome !== "undefined" && chrome?.storage?.local) {
       const stored = await chrome.storage.local.get([
         "posSheetId", "posSheetTab", "posSheetOnlineTab", "posSheetSummaryTab",
-        "posSheetCreditTab", "posSheetCustomersTab",
+        "posSheetCreditTab", "posSheetCustomersTab", "posSheetBuysTab",
       ]);
       let tab = stored?.posSheetTab;
       if (tab === "Sheet1") {
@@ -68,12 +76,14 @@ export async function loadSavedSheetConfig() {
         chrome.storage.local.set({ posSheetTab: SHEET_TAB_DEFAULT }).catch(() => {});
       }
       if (stored?.posSheetId || tab || stored?.posSheetOnlineTab ||
-          stored?.posSheetSummaryTab || stored?.posSheetCreditTab || stored?.posSheetCustomersTab) {
+          stored?.posSheetSummaryTab || stored?.posSheetCreditTab ||
+          stored?.posSheetCustomersTab || stored?.posSheetBuysTab) {
         setSheetConfig(stored.posSheetId || _sheetId, tab || _sheetTab, {
           onlineTab:    stored.posSheetOnlineTab    || _onlineTab,
           summaryTab:   stored.posSheetSummaryTab   || _summaryTab,
           creditTab:    stored.posSheetCreditTab    || _creditTab,
           customersTab: stored.posSheetCustomersTab || _customersTab,
+          buysTab:      stored.posSheetBuysTab      || _buysTab,
         });
       }
     }
@@ -82,7 +92,7 @@ export async function loadSavedSheetConfig() {
 }
 
 /** Update the spreadsheet ID and tab names at runtime (called from settings). */
-export function setSheetConfig(id, tab, { onlineTab, summaryTab, creditTab, customersTab } = {}) {
+export function setSheetConfig(id, tab, { onlineTab, summaryTab, creditTab, customersTab, buysTab } = {}) {
   _sheetId  = (id  || "").trim() || SHEET_ID_DEFAULT;
   _sheetTab = (tab || "").trim() || SHEET_TAB_DEFAULT;
   if (onlineTab !== undefined) {
@@ -101,6 +111,11 @@ export function setSheetConfig(id, tab, { onlineTab, summaryTab, creditTab, cust
     if (next !== _customersTab) _customersHeaderEnsured = false;
     _customersTab = next;
   }
+  if (buysTab !== undefined) {
+    const next = String(buysTab || "").trim() || BUYS_TAB_DEFAULT;
+    if (next !== _buysTab) _buysHeaderEnsured = false;
+    _buysTab = next;
+  }
   _headerEnsured = false;
   _orderNotesHeaderEnsured = false;
 }
@@ -114,12 +129,14 @@ export function getSheetConfig() {
     summaryTab:          _summaryTab,
     creditTab:           _creditTab,
     customersTab:        _customersTab,
+    buysTab:             _buysTab,
     defaultId:           SHEET_ID_DEFAULT,
     defaultTab:          SHEET_TAB_DEFAULT,
     defaultOnlineTab:    SHEET_ONLINE_TAB_DEFAULT,
     defaultSummaryTab:   SHEET_SUMMARY_TAB_DEFAULT,
     defaultCreditTab:    CREDIT_TAB_DEFAULT,
     defaultCustomersTab: CUSTOMERS_TAB_DEFAULT,
+    defaultBuysTab:      BUYS_TAB_DEFAULT,
   };
 }
 
@@ -304,6 +321,13 @@ async function ensureSheetsHeader(token) {
     { headers: { "Authorization": `Bearer ${token}` } },
     { timeoutMs: 12_000, maxRetries: 1 }
   );
+  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  if (resp.status === 400) {
+    await addSheetTab(_sheetTab, token);
+    await sheetsAppend([SHEET_COLS], token);
+    _headerEnsured = true;
+    return;
+  }
   if (resp.ok) {
     const existing = (await resp.json()).values?.[0] || [];
     if (existing[0]?.toString().trim() === "Date") {
@@ -345,6 +369,13 @@ async function ensureCreditHeader(token) {
     { headers: { "Authorization": `Bearer ${token}` } },
     { timeoutMs: 12_000, maxRetries: 1 }
   );
+  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  if (resp.status === 400) {
+    await addSheetTab(_creditTab, token);
+    await sheetsAppendToTab([CREDIT_COLS], _creditTab, token);
+    _creditHeaderEnsured = true;
+    return;
+  }
   if (resp.ok) {
     const a1 = ((await resp.json()).values?.[0]?.[0] || "").toString().trim();
     if (a1 === "Date") { _creditHeaderEnsured = true; return; }
@@ -364,6 +395,13 @@ async function ensureCustomersHeader(token) {
     { headers: { "Authorization": `Bearer ${token}` }, cache: "no-store" },
     { timeoutMs: 12_000, maxRetries: 1 }
   );
+  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  if (resp.status === 400) {
+    await addSheetTab(_customersTab, token);
+    await sheetsAppendToTab([CUSTOMER_COLS], _customersTab, token);
+    _customersHeaderEnsured = true;
+    return;
+  }
   if (resp.ok) {
     const existing = (await resp.json()).values?.[0] || [];
     if (existing[0]?.toString().trim() === "Customer ID") {
@@ -420,13 +458,18 @@ export function saleToRows(record) {
   ]);
 }
 
-/** Returns queued sale records waiting for Google Sheets retry. */
+/** Returns queued Google Sheets records (sales, credit entries, buys) waiting for retry. */
 export async function getPendingSaleQueue() {
   try {
     if (typeof chrome !== "undefined" && chrome?.storage?.local) {
       const stored = await chrome.storage.local.get(SHEETS_RETRY_QUEUE_KEY);
       const list = stored?.[SHEETS_RETRY_QUEUE_KEY];
-      return Array.isArray(list) ? list.filter(item => item?.record?.id && Array.isArray(item.record.items)) : [];
+      return Array.isArray(list) ? list.filter(item => {
+        if (!item || typeof item !== "object") return false;
+        if (item.kind === "credit") return Boolean(item?.entry?.customerId && item?.entry?.type);
+        if (item.kind === "buy")    return Boolean(item?.buyId && Array.isArray(item.items) && item.items.length);
+        return Boolean(item?.record?.id && Array.isArray(item.record.items));
+      }) : [];
     }
   } catch { /* storage unavailable */ }
   return [];
@@ -486,9 +529,81 @@ export async function appendSaleToSheets(record) {
   }
 }
 
+/** Enqueues a failed store-credit ledger entry for automatic retry. */
+export async function enqueueFailedCreditEntry(entry, reason = "") {
+  if (!entry?.customerId || !entry?.type) return false;
+  const queue = await getPendingSaleQueue();
+  const dedupKey = `${entry.customerId}|${entry.type}|${entry.saleId || ""}|${Number(entry.amount || 0).toFixed(2)}`;
+  if (queue.some(item =>
+    item.kind === "credit" &&
+    `${item.entry.customerId}|${item.entry.type}|${item.entry.saleId || ""}|${Number(item.entry.amount || 0).toFixed(2)}` === dedupKey
+  )) return true;
+  queue.push({
+    kind:      "credit",
+    entry:     { ...entry, ts: entry.ts || Date.now() },
+    queuedAt:  Date.now(),
+    attempts:  0,
+    lastError: String(reason || ""),
+  });
+  return savePendingSaleQueue(queue);
+}
+
+/** Enqueues a failed buy transaction for automatic retry. */
+export async function enqueueFailedBuy(
+  enrichedItems,
+  { buyId = "", cashRate = 0.55, creditRate = 0.70, payoutMethod = "cash", customerName = "" } = {},
+  reason = ""
+) {
+  if (!buyId || !Array.isArray(enrichedItems) || !enrichedItems.length) return false;
+  const queue = await getPendingSaleQueue();
+  const idStr = String(buyId);
+  if (queue.some(item => item.kind === "buy" && String(item.buyId) === idStr)) return true;
+  queue.push({
+    kind:         "buy",
+    buyId:        idStr,
+    cashRate,
+    creditRate,
+    payoutMethod,
+    customerName,
+    items:        enrichedItems,
+    queuedAt:     Date.now(),
+    attempts:     0,
+    lastError:    String(reason || ""),
+  });
+  return savePendingSaleQueue(queue);
+}
+
+function buildBuyRows(enrichedItems, buyId, dateStr, { payoutMethod = "cash", customerName = "" } = {}) {
+  const payoutLabel = String(payoutMethod || "").toLowerCase().includes("credit") ? "Store Credit" : "Cash";
+  return enrichedItems.map(item => [
+    dateStr,
+    String(buyId        || ""),
+    String(item.name    || ""),
+    String(item.set     || ""),
+    String(item.setName || ""),
+    String(item.num     || ""),
+    String(item.foilType   || "Normal"),
+    String(item.condition  || "Near Mint"),
+    Number(item.qty)       || 1,
+    +Number(item.marketPrice || 0).toFixed(2),
+    +Number(item.cashOffer   || 0).toFixed(2),
+    +Number(item.creditOffer || 0).toFixed(2),
+    item.sku > 0 ? item.sku : "",
+    payoutLabel,
+    String(customerName || ""),
+  ]);
+}
+
+function formatSheetTimestamp(ts = Date.now()) {
+  return new Date(ts).toLocaleString("en-US", {
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hour12: true,
+  });
+}
+
 /**
- * Flushes any locally queued in-store sales to Google Sheets, deduplicating
- * against existing Sale IDs in column B to avoid duplicate rows.
+ * Flushes any locally queued in-store sales, store credit entries, and card buys
+ * to Google Sheets, deduplicating against existing IDs to avoid duplicate rows.
  */
 export async function flushPendingSaleQueue({ interactive = false } = {}) {
   if (_flushPromise) return _flushPromise;
@@ -508,58 +623,200 @@ export async function flushPendingSaleQueue({ interactive = false } = {}) {
       return { ok: false, flushed: 0, remaining: queue.length, needsReauth: true };
     }
 
-    try {
-      await ensureSheetsHeader(token);
-      const idsUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
-        + encodeURIComponent(`${quoteSheetTab(_sheetTab)}!B2:B`);
-      const idsResp = await fetchWithRetry(
-        idsUrl,
-        { headers: { "Authorization": `Bearer ${token}` } },
-        { timeoutMs: 12_000, maxRetries: 1 }
-      );
-      if (idsResp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+    const salesQueue  = queue.filter(item => !item.kind || item.kind === "sale");
+    const creditQueue = queue.filter(item => item.kind === "credit");
+    const buyQueue    = queue.filter(item => item.kind === "buy");
 
-      const existingIds = new Set();
-      if (idsResp.ok) {
-        const vals = (await idsResp.json()).values || [];
-        for (const r of vals) {
-          const val = String(r?.[0] || "").trim();
-          if (val) existingIds.add(val);
+    let flushed = 0;
+    const remainingQueue = [];
+    let needsReauth = false;
+
+    const pushRemainingFrom = (arr, startIdx, reason) => {
+      for (let j = startIdx; j < arr.length; j++) {
+        const rem = arr[j];
+        remainingQueue.push(j === startIdx
+          ? { ...rem, attempts: (rem.attempts || 0) + 1, lastError: reason }
+          : rem);
+      }
+    };
+
+    try {
+      // 1. Flush in-store sales
+      if (salesQueue.length) {
+        await ensureSheetsHeader(token);
+        const idsUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
+          + encodeURIComponent(`${quoteSheetTab(_sheetTab)}!B2:B`);
+        const idsResp = await fetchWithRetry(
+          idsUrl,
+          { headers: { "Authorization": `Bearer ${token}` } },
+          { timeoutMs: 12_000, maxRetries: 1 }
+        );
+        if (idsResp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+
+        const existingIds = new Set();
+        if (idsResp.ok) {
+          const vals = (await idsResp.json()).values || [];
+          for (const r of vals) {
+            const val = String(r?.[0] || "").trim();
+            if (val) existingIds.add(val);
+          }
+        }
+
+        for (let i = 0; i < salesQueue.length; i++) {
+          const entry = salesQueue[i];
+          const saleId = String(entry.record.id);
+          if (existingIds.has(saleId)) { flushed++; continue; }
+          try {
+            // eslint-disable-next-line no-await-in-loop
+            await sheetsAppend(saleToRows(entry.record), token);
+            existingIds.add(saleId);
+            flushed++;
+          } catch (err) {
+            if (err.status === 401) {
+              chrome.identity?.removeCachedAuthToken?.({ token }, () => {});
+              pushRemainingFrom(salesQueue, i, "Unauthorized");
+              remainingQueue.push(...creditQueue, ...buyQueue);
+              needsReauth = true;
+              // eslint-disable-next-line no-await-in-loop
+              await savePendingSaleQueue(remainingQueue);
+              return { ok: false, flushed, remaining: remainingQueue.length, needsReauth: true };
+            }
+            remainingQueue.push({
+              ...entry,
+              attempts:  (entry.attempts || 0) + 1,
+              lastError: err?.message || "Sheets write failed",
+            });
+          }
         }
       }
 
-      let flushed = 0;
-      const remainingQueue = [];
-      for (let i = 0; i < queue.length; i++) {
-        const entry = queue[i];
-        const saleId = String(entry.record.id);
-        if (existingIds.has(saleId)) {
-          flushed++;
-          continue;
-        }
+      // 2. Flush store credit entries
+      if (creditQueue.length && !needsReauth) {
         try {
-          // eslint-disable-next-line no-await-in-loop
-          await sheetsAppend(saleToRows(entry.record), token);
-          existingIds.add(saleId);
-          flushed++;
-        } catch (err) {
-          if (err.status === 401) {
-            chrome.identity?.removeCachedAuthToken?.({ token }, () => {});
-            for (let j = i; j < queue.length; j++) {
-              const rem = queue[j];
-              remainingQueue.push(j === i
-                ? { ...rem, attempts: (rem.attempts || 0) + 1, lastError: "Unauthorized" }
-                : rem);
+          await ensureCreditHeader(token);
+          const credUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
+            + encodeURIComponent(`${quoteSheetTab(_creditTab)}!B2:E`);
+          const credResp = await fetchWithRetry(
+            credUrl,
+            { headers: { "Authorization": `Bearer ${token}` } },
+            { timeoutMs: 12_000, maxRetries: 1 }
+          );
+          if (credResp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+
+          const existingCreditKeys = new Set();
+          if (credResp.ok) {
+            const vals = (await credResp.json()).values || [];
+            for (const r of vals) {
+              const cid  = String(r?.[0] || "").trim();
+              const typ  = String(r?.[1] || "").trim();
+              const sId  = String(r?.[3] || "").trim();
+              if (cid && typ && sId) existingCreditKeys.add(`${cid}|${typ}|${sId}`);
             }
-            // eslint-disable-next-line no-await-in-loop
-            await savePendingSaleQueue(remainingQueue);
-            return { ok: false, flushed, remaining: remainingQueue.length, needsReauth: true };
           }
-          remainingQueue.push({
-            ...entry,
-            attempts:  (entry.attempts || 0) + 1,
-            lastError: err?.message || "Sheets write failed",
-          });
+
+          for (let i = 0; i < creditQueue.length; i++) {
+            const item = creditQueue[i];
+            const e = item.entry;
+            const key = e.saleId ? `${e.customerId}|${e.type}|${e.saleId}` : "";
+            if (key && existingCreditKeys.has(key)) { flushed++; continue; }
+            try {
+              const row = [
+                formatSheetTimestamp(e.ts || item.queuedAt),
+                String(e.customerId || ""),
+                String(e.type || "Issue"),
+                +Number(e.amount || 0).toFixed(2),
+                String(e.saleId || ""),
+                String(e.note || ""),
+              ];
+              // eslint-disable-next-line no-await-in-loop
+              await sheetsAppendToTab([row], _creditTab, token, { valueInputOption: "RAW" });
+              if (key) existingCreditKeys.add(key);
+              flushed++;
+            } catch (err) {
+              if (err.status === 401) {
+                chrome.identity?.removeCachedAuthToken?.({ token }, () => {});
+                pushRemainingFrom(creditQueue, i, "Unauthorized");
+                remainingQueue.push(...buyQueue);
+                needsReauth = true;
+                // eslint-disable-next-line no-await-in-loop
+                await savePendingSaleQueue(remainingQueue);
+                return { ok: false, flushed, remaining: remainingQueue.length, needsReauth: true };
+              }
+              remainingQueue.push({
+                ...item,
+                attempts:  (item.attempts || 0) + 1,
+                lastError: err?.message || "Sheets credit write failed",
+              });
+            }
+          }
+        } catch (err) {
+          if (err.status === 401) throw err;
+          remainingQueue.push(...creditQueue.map(it => ({
+            ...it,
+            attempts:  (it.attempts || 0) + 1,
+            lastError: err?.message || "Sheets credit tab error",
+          })));
+        }
+      }
+
+      // 3. Flush card buy records
+      if (buyQueue.length && !needsReauth) {
+        try {
+          await ensureBuysHeader(token);
+          const buysUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
+            + encodeURIComponent(`${quoteSheetTab(_buysTab)}!B2:B`);
+          const buysResp = await fetchWithRetry(
+            buysUrl,
+            { headers: { "Authorization": `Bearer ${token}` } },
+            { timeoutMs: 12_000, maxRetries: 1 }
+          );
+          if (buysResp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+
+          const existingBuyIds = new Set();
+          if (buysResp.ok) {
+            const vals = (await buysResp.json()).values || [];
+            for (const r of vals) {
+              const val = String(r?.[0] || "").trim();
+              if (val) existingBuyIds.add(val);
+            }
+          }
+
+          for (let i = 0; i < buyQueue.length; i++) {
+            const item = buyQueue[i];
+            const bId = String(item.buyId);
+            if (existingBuyIds.has(bId)) { flushed++; continue; }
+            try {
+              const rows = buildBuyRows(item.items, bId, formatSheetTimestamp(item.queuedAt), {
+                payoutMethod: item.payoutMethod || "cash",
+                customerName: item.customerName || "",
+              });
+              // eslint-disable-next-line no-await-in-loop
+              await sheetsAppendToTab(rows, _buysTab, token, { valueInputOption: "RAW" });
+              existingBuyIds.add(bId);
+              flushed++;
+            } catch (err) {
+              if (err.status === 401) {
+                chrome.identity?.removeCachedAuthToken?.({ token }, () => {});
+                pushRemainingFrom(buyQueue, i, "Unauthorized");
+                needsReauth = true;
+                // eslint-disable-next-line no-await-in-loop
+                await savePendingSaleQueue(remainingQueue);
+                return { ok: false, flushed, remaining: remainingQueue.length, needsReauth: true };
+              }
+              remainingQueue.push({
+                ...item,
+                attempts:  (item.attempts || 0) + 1,
+                lastError: err?.message || "Sheets buy write failed",
+              });
+            }
+          }
+        } catch (err) {
+          if (err.status === 401) throw err;
+          remainingQueue.push(...buyQueue.map(it => ({
+            ...it,
+            attempts:  (it.attempts || 0) + 1,
+            lastError: err?.message || "Sheets buys tab error",
+          })));
         }
       }
 
@@ -573,9 +830,9 @@ export async function flushPendingSaleQueue({ interactive = false } = {}) {
     } catch (err) {
       if (err.status === 401) {
         chrome.identity?.removeCachedAuthToken?.({ token }, () => {});
-        return { ok: false, flushed: 0, remaining: queue.length, needsReauth: true };
+        return { ok: false, flushed, remaining: queue.length, needsReauth: true };
       }
-      return { ok: false, flushed: 0, remaining: queue.length, needsReauth: false, error: err?.message || "" };
+      return { ok: false, flushed, remaining: queue.length, needsReauth: false, error: err?.message || "" };
     }
   })();
 
@@ -618,6 +875,68 @@ export async function sheetsDeleteRows(rowNums, token) {
   if (!resp.ok) throw new Error(`Sheets batchUpdate HTTP ${resp.status}`);
 }
 
+/* ── Card Buys Ledger ──────────────────────────────────────────────── */
+
+async function ensureBuysHeader(token) {
+  if (_buysHeaderEnsured) return;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
+    + encodeURIComponent(`${quoteSheetTab(_buysTab)}!A1`);
+  const resp = await fetchWithRetry(url, { headers: { "Authorization": `Bearer ${token}` } }, { timeoutMs: 12_000, maxRetries: 1 });
+  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  if (resp.status === 400) {
+    await addSheetTab(_buysTab, token);
+    await sheetsAppendToTab([BUY_SHEET_COLS], _buysTab, token);
+    _buysHeaderEnsured = true;
+    return;
+  }
+  const a1 = resp.ok ? ((await resp.json()).values?.[0]?.[0] || "").toString().trim() : "";
+  if (a1 !== "Date") {
+    await sheetsAppendToTab([BUY_SHEET_COLS], _buysTab, token);
+  }
+  _buysHeaderEnsured = true;
+}
+
+/**
+ * Append one buy transaction (multiple rows, one per buy-list row) to the
+ * "Card Buys" sheet tab.
+ *
+ * @param {Array}  enrichedItems - buy list rows enriched with marketPrice, cashOffer,
+ *                                 creditOffer, and sku (computed in buyList.js).
+ * @param {object} opts
+ * @param {string} opts.buyId       - e.g. "BUY-20250101-123456"
+ * @param {number} opts.cashRate    - e.g. 0.55
+ * @param {number} opts.creditRate  - e.g. 0.70
+ */
+export async function appendBuyRecordsToSheets(
+  enrichedItems,
+  { buyId = "", cashRate: _cashRate = 0.55, creditRate: _creditRate = 0.70, payoutMethod = "cash", customerName = "" } = {}
+) {
+  await loadSavedSheetConfig();
+  let token;
+  try { token = await getAuthToken(false); }
+  catch { throw Object.assign(new Error("Not authorized — sign in to Google Sheets"), { noAuth: true }); }
+  await ensureBuysHeader(token);
+
+  const rows = buildBuyRows(enrichedItems, buyId, formatSheetTimestamp(), { payoutMethod, customerName });
+  await sheetsAppendToTab(rows, _buysTab, token, { valueInputOption: "RAW" });
+}
+
+/**
+ * Attempts to append a buy transaction to Google Sheets, queuing it locally
+ * for automatic retry on auth or transient errors.
+ */
+export async function appendBuyRecordsToSheetsWithRetry(enrichedItems, opts = {}) {
+  try {
+    await appendBuyRecordsToSheets(enrichedItems, opts);
+    return { ok: true, queued: false };
+  } catch (err) {
+    await enqueueFailedBuy(enrichedItems, opts, err?.message || "Sheets buy write failed");
+    if (err?.noAuth) return { ok: false, noAuth: true, queued: true };
+    if (err?.status === 401) return { ok: false, needsReauth: true, queued: true };
+    return { ok: false, queued: true, error: err?.message || "Sheets buy write failed" };
+  }
+}
+
 /* ── Store Credit Ledger ───────────────────────────────────────────── */
 
 /**
@@ -627,10 +946,7 @@ export async function sheetsDeleteRows(rowNums, token) {
 export async function appendCreditEntry({
   customerId = "", type, amount, saleId = "", note = "",
 }) {
-  const dateStr = new Date().toLocaleString("en-US", {
-    year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", hour12: true,
-  });
+  const dateStr = formatSheetTimestamp();
   const row = [
     dateStr,
     String(customerId || ""),
@@ -644,6 +960,22 @@ export async function appendCreditEntry({
   catch { throw Object.assign(new Error("Not authorized — sign in to Google Sheets"), { noAuth: true }); }
   await ensureCreditHeader(token);
   await sheetsAppendToTab([row], _creditTab, token, { valueInputOption: "RAW" });
+}
+
+/**
+ * Attempts to append a store-credit ledger entry, queuing it locally for
+ * automatic retry on auth or transient Sheets errors.
+ */
+export async function appendCreditEntryWithRetry(entry) {
+  try {
+    await appendCreditEntry(entry);
+    return { ok: true, queued: false };
+  } catch (err) {
+    await enqueueFailedCreditEntry(entry, err?.message || "Sheets credit write failed");
+    if (err?.noAuth) return { ok: false, noAuth: true, queued: true };
+    if (err?.status === 401) return { ok: false, needsReauth: true, queued: true };
+    return { ok: false, queued: true, error: err?.message || "Sheets credit write failed" };
+  }
 }
 
 const _CREDIT_TYPES = new Set(["Issue", "Redeem", "Adjust"]);
@@ -756,6 +1088,7 @@ export async function readCustomers() {
   rows.forEach((r, i) => {
     const id = String(r[0] || "").trim();
     if (!id) return;
+    const rawDis = String(r[6] || "").trim().toLowerCase();
     customers.push({
       id,
       name:     String(r[1] || ""),
@@ -763,7 +1096,7 @@ export async function readCustomers() {
       email:    String(r[3] || ""),
       notes:    String(r[4] || ""),
       created:  String(r[5] || ""),
-      disabled: !!String(r[6] || "").trim(),
+      disabled: Boolean(rawDis && !["0", "false", "no"].includes(rawDis)),
     });
     rowMap.set(id, i + 2); // +1 for header row, +1 for 1-based index
   });
@@ -918,55 +1251,38 @@ async function ensureShopifySyncHeader(token) {
  * shopifyOrderId (col 3) may be absent in older rows — will be empty string.
  */
 export async function readShopifySyncedIds(token) {
-  try {
-    await ensureShopifySyncHeader(token);
-    const rows = await sheetsReadTab(SHOPIFY_SYNC_TAB, token, { allowMissing: true });
-    const map = new Map();
-    for (const row of rows) {
-      const saleId = String(row[0] ?? "").trim();
-      if (saleId && saleId !== "Sale ID") {
-        map.set(saleId, {
-          shopifyOrderNum: String(row[1] ?? "").trim(),
-          syncedAt:        String(row[2] ?? "").trim(),
-          shopifyOrderId:  String(row[3] ?? "").trim(),
-        });
-      }
+  await ensureShopifySyncHeader(token);
+  const rows = await sheetsReadTab(SHOPIFY_SYNC_TAB, token, { allowMissing: true });
+  const map = new Map();
+  for (const row of rows) {
+    const saleId = String(row[0] ?? "").trim();
+    if (saleId && saleId !== "Sale ID") {
+      map.set(saleId, {
+        shopifyOrderNum: String(row[1] ?? "").trim(),
+        syncedAt:        String(row[2] ?? "").trim(),
+        shopifyOrderId:  String(row[3] ?? "").trim(),
+      });
     }
-    return map;
-  } catch (err) {
-    console.warn("[Shopify Sync tab] readShopifySyncedIds error:", err.message);
-    return new Map();
   }
+  return map;
 }
 
 /**
  * Append one record to the "Shopify Sync" tab after a successful Shopify
  * order creation.
  *
- * @param {string} saleId          - The POS sale ID
- * @param {string|number} orderNum - Shopify order number (e.g. 1023)
- * @param {string} token           - Google OAuth access token
- */
-/**
  * @param {string}        saleId         - TCGplayer order # / POS sale ID
  * @param {string|number} orderNum       - Shopify display order number (e.g. 1023)
  * @param {string}        token
  * @param {string|number} [shopifyOrderId] - Shopify numeric order ID (for future deletes)
  */
 export async function appendShopifySyncEntry(saleId, orderNum, token, shopifyOrderId = "") {
-  try {
-    await ensureShopifySyncHeader(token);
-    const syncedAt = new Date().toLocaleString("en-US", {
-      year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", hour12: true,
-    });
-    await sheetsAppendToTab(
-      [[String(saleId), String(orderNum), syncedAt, String(shopifyOrderId)]],
-      SHOPIFY_SYNC_TAB, token
-    );
-  } catch (err) {
-    console.warn("[Shopify Sync tab] appendShopifySyncEntry error:", err.message);
-  }
+  await ensureShopifySyncHeader(token);
+  const syncedAt = formatSheetTimestamp();
+  await sheetsAppendToTab(
+    [[String(saleId), String(orderNum), syncedAt, String(shopifyOrderId)]],
+    SHOPIFY_SYNC_TAB, token
+  );
 }
 
 /**

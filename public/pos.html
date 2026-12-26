@@ -15,350 +15,1222 @@
 </head>
 <body>
 
-<!-- ── Top Bar ──────────────────────────────────────────────────── -->
-<header>
-  <div class="brand">
-    <img class="brand-logo" src="icons/logo.svg" alt="" width="30" height="30" aria-hidden="true" />
-    <span>Magickal POS</span>
-    <span class="brand-tag">Terminal</span>
-  </div>
-  <div class="header-right">
-    <button id="price-check-btn" class="pill" title="Quick Price Check across all conditions without affecting cart (Alt+P)">
-      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="2" x2="12" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
-      <span>Price Check</span>
-    </button>
-    <button id="toggle-scanner-btn" class="pill" title="Toggle webcam scanner sidebar (Alt+S)" aria-expanded="false" aria-controls="scanner-sidebar">
-      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
-      <span id="toggle-scanner-text">Scanner</span>
-    </button>
-    <button id="orders-pill" class="pill" title="View unshipped online TCGplayer orders (Alt+O)">
-      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>
-      <span id="orders-pill-text">Online Orders</span>
-    </button>
-    <button id="customers-pill" class="pill" title="Manage customer profiles and store credit (Alt+U)">
-      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-      <span>Customers</span>
-    </button>
-    <div id="tools-menu-wrap" class="tools-menu-wrap">
-      <button type="button" id="tools-menu-btn" class="pill" aria-haspopup="menu" aria-expanded="false" aria-controls="tools-menu-popover">
-        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-        <span>Tools</span>
-        <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+<div id="app-shell" class="app-shell" data-mode="sell">
+
+  <!-- ── Left Navigation Rail ──────────────────────────────────── -->
+  <nav id="app-nav-rail" class="app-nav-rail" aria-label="Workspace navigation">
+    <div class="nav-brand" title="Magickal POS">
+      <img class="brand-logo" src="icons/logo.svg" alt="" width="28" height="28" aria-hidden="true" />
+      <span class="nav-brand-text">Magickal</span>
+    </div>
+
+    <div class="nav-group">
+      <button type="button" id="nav-register-btn" class="nav-item active" data-nav-view="register" aria-current="page" title="Register — Sell &amp; Buy cards">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+        <span class="nav-label">Register</span>
       </button>
-      <div id="tools-menu-popover" class="tools-menu-popover" role="menu" aria-label="Store tools">
-        <div class="tools-menu-row">
-          <button type="button" id="reprice-btn" class="tools-menu-item" role="menuitem" title="Preview and apply automated inventory repricing rules (Alt+R)">
-            <span class="tools-menu-item-label">
-              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/></svg>
-              <span>Reprice Inventory</span>
-            </span>
-            <kbd class="help-kbd">Alt+R</kbd>
-          </button>
-          <button type="button" class="tool-help-btn tool-help-btn--sm" data-tool-help="reprice" title="About Inventory Repricing" aria-label="Help: Inventory Repricing" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          </button>
-        </div>
-        <div class="tools-menu-row">
-          <button type="button" id="displays-btn" class="tools-menu-item" role="menuitem" title="Card Displays — sorted most expensive to least expensive (Alt+D)">
-            <span class="tools-menu-item-label">
-              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
-              <span>Card Displays</span>
-            </span>
-            <kbd class="help-kbd">Alt+D</kbd>
-          </button>
-          <button type="button" class="tool-help-btn tool-help-btn--sm" data-tool-help="displays" title="About Card Displays" aria-label="Help: Card Displays" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          </button>
-        </div>
-        <div class="tools-menu-row">
-          <button type="button" id="history-btn" class="tools-menu-item" role="menuitem" title="Search past sales (Alt+H)">
-            <span class="tools-menu-item-label">
-              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>
-              <span>Sales History</span>
-            </span>
-            <kbd class="help-kbd">Alt+H</kbd>
-          </button>
-          <button type="button" class="tool-help-btn tool-help-btn--sm" data-tool-help="history" title="About Sales History" aria-label="Help: Sales History" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          </button>
-        </div>
-        <div class="tools-menu-row">
-          <button type="button" id="prune-btn" class="tools-menu-item" role="menuitem" title="Find and remove low-value cards from inventory (Alt+N)">
-            <span class="tools-menu-item-label">
-              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-              <span>Prune Inventory</span>
-            </span>
-            <kbd class="help-kbd">Alt+N</kbd>
-          </button>
-          <button type="button" class="tool-help-btn tool-help-btn--sm" data-tool-help="prune" title="About Prune Inventory" aria-label="Help: Prune Inventory" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          </button>
-        </div>
-      </div>
-    </div>
-    <span class="header-divider" aria-hidden="true"></span>
-    <button id="help-btn" class="btn-settings" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
-      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-    </button>
-    <button id="settings-btn" class="btn-settings" title="Settings (Alt+,)" aria-label="Open settings" aria-expanded="false" aria-controls="settings-pane">
-      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-    </button>
-  </div>
-</header>
 
-<!-- ── Main Split ───────────────────────────────────────────────── -->
-<main id="main-layout" class="scanner-collapsed">
+      <button type="button" id="orders-pill" class="nav-item" data-nav-view="orders" title="Unshipped Online Orders (Alt+O)">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>
+        <span id="orders-pill-text" class="nav-label">Orders</span>
+        <span id="orders-pill-badge" class="nav-badge" hidden>0</span>
+      </button>
 
-  <!-- Left: Collapsible Webcam Scanner -->
-  <section id="scanner-sidebar" class="scanner-col" aria-label="Webcam scanner" aria-hidden="true" inert>
-    <div class="section-title">
-      <div class="tool-title-group">
-        <span>Webcam Scanner</span>
-        <button type="button" class="tool-help-btn" data-tool-help="scanner" title="About Webcam Scanner" aria-label="Help: Webcam Scanner" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-        </button>
-      </div>
-      <div class="scanner-header-actions">
-        <span id="cam-status" class="cam-status-pill">Standby</span>
-        <button type="button" id="collapse-scanner-btn" class="btn-collapse-sidebar" title="Collapse scanner sidebar (Alt+S)" aria-label="Collapse scanner sidebar">‹</button>
-      </div>
+      <button type="button" id="customers-pill" class="nav-item" data-nav-view="customers" title="Customers &amp; Store Credit (Alt+U)">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span class="nav-label">Customers</span>
+      </button>
+
+      <button type="button" id="history-btn" class="nav-item" data-nav-view="history" title="Transaction History (Alt+H)">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>
+        <span class="nav-label">History</span>
+      </button>
+
+      <button type="button" id="nav-inventory-btn" class="nav-item" data-nav-view="inventory" title="Inventory Hub — Reprice, Displays, Prune (Alt+R / D / N)">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+        <span class="nav-label">Inventory</span>
+      </button>
     </div>
 
-    <div class="scanner-game-row">
-      <span class="scanner-game-label">Scan Game</span>
-      <div class="pl-quick-tabs" id="scanner-pl-tabs" role="tablist" aria-label="Scanner game selector">
-        <button type="button" class="pl-quick-tab active" data-scan-plid="1" title="Scan Magic: The Gathering cards">MTG</button>
-        <button type="button" class="pl-quick-tab" data-scan-plid="3" title="Scan Pokémon cards">PKM</button>
-        <button type="button" class="pl-quick-tab" data-scan-plid="4" title="Scan One Piece cards">ONE</button>
-      </div>
+    <div class="nav-group nav-group--bottom">
+      <button type="button" id="sheets-queue-pill" class="nav-item nav-item--warn" style="display:none" title="Google Sheets sync status / pending queue">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        <span id="sheets-queue-pill-text" class="nav-label">Sheets Offline</span>
+      </button>
+
+      <button type="button" id="help-btn" class="nav-item" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        <span class="nav-label">Shortcuts</span>
+      </button>
+
+      <button type="button" id="settings-btn" class="nav-item" data-nav-view="settings" title="Settings (Alt+,)" aria-label="Open settings" aria-expanded="false" aria-controls="settings-pane">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span class="nav-label">Settings</span>
+      </button>
     </div>
+  </nav>
 
-    <div id="scanner-unsupported-banner" class="scanner-unsupported">
-      Camera scanning is not supported for this product line. Use Manual Add to search and ring up cards.
-    </div>
+  <!-- ── Workspace Stage ───────────────────────────────────────── -->
+  <div class="app-stage">
 
-    <div class="camera-stage" id="camera-stage">
-      <video id="webcam" autoplay playsinline muted></video>
-      <div id="cam-placeholder" class="camera-placeholder">
-        <div class="camera-placeholder-icon" aria-hidden="true">
-          <svg class="ui-icon ui-icon--lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
-        </div>
-        <div><strong>USB Webcam Standby</strong></div>
-        <div>Click <strong>Enable Camera</strong> or press <strong>Space</strong> to queue a frame.</div>
-      </div>
-      <div class="card-reticle" id="card-reticle" style="display:none;">
-        <div class="reticle-corner tl"></div>
-        <div class="reticle-corner tr"></div>
-        <div class="reticle-corner bl"></div>
-        <div class="reticle-corner br"></div>
-        <div class="reticle-cross"></div>
-        <div class="reticle-label">Align card here</div>
-      </div>
-    </div>
-
-    <div class="camera-actions">
-      <button id="toggle-cam-btn">Enable Camera</button>
-      <button id="capture-btn" class="btn-primary">Capture Frame (Space)</button>
-    </div>
-
-    <div class="queue-box">
-      <div class="section-title">
-        <span>Card Scan Queue</span>
-        <span id="queue-count">0 / 20</span>
-      </div>
-      <div id="queue-thumbs" class="queue-thumbs"></div>
-      <div style="display:flex;gap:8px;">
-        <button id="send-batch-btn" class="btn-primary" style="flex:1;" disabled>
-          Identify Cards
-        </button>
-        <button id="clear-queue-btn" class="btn-sm" disabled>Clear</button>
-      </div>
-    </div>
-
-    <div id="scanner-status" class="status-line">
-      Ready. Press Space or click Capture to queue card frames.
-    </div>
-  </section>
-
-  <!-- Center/Left: Card Search & Results Main Content -->
-  <section id="search-col" class="search-col" aria-label="Card search and results">
-    <div class="search-toolbar">
-      <div class="search-toolbar-left">
-        <div class="section-title"><span>Card Search</span></div>
-        <div class="pl-quick-tabs" id="pl-quick-tabs" role="tablist" aria-label="Quick product line filter">
-          <button type="button" class="pl-quick-tab active" data-plid="0" title="All Products (Alt+0)">All</button>
-          <button type="button" class="pl-quick-tab" data-plid="1" title="Magic: The Gathering (Alt+1)">MTG</button>
-          <button type="button" class="pl-quick-tab" data-plid="3" title="Pokémon (Alt+2)">PKM</button>
-          <button type="button" class="pl-quick-tab" data-plid="4" title="One Piece Card Game (Alt+3)">ONE</button>
-          <button type="button" class="pl-quick-tab" data-plid="89" title="Riftbound (Alt+4)">RFT</button>
-        </div>
-      </div>
-      <button type="button" id="inventory-status" class="inventory-status-btn" title="Click to reload live TCGplayer inventory">Inventory loading…</button>
-    </div>
-
-    <!-- Manual Add Bar -->
-    <div class="manual-bar">
-      <form id="manual-add-form" class="manual-form-grid">
-        <div class="field" id="manual-name-wrap">
-          <label for="manual-name">Card Name</label>
-          <input id="manual-name" type="text" placeholder="Card name or query (/ to focus)" />
-        </div>
-        <div class="field" id="manual-set-wrap">
-          <label for="manual-set">Set Code</label>
-          <input id="manual-set" type="text" placeholder="e.g. LTR" maxlength="24" />
-        </div>
-        <div class="field" id="manual-num-wrap">
-          <label for="manual-num">Card #</label>
-          <input id="manual-num" type="text" placeholder="0046" />
-        </div>
-        <div id="manual-foil-wrap" class="field">
-          <label for="manual-foil">Printing</label>
-          <select id="manual-foil">
-            <option value="">Any</option>
-          </select>
-        </div>
-        <div id="manual-cond-wrap" class="field">
-          <label for="manual-cond">Condition</label>
-          <select id="manual-cond">
-            <option value="">Any</option>
-          </select>
-        </div>
-        <div class="field field-toggle">
-          <label for="btn-instock-toggle" style="font-size:11px;color:var(--muted)">In Stock Only</label>
-          <button type="button" id="btn-instock-toggle" class="btn-token active" aria-pressed="true" title="Toggle to show only in-stock cards (Alt+I)">In Stock</button>
-        </div>
-        <button type="submit" class="btn-primary">Search</button>
-      </form>
-
-      <div class="manual-meta-row">
-        <div id="chip-container" class="chips"></div>
-        <div id="manual-status" class="status-line">Enter Card Name or Set+# and press Enter.</div>
-      </div>
-    </div>
-
-    <div class="search-results-stage">
-      <div id="manual-results-tray" class="manual-results-tray">
-        <div class="tray-header">
-          <span id="tray-title">Multiple matches — click to add</span>
-          <span class="tray-hint">Click any card to add · Esc hides</span>
-          <select id="tray-sort" title="Sort results">
-            <option value="stock">In Stock ↑</option>
-            <option value="price-asc">Price ↑</option>
-            <option value="price-desc">Price ↓</option>
-            <option value="name">Name A→Z</option>
-            <option value="set">Set / #</option>
-          </select>
-          <button type="button" id="close-tray-btn" class="btn-sm" title="Clear search fields and hide results">Clear</button>
-        </div>
-        <div id="manual-results-grid" class="results-grid"></div>
-        <div id="tray-footer" class="tray-footer" style="display:none">
-          <button type="button" id="tray-load-more-btn" class="btn-sm tray-load-more-btn">Load more results</button>
-        </div>
-      </div>
-
-      <div id="search-empty-state" class="search-empty-state">
-        <div class="search-empty-icon" aria-hidden="true">
-          <svg class="ui-icon ui-icon--lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-        </div>
-        <div class="search-empty-title">Search inventory &amp; catalog</div>
-        <div class="search-empty-sub">Enter a card name, collector number, or set code above. Matching cards appear here — click any result to add it to the cart on the right.</div>
-        <div class="cart-empty-hints">
-          <span><kbd>/</kbd> Search</span>
-          <span><kbd>Alt+I</kbd> In Stock</span>
-          <span><kbd>Alt+0–4</kbd> Game</span>
-          <span><kbd>Esc</kbd> Hide Results</span>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <div id="drawer-resize-handle" class="drawer-resize-handle"
-       title="Drag to resize cart sidebar · double-click to reset"
-       role="separator" aria-orientation="vertical" aria-label="Cart sidebar resize handle"></div>
-
-  <!-- Right: Active Checkout Cart Sidebar -->
-  <aside id="cart-col" class="cart-col cart-empty" aria-label="Active checkout cart">
-    <div class="cart-toolbar">
-      <div class="section-title section-title--with-help">
-        <span>Active Checkout Cart</span>
-        <button type="button" class="tool-help-btn" data-tool-help="checkout-cart" title="About Checkout Cart &amp; Card Search" aria-label="Help: Checkout Cart &amp; Card Search" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-        </button>
-      </div>
-      <span id="cart-count-badge" class="cart-count-badge" style="display:none">0 items</span>
-    </div>
-
-    <div id="held-carts-bar" class="held-carts-bar" style="display:none" aria-label="Held carts"></div>
-
-    <div id="cart-col-headers" class="cart-col-headers" style="display:none" aria-hidden="true">
-      <span></span>
-      <span>Card</span>
-      <span>Condition</span>
-      <span>Printing</span>
-      <span style="text-align:center">Qty</span>
-      <span style="text-align:right">Unit</span>
-      <span style="text-align:right">Total</span>
-      <span></span>
-    </div>
-
-    <div id="cart-list" class="cart-list"></div>
-
-    <div class="cart-footer">
-      <div class="footer-inputs">
-        <div id="sc-customer-line" class="sc-customer-line" style="display:none">
-          <span id="sc-pill-name"    class="sc-pill-name"></span>
-          <span id="sc-pill-balance" class="sc-pill-balance"></span>
-        </div>
-        <div class="toolbar-field">
-          <label for="credit-input">Store Credit</label>
-          <div class="credit-input-wrap">
-            <span class="input-prefix" aria-hidden="true">$</span>
-            <input id="credit-input" type="text" inputmode="decimal" value="0.00" title="Store credit applied to sale (Alt+K)" />
+    <!-- ══ VIEW 1: REGISTER (Default Active View) ════════════════ -->
+    <section id="view-register" class="workspace-view active" data-mode="sell" aria-label="Register workspace">
+      <header class="register-header">
+        <div class="register-header-left">
+          <div class="mode-toggle-bar mode-toggle-bar--global" role="tablist" aria-label="Transaction mode">
+            <button type="button" id="sell-mode-btn" class="mode-toggle-btn mode-toggle-btn--active"
+                    role="tab" aria-selected="true" aria-controls="cart-col-sell-content"
+                    title="Sell mode — add cards to cart for sale (Alt+B)">
+              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/>
+                <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/>
+              </svg>
+              <span>Sell</span>
+              <span id="sell-tab-count" class="mode-tab-count" style="display:none">0</span>
+            </button>
+            <button type="button" id="buy-mode-btn" class="mode-toggle-btn"
+                    role="tab" aria-selected="false" aria-controls="cart-col-buy-content"
+                    title="Buy mode — buy cards from customers and add to inventory (Alt+B)">
+              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/>
+                <line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+              <span>Buy</span>
+              <span id="buy-tab-count" class="mode-tab-count" style="display:none">0</span>
+            </button>
           </div>
-          <button type="button" id="store-credit-btn" class="btn-sm" title="Look up customer store credit balance">Look Up</button>
+          <button type="button" id="inventory-status" class="inventory-status-btn" title="Click to reload live TCGplayer inventory">Inventory loading…</button>
         </div>
-      </div>
-      <!-- Tax rate is set in Settings (⚙); hidden input keeps JS references working -->
-      <input id="tax-input" type="hidden" value="7" />
-      <div class="totals">
-        <div class="total-item">
-          <label>Items</label>
-          <div id="total-items" class="val">0</div>
-        </div>
-        <div class="total-item">
-          <label>Subtotal</label>
-          <div id="total-subtotal" class="val">$0.00</div>
-        </div>
-        <div class="total-item">
-          <label>Credit</label>
-          <div id="total-credit" class="val">-$0.00</div>
-        </div>
-        <div class="total-item">
-          <label>Tax</label>
-          <div id="total-tax" class="val">$0.00</div>
-        </div>
-        <div class="total-item grand">
-          <label>Checkout Total</label>
-          <div id="total-grand" class="val">$0.00</div>
-        </div>
-      </div>
-      <div class="cart-footer-actions">
-        <div class="cart-footer-secondary">
-          <button id="hold-cart-btn" class="btn-sm" style="display:none" title="Park this cart and serve the next customer">
-            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
-            <span>Hold Cart</span>
-          </button>
-          <button id="clear-cart-btn" class="btn-sm btn-danger" style="display:none" title="Clear all items from cart (Alt+Backspace)">Clear Cart</button>
-        </div>
-        <button id="checkout-btn" class="btn-success checkout-cta" title="Complete Sale &amp; Deduct Inventory (Ctrl+Enter)" disabled>
-          Complete Sale &amp; Deduct Inventory
-        </button>
-      </div>
-    </div>
-  </aside>
-</main>
 
-<!-- ── Verify Flagged Card Modal ─────────────────────────────────── -->
+        <div class="register-header-right">
+          <button type="button" id="price-check-btn" class="pill" title="Quick Price Check across all conditions without affecting cart (Alt+P)">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="2" x2="12" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            <span>Price Check</span>
+          </button>
+          <button type="button" id="toggle-scanner-btn" class="pill" title="Toggle webcam scanner sidebar (Alt+S)" aria-expanded="false" aria-controls="scanner-sidebar">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+            <span id="toggle-scanner-text">Scanner</span>
+          </button>
+        </div>
+      </header>
+
+      <main id="main-layout" class="scanner-collapsed" data-mode="sell">
+
+        <!-- Left: Collapsible Webcam Scanner -->
+        <section id="scanner-sidebar" class="scanner-col" aria-label="Webcam scanner" aria-hidden="true" inert>
+          <div class="section-title">
+            <div class="tool-title-group">
+              <span>Webcam Scanner</span>
+              <span id="scanner-target-pill" class="target-pill target-pill--sell">→ Sell Cart</span>
+              <button type="button" class="tool-help-btn" data-tool-help="scanner" title="About Webcam Scanner" aria-label="Help: Webcam Scanner" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+                <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              </button>
+            </div>
+            <div class="scanner-header-actions">
+              <span id="cam-status" class="cam-status-pill">Standby</span>
+              <button type="button" id="collapse-scanner-btn" class="btn-collapse-sidebar" title="Collapse scanner sidebar (Alt+S)" aria-label="Collapse scanner sidebar">‹</button>
+            </div>
+          </div>
+
+          <div class="scanner-game-row">
+            <span class="scanner-game-label">Scan Game</span>
+            <div class="pl-quick-tabs" id="scanner-pl-tabs" role="tablist" aria-label="Scanner game selector">
+              <button type="button" class="pl-quick-tab active" data-scan-plid="1" title="Scan Magic: The Gathering cards">MTG</button>
+              <button type="button" class="pl-quick-tab" data-scan-plid="3" title="Scan Pokémon cards">PKM</button>
+              <button type="button" class="pl-quick-tab" data-scan-plid="4" title="Scan One Piece cards">ONE</button>
+            </div>
+          </div>
+
+          <div id="scanner-unsupported-banner" class="scanner-unsupported">
+            Camera scanning is not supported for this product line. Use search to find and add cards.
+          </div>
+
+          <div class="camera-stage" id="camera-stage">
+            <video id="webcam" autoplay playsinline muted></video>
+            <div id="cam-placeholder" class="camera-placeholder">
+              <div class="camera-placeholder-icon" aria-hidden="true">
+                <svg class="ui-icon ui-icon--lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+              </div>
+              <div><strong>USB Webcam Standby</strong></div>
+              <div>Click <strong>Enable Camera</strong> first, then press <strong>Space</strong> to capture a card.</div>
+            </div>
+            <div class="card-reticle" id="card-reticle" style="display:none;">
+              <div class="reticle-corner tl"></div>
+              <div class="reticle-corner tr"></div>
+              <div class="reticle-corner bl"></div>
+              <div class="reticle-corner br"></div>
+              <div class="reticle-cross"></div>
+              <div class="reticle-label">Align card here</div>
+            </div>
+          </div>
+
+          <div class="camera-actions">
+            <button id="toggle-cam-btn">Enable Camera</button>
+            <button id="capture-btn" class="btn-primary">Capture Frame (Space)</button>
+          </div>
+
+          <div class="queue-box">
+            <div class="section-title">
+              <span>Card Scan Queue</span>
+              <span id="queue-count">0 / 20</span>
+            </div>
+            <div id="queue-thumbs" class="queue-thumbs"></div>
+            <div style="display:flex;gap:8px;">
+              <button id="send-batch-btn" class="btn-primary" style="flex:1;" disabled>
+                Identify Cards
+              </button>
+              <button type="button" id="cancel-scan-btn" class="btn-sm btn-danger" hidden>Cancel</button>
+              <button id="clear-queue-btn" class="btn-sm" disabled>Clear</button>
+            </div>
+          </div>
+
+          <div id="scanner-status" class="status-line">
+            Ready. Enable the camera, then press Space or click Capture Frame.
+          </div>
+        </section>
+
+        <!-- Center: Card Search & Results -->
+        <section id="search-col" class="search-col" aria-label="Card search and results">
+          <div class="search-toolbar">
+            <div class="search-toolbar-left">
+              <div class="section-title"><span>Card Search</span></div>
+              <div class="pl-quick-tabs" id="pl-quick-tabs" role="tablist" aria-label="Quick product line filter">
+                <button type="button" class="pl-quick-tab active" data-plid="0" title="All Products (Alt+0)">All</button>
+                <button type="button" class="pl-quick-tab" data-plid="1" title="Magic: The Gathering (Alt+1)">MTG</button>
+                <button type="button" class="pl-quick-tab" data-plid="3" title="Pokémon (Alt+2)">PKM</button>
+                <button type="button" class="pl-quick-tab" data-plid="4" title="One Piece Card Game (Alt+3)">ONE</button>
+                <button type="button" class="pl-quick-tab" data-plid="89" title="Riftbound (Alt+4)">RFT</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="buy-mode-banner" class="buy-mode-banner" hidden>
+            <span><strong>BUY MODE</strong> — Clicking cards adds to the Customer Buy List (adds to inventory).</span>
+            <button type="button" id="buy-mode-exit-btn" class="btn-sm">Return to Sell Mode</button>
+          </div>
+
+          <!-- Two-row Search Bar -->
+          <div class="manual-bar">
+            <form id="manual-add-form" class="manual-form-rows">
+              <div class="manual-form-row manual-form-row--primary">
+                <div class="field" id="manual-name-wrap">
+                  <label for="manual-name">Card Name</label>
+                  <input id="manual-name" type="text" placeholder="Card name or query (/ to focus)" />
+                </div>
+                <div class="field" id="manual-set-wrap">
+                  <label for="manual-set">Set Code</label>
+                  <input id="manual-set" type="text" placeholder="e.g. LTR" maxlength="24" />
+                </div>
+                <div class="field" id="manual-num-wrap">
+                  <label for="manual-num">Card #</label>
+                  <input id="manual-num" type="text" placeholder="0046" />
+                </div>
+                <button type="submit" class="btn-primary manual-submit-btn">Search</button>
+                <button type="button" id="manual-clear-btn" class="btn-sm manual-clear-btn" title="Clear search fields">Clear</button>
+              </div>
+
+              <div class="manual-form-row manual-form-row--filters">
+                <span id="manual-filter-mode-hint" class="manual-filter-hint">Filter inventory:</span>
+                <div class="field-toggle-inline">
+                  <label for="btn-instock-toggle" style="font-size:11px;color:var(--muted);white-space:nowrap">In Stock Only</label>
+                  <button type="button" id="btn-instock-toggle" class="btn-token btn-token--sm active" aria-pressed="true" title="Toggle to show only in-stock cards (Alt+I)">In Stock</button>
+                </div>
+                <div id="manual-cond-wrap" class="field-inline">
+                  <label for="manual-cond">Cond</label>
+                  <select id="manual-cond">
+                    <option value="">Any</option>
+                  </select>
+                </div>
+                <div id="manual-foil-wrap" class="field-inline">
+                  <label for="manual-foil">Print</label>
+                  <select id="manual-foil">
+                    <option value="">Any</option>
+                  </select>
+                </div>
+              </div>
+            </form>
+
+            <div class="manual-meta-row">
+              <div id="chip-container" class="chips" hidden></div>
+              <div id="manual-status" class="status-line">Enter Card Name or Set+# and press Enter.</div>
+            </div>
+          </div>
+
+          <div class="search-results-stage">
+            <div id="manual-results-tray" class="manual-results-tray">
+              <div class="tray-header">
+                <span id="tray-title">Matching cards — click to add</span>
+                <span class="tray-hint">Click any card to add · Esc hides</span>
+                <select id="tray-sort" title="Sort results">
+                  <option value="stock">In Stock ↑</option>
+                  <option value="price-asc">Price ↑</option>
+                  <option value="price-desc">Price ↓</option>
+                  <option value="name">Name A→Z</option>
+                  <option value="set">Set / #</option>
+                </select>
+                <button type="button" id="close-tray-btn" class="btn-sm" title="Clear search fields and hide results">Clear</button>
+              </div>
+              <div id="manual-results-grid" class="results-grid"></div>
+              <div id="tray-footer" class="tray-footer" style="display:none">
+                <button type="button" id="tray-load-more-btn" class="btn-sm tray-load-more-btn">Load more results</button>
+              </div>
+            </div>
+
+            <div id="search-empty-state" class="search-empty-state">
+              <div class="search-empty-icon" aria-hidden="true">
+                <svg class="ui-icon ui-icon--lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              </div>
+              <div class="search-empty-title">Search inventory &amp; catalog</div>
+              <div class="search-empty-sub">Enter a card name, collector number, or set code above. Matching cards appear here — click any result to add it to the cart on the right.</div>
+              <div class="cart-empty-hints">
+                <span><kbd>/</kbd> Search</span>
+                <span><kbd>Alt+I</kbd> In Stock</span>
+                <span><kbd>Alt+B</kbd> Sell/Buy</span>
+                <span><kbd>Alt+0–4</kbd> Game</span>
+                <span><kbd>Esc</kbd> Clear/Hide</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div id="drawer-resize-handle" class="drawer-resize-handle"
+             title="Drag to resize cart sidebar · double-click to reset"
+             role="separator" aria-orientation="vertical" aria-label="Cart sidebar resize handle"></div>
+
+        <!-- Right: Active Sell Cart / Buy List Sidebar -->
+        <aside id="cart-col" class="cart-col cart-empty" aria-label="Active checkout cart">
+          <div class="cart-toolbar">
+            <div class="section-title section-title--with-help">
+              <span id="cart-col-title">Active Checkout Cart</span>
+              <button type="button" class="tool-help-btn" data-tool-help="checkout-cart" title="About Checkout Cart &amp; Card Search" aria-label="Help: Checkout Cart &amp; Card Search" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+                <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              </button>
+            </div>
+            <span id="cart-count-badge" class="cart-count-badge" style="display:none">0 items</span>
+          </div>
+
+          <!-- Sell mode content -->
+          <div id="cart-col-sell-content" class="mode-panel mode-panel--active" role="tabpanel" aria-labelledby="sell-mode-btn">
+            <div id="held-carts-bar" class="held-carts-bar" style="display:none" aria-label="Held carts"></div>
+            <div id="cart-list" class="cart-list"></div>
+
+            <div class="cart-footer">
+              <div class="footer-inputs">
+                <div id="sc-customer-line" class="sc-customer-line" style="display:none">
+                  <span id="sc-pill-name"    class="sc-pill-name"></span>
+                  <span id="sc-pill-balance" class="sc-pill-balance"></span>
+                  <button type="button" id="sc-pill-clear" class="sc-pill-clear" title="Unlink customer and clear credit" aria-label="Unlink customer">×</button>
+                </div>
+                <div class="toolbar-field">
+                  <label for="credit-input">Store Credit</label>
+                  <div class="credit-input-wrap">
+                    <span class="input-prefix" aria-hidden="true">$</span>
+                    <input id="credit-input" type="text" inputmode="decimal" value="0.00" title="Store credit applied to sale (Alt+K)" />
+                  </div>
+                  <button type="button" id="store-credit-btn" class="btn-sm" title="Pick customer and apply store credit">Look Up</button>
+                </div>
+                <div id="sc-unlinked-warn" class="sc-unlinked-warn" style="display:none">
+                  No customer linked — credit won't be deducted from a ledger balance.
+                </div>
+              </div>
+              <!-- Tax rate is set in Settings; hidden input keeps JS references working -->
+              <input id="tax-input" type="hidden" value="7" />
+              <div class="totals">
+                <div class="total-item">
+                  <label>Items</label>
+                  <div id="total-items" class="val">0</div>
+                </div>
+                <div class="total-item">
+                  <label>Subtotal</label>
+                  <div id="total-subtotal" class="val">$0.00</div>
+                </div>
+                <div class="total-item">
+                  <label>Credit</label>
+                  <div id="total-credit" class="val">-$0.00</div>
+                </div>
+                <div class="total-item">
+                  <label>Tax</label>
+                  <div id="total-tax" class="val">$0.00</div>
+                </div>
+                <div class="total-item grand">
+                  <label>Checkout Total</label>
+                  <div id="total-grand" class="val">$0.00</div>
+                </div>
+              </div>
+              <div class="cart-footer-actions">
+                <div class="cart-footer-secondary">
+                  <button id="hold-cart-btn" class="btn-sm" style="display:none" title="Park this cart and serve the next customer">
+                    <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                    <span>Hold Cart</span>
+                  </button>
+                  <button id="clear-cart-btn" class="btn-sm btn-danger" style="display:none" title="Clear all items from cart (Alt+Backspace)">Clear Cart</button>
+                </div>
+                <button id="checkout-btn" class="btn-success checkout-cta" title="Complete Sale &amp; Deduct Inventory (Ctrl+Enter)" disabled>
+                  Complete Sale &amp; Deduct Inventory
+                </button>
+              </div>
+            </div>
+          </div><!-- /cart-col-sell-content -->
+
+          <!-- Buy mode content -->
+          <div id="cart-col-buy-content" class="mode-panel" role="tabpanel" aria-labelledby="buy-mode-btn" aria-hidden="true">
+            <div id="held-buys-bar" class="held-carts-bar" style="display:none" aria-label="Held buy lists"></div>
+            <div id="buy-list" class="cart-list buy-list"></div>
+
+            <div class="cart-footer">
+              <div class="footer-inputs buy-payout-box">
+                <div class="buy-payout-row">
+                  <span class="buy-payout-label">Payout</span>
+                  <div class="buy-payout-toggle" role="radiogroup" aria-label="Buy payout method">
+                    <button type="button" id="buy-payout-cash-btn" class="buy-payout-btn active" role="radio" aria-checked="true" data-payout="cash">Cash</button>
+                    <button type="button" id="buy-payout-credit-btn" class="buy-payout-btn" role="radio" aria-checked="false" data-payout="credit">Store Credit</button>
+                  </div>
+                </div>
+                <div id="buy-customer-row" class="buy-customer-row" style="display:none">
+                  <div id="buy-customer-pill" class="sc-customer-line" style="display:none;flex:1;margin-bottom:0">
+                    <span id="buy-customer-name" class="sc-pill-name"></span>
+                    <span id="buy-customer-balance" class="sc-pill-balance"></span>
+                    <button type="button" id="buy-customer-clear-btn" class="sc-pill-clear" title="Clear buy customer" aria-label="Clear buy customer">×</button>
+                  </div>
+                  <button type="button" id="buy-customer-lookup-btn" class="btn-sm">Select Customer</button>
+                </div>
+                <div id="buy-customer-required-hint" class="sc-unlinked-warn" style="display:none">
+                  Select a customer to issue Store Credit payout.
+                </div>
+              </div>
+              <div class="totals">
+                <div class="total-item">
+                  <label>Items</label>
+                  <div id="buy-total-items" class="val">0</div>
+                </div>
+                <div class="total-item">
+                  <label>Market Value</label>
+                  <div id="buy-total-market" class="val">$0.00</div>
+                </div>
+                <div class="total-item grand" id="buy-total-cash-item">
+                  <label>Cash Offer</label>
+                  <div id="buy-total-cash" class="val buy-cash-val">$0.00</div>
+                </div>
+                <div class="total-item" id="buy-total-credit-item">
+                  <label>Credit Offer</label>
+                  <div id="buy-total-credit" class="val buy-credit-val">$0.00</div>
+                </div>
+              </div>
+              <div class="cart-footer-actions">
+                <div class="cart-footer-secondary">
+                  <button type="button" id="hold-buy-btn" class="btn-sm" style="display:none" title="Park this buy list and serve the next customer">
+                    <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                    <span>Hold Buy</span>
+                  </button>
+                  <button id="clear-buy-btn" class="btn-sm btn-danger" style="display:none"
+                          title="Remove all cards from buy list">Clear Buy List</button>
+                </div>
+                <button id="complete-buy-btn" class="btn-buy checkout-cta" disabled
+                        title="Add all cards to TCGplayer inventory and log the buy (Ctrl+Enter)">
+                  Complete Buy (Cash)
+                </button>
+              </div>
+            </div>
+          </div><!-- /cart-col-buy-content -->
+        </aside>
+      </main>
+    </section><!-- /view-register -->
+
+    <!-- ══ VIEW 2: ONLINE ORDERS WORKSPACE ══════════════════════ -->
+    <section id="orders-modal" class="workspace-view" aria-labelledby="orders-modal-title">
+      <div class="workspace-header">
+        <div class="tool-title-group">
+          <strong id="orders-modal-title">Unshipped Online Orders</strong>
+          <button type="button" class="tool-help-btn" data-tool-help="orders" title="About Online Orders (Conflict Guard)" aria-label="Help: Online Orders (Conflict Guard)" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </button>
+        </div>
+        <button type="button" id="close-orders-btn" class="btn-sm">← Register (Esc)</button>
+      </div>
+      <div class="workspace-body">
+        <div class="orders-toolbar">
+          <button type="button" id="orders-refresh-btn" class="btn-primary btn-sm">Refresh Live Orders</button>
+          <select id="orders-sort-select" aria-label="Sort online order items" style="width:auto">
+            <option value="color">Sort: Color → Card</option>
+            <option value="price_color">Sort: Price ↓ → Color</option>
+            <option value="order">Sort: By Order</option>
+            <option value="pullsheet">Sort: Set → Card</option>
+          </select>
+          <input id="orders-search" type="search" placeholder="Filter by card, set, order #, or buyer…" style="flex:1;min-width:160px;height:30px" />
+          <span id="orders-pulled-count" class="orders-pulled-count"></span>
+          <button type="button" id="orders-reset-pulled-btn" class="btn-sm" hidden>Reset Pulled</button>
+          <button type="button" id="orders-print-btn" class="btn-sm" title="Print pull sheet">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+            <span>Print</span>
+          </button>
+        </div>
+        <div id="orders-modal-status" class="status-line">Checking unshipped Seller Portal orders…</div>
+        <div id="orders-modal-error" class="error-box"></div>
+        <div id="orders-modal-list">
+          <div class="history-empty">No unshipped online order items active.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══ VIEW 3: CUSTOMERS WORKSPACE (Master-Detail) ══════════ -->
+    <section id="customers-modal" class="workspace-view" aria-labelledby="cm-modal-title">
+      <div class="workspace-header">
+        <div class="tool-title-group">
+          <strong id="cm-modal-title">Customers</strong>
+          <button type="button" class="tool-help-btn" data-tool-help="customers" title="About Customers" aria-label="Help: Customers" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </button>
+          <span id="cm-count" class="cm-count-badge" aria-live="polite"></span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <button type="button" id="cm-refresh-btn" class="btn-sm" title="Reload customers and balances from Google Sheets">Refresh</button>
+          <button type="button" id="cm-new-customer-btn" class="btn-primary btn-sm">+ New Customer</button>
+          <button type="button" id="close-customers-modal-btn" class="btn-sm">← Register (Esc)</button>
+        </div>
+      </div>
+      <div class="workspace-body cm-workspace-body">
+        <div id="cm-status" class="cm-status" aria-live="polite"></div>
+
+        <div class="cm-layout">
+          <!-- Left Master List -->
+          <div class="cm-master">
+            <div class="cm-master-toolbar">
+              <input id="cm-search" type="search" class="cm-search-input" placeholder="Search name, phone, email…" autocomplete="off" />
+              <button type="button" id="cm-show-disabled-btn" class="btn-sm" aria-pressed="false">Show Disabled</button>
+            </div>
+            <div id="cm-list" class="cm-list">
+              <div class="cm-empty">Loading…</div>
+            </div>
+          </div>
+
+          <!-- Right Detail Pane -->
+          <div class="cm-detail">
+            <div id="cm-detail-empty" class="history-empty">Select a customer on the left or click <strong>+ New Customer</strong>.</div>
+
+            <!-- New Customer Form -->
+            <div id="cm-new-form-section" class="cm-detail-card" style="display:none">
+              <div class="cm-form-section-header">
+                <strong class="cm-form-section-title">New Customer</strong>
+              </div>
+              <div class="cm-form-grid cm-form-grid--2col">
+                <label for="cm-new-name">Name</label>
+                <input id="cm-new-name" type="text" class="sc-input" autocomplete="off" placeholder="Full name" />
+                <label for="cm-new-phone">Phone</label>
+                <input id="cm-new-phone" type="tel" class="sc-input" autocomplete="off" placeholder="Phone number" />
+                <label for="cm-new-email">Email</label>
+                <input id="cm-new-email" type="email" class="sc-input" autocomplete="off" placeholder="Email address" />
+                <label for="cm-new-notes">Notes</label>
+                <textarea id="cm-new-notes" class="sc-input cm-textarea" rows="2" placeholder="Internal notes"></textarea>
+              </div>
+              <div class="cm-form-actions">
+                <button type="button" id="cm-new-cancel-btn" class="btn-sm">Cancel</button>
+                <button type="button" id="cm-new-save-btn" class="btn-primary btn-sm">Create Customer</button>
+              </div>
+            </div>
+
+            <!-- Selected Customer Detail -->
+            <div id="cm-detail-body" class="cm-detail-body" style="display:none">
+              <div class="cm-detail-card">
+                <div id="cm-profile-view">
+                  <div class="cm-profile-head">
+                    <div>
+                      <div class="cm-profile-title-row">
+                        <h3 id="cm-d-name"></h3>
+                        <span id="cm-d-disabled-badge" class="cm-disabled-badge" hidden>disabled</span>
+                      </div>
+                      <div id="cm-d-meta" class="sc-cv-muted"></div>
+                      <div id="cm-d-notes" class="sc-cv-notes" hidden></div>
+                      <div id="cm-d-id" class="sc-cv-id"></div>
+                    </div>
+                    <div class="cm-balance-box">
+                      <span class="sc-balance-label">Store Credit</span>
+                      <span id="cm-d-balance" class="sc-balance-amount">$0.00</span>
+                    </div>
+                  </div>
+                  <div class="cm-detail-actions">
+                    <button type="button" id="cm-d-apply-btn" class="btn-primary btn-sm">Apply to Active Sale</button>
+                    <button type="button" id="cm-d-edit-btn" class="btn-sm">Edit Profile</button>
+                    <button type="button" id="cm-d-disable-btn" class="btn-sm" style="margin-left:auto">Disable</button>
+                  </div>
+                </div>
+
+                <!-- Inline Edit Profile Form -->
+                <div id="cm-edit-form" style="display:none">
+                  <div class="cm-form-section-header" style="margin-bottom:8px">
+                    <strong class="cm-form-section-title">Edit Customer Profile</strong>
+                  </div>
+                  <div class="cm-form-grid cm-form-grid--2col">
+                    <label for="cm-edit-name">Name</label>
+                    <input id="cm-edit-name" type="text" class="sc-input" autocomplete="off" />
+                    <label for="cm-edit-phone">Phone</label>
+                    <input id="cm-edit-phone" type="tel" class="sc-input" autocomplete="off" />
+                    <label for="cm-edit-email">Email</label>
+                    <input id="cm-edit-email" type="email" class="sc-input" autocomplete="off" />
+                    <label for="cm-edit-notes">Notes</label>
+                    <textarea id="cm-edit-notes" class="sc-input cm-textarea" rows="2"></textarea>
+                  </div>
+                  <div class="cm-form-actions">
+                    <button type="button" id="cm-edit-cancel-btn" class="btn-sm">Cancel</button>
+                    <button type="button" id="cm-edit-save-btn" class="btn-primary btn-sm">Save Changes</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Issue Credit & Manager Adjustment -->
+              <div class="cm-detail-card">
+                <div class="sc-section-label">Issue Credit (Trade-In / Refund)</div>
+                <div class="sc-action-row">
+                  <span class="sc-dollar-sign">$</span>
+                  <input id="cm-issue-amount" type="number" min="0.01" step="0.01" class="sc-num-input" placeholder="0.00" />
+                  <input id="cm-issue-note" type="text" class="sc-input sc-note-input" placeholder="Reason / note (optional)" />
+                  <button type="button" id="cm-issue-btn" class="btn-primary btn-sm">Issue Credit</button>
+                </div>
+
+                <details id="cm-adjust-details" class="sc-adjust-details">
+                  <summary>Manual Balance Adjustment (Manager)</summary>
+                  <div class="sc-action-row sc-action-row--wide">
+                    <span class="sc-dollar-sign">$</span>
+                    <input id="cm-adjust-amount" type="number" min="0.01" step="0.01" class="sc-num-input" placeholder="0.00" />
+                    <input id="cm-adjust-note" type="text" class="sc-input sc-note-input" placeholder="Reason (required)" />
+                    <button type="button" id="cm-adjust-add-btn" class="btn-sm sc-btn-add" title="Add to balance">+ Add</button>
+                    <button type="button" id="cm-adjust-sub-btn" class="btn-sm sc-btn-sub" title="Remove from balance">− Remove</button>
+                  </div>
+                </details>
+              </div>
+
+              <!-- Recent Activity -->
+              <div class="cm-detail-card cm-activity-card">
+                <div class="sc-section-label">Recent Activity</div>
+                <div class="sc-activity-wrap">
+                  <table class="sc-activity-table">
+                    <thead>
+                      <tr>
+                        <th>Date</th><th>Type</th><th style="text-align:right">Amount</th><th>Sale ID</th><th>Note</th>
+                      </tr>
+                    </thead>
+                    <tbody id="cm-activity-body">
+                      <tr><td colspan="5" class="sc-no-activity">No activity yet.</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══ VIEW 4: TRANSACTION HISTORY WORKSPACE ════════════════ -->
+    <section id="history-modal" class="workspace-view" aria-labelledby="history-modal-title">
+      <div class="workspace-header">
+        <div class="tool-title-group">
+          <strong id="history-modal-title">Transaction History</strong>
+          <button type="button" class="tool-help-btn" data-tool-help="history" title="About Transaction History" aria-label="Help: Transaction History" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </button>
+          <span id="history-count" style="font-size:12px;color:var(--muted)"></span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <button id="sheets-status-pill" class="pill checking" style="display:none" title="Google Sheets connection status">
+            <span class="dot-blue" id="sheets-status-dot"></span>
+            <span id="sheets-status-text">Checking…</span>
+          </button>
+          <button type="button" id="close-history-btn" class="btn-sm">← Register (Esc)</button>
+        </div>
+      </div>
+      <div class="workspace-body">
+        <div class="history-search-row">
+          <input id="history-search" type="text" placeholder="Search card, set, #, SKU, condition, customer, or ID…" style="flex:1" />
+          <select id="history-channel-filter" aria-label="Filter by channel" style="width:auto;min-width:130px">
+            <option value="all">All Channels</option>
+            <option value="in-store">In-Store</option>
+            <option value="online">Online</option>
+            <option value="buy">Card Buys</option>
+          </select>
+          <select id="history-date-filter" aria-label="Filter by date range" style="width:auto;min-width:118px">
+            <option value="all">All Dates</option>
+            <option value="today">Today</option>
+            <option value="7d">Last 7 Days</option>
+            <option value="30d">Last 30 Days</option>
+            <option value="month">This Month</option>
+          </select>
+          <button type="button" id="history-refresh-btn" class="btn-sm" title="Reload transactions from Google Sheets">Refresh</button>
+        </div>
+        <div id="history-error" class="error-box"></div>
+        <div id="history-results">
+          <div class="history-empty">Loading transactions…</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══ VIEW 5: INVENTORY HUB (Reprice / Displays / Prune) ═══ -->
+    <section id="view-inventory" class="workspace-view" aria-label="Inventory Hub">
+      <div class="inventory-hub-bar" role="tablist" aria-label="Inventory tools">
+        <div class="inventory-hub-tabs">
+          <button type="button" id="reprice-btn" class="inv-tab active" role="tab" aria-selected="true" aria-controls="reprice-modal" title="Reprice Inventory (Alt+R)">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/></svg>
+            <span>Reprice</span>
+          </button>
+          <button type="button" id="displays-btn" class="inv-tab" role="tab" aria-selected="false" aria-controls="displays-modal" title="Card Displays (Alt+D)">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+            <span>Displays</span>
+          </button>
+          <button type="button" id="prune-btn" class="inv-tab" role="tab" aria-selected="false" aria-controls="prune-modal" title="Prune Inventory (Alt+N)">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+            <span>Prune</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Sub-view A: Reprice Inventory -->
+      <div id="reprice-modal" class="inventory-subview open" role="tabpanel" aria-labelledby="reprice-modal-title">
+        <div class="workspace-header workspace-header--sub">
+          <div class="tool-title-group">
+            <strong id="reprice-modal-title">Inventory Repricing</strong>
+            <button type="button" class="tool-help-btn" data-tool-help="reprice" title="About Inventory Repricing" aria-label="Help: Inventory Repricing" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            </button>
+            <button type="button" id="reprice-edit-settings-btn" class="btn-sm">Edit Rules</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <button type="button" id="reprice-cancel-btn" class="btn-sm btn-danger" hidden>Cancel Preview</button>
+            <button type="button" id="reprice-run-btn" class="btn-primary btn-sm">Run Reprice Preview</button>
+            <button type="button" id="close-reprice-btn" class="btn-sm">← Register (Esc)</button>
+          </div>
+        </div>
+        <div class="workspace-body">
+          <details class="reprice-rules-details">
+            <summary>
+              <span>Active Rules</span>
+              <span id="reprice-summary-line" class="reprice-summary-line"></span>
+            </summary>
+            <div id="reprice-config-summary" class="reprice-cfg-chips" style="margin-top:8px"></div>
+          </details>
+          <div id="reprice-status" class="status-line">Click Run Reprice Preview to evaluate your live TCGplayer inventory.</div>
+          <div id="reprice-error" class="error-box"></div>
+          <div id="reprice-kpis" class="reprice-kpis" style="display:none"></div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-shrink:0">
+            <input id="reprice-filter-input" type="text" placeholder="Filter changes by card name, set, #, game, or SKU…" style="flex:1;min-width:200px" />
+            <div id="reprice-quick-filters" class="displays-min-presets" role="group" aria-label="Filter price changes">
+              <button type="button" class="btn-sm active" data-reprice-filter="all">All</button>
+              <button type="button" class="btn-sm" data-reprice-filter="raises">Raises ↑</button>
+              <button type="button" class="btn-sm" data-reprice-filter="drops">Drops ↓</button>
+              <button type="button" class="btn-sm" data-reprice-filter="spikes">Spikes / Buyouts</button>
+            </div>
+          </div>
+          <div id="reprice-table-wrap" class="reprice-table-wrap">
+            <div class="history-empty">Click <strong>Run Reprice Preview</strong> to fetch live inventory and calculate price changes.</div>
+          </div>
+        </div>
+        <div class="workspace-footer">
+          <button type="button" id="reprice-velocity-btn" disabled title="Fetch 30-day market-wide sales for each in-stock SKU and download an analysis CSV (does not change any prices)">
+            Sales Velocity Analysis
+          </button>
+          <button type="button" id="reprice-download-btn" disabled>Download Repriced CSV</button>
+          <button type="button" id="reprice-apply-btn" class="btn-success" disabled>Apply Price Changes to Live</button>
+        </div>
+      </div>
+
+      <!-- Sub-view B: Card Displays -->
+      <div id="displays-modal" class="inventory-subview" role="tabpanel" aria-labelledby="displays-modal-title">
+        <div class="workspace-header workspace-header--sub">
+          <div class="tool-title-group">
+            <strong id="displays-modal-title">Card Displays</strong>
+            <button type="button" class="tool-help-btn" data-tool-help="displays" title="About Card Displays" aria-label="Help: Card Displays" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            </button>
+            <span id="displays-summary-chip" class="reprice-cfg-chip">0 SKUs</span>
+          </div>
+          <button type="button" id="close-displays-btn" class="btn-sm">← Register (Esc)</button>
+        </div>
+        <div class="workspace-body">
+          <div class="displays-toolbar-top">
+            <div id="displays-pl-tabs" class="displays-pl-tabs" role="tablist" aria-label="Display product lines"></div>
+            <input id="displays-search" type="text" placeholder="Filter by name, set, #, SKU — or type:dragon" style="flex:1;min-width:180px" />
+            <select id="displays-sort" aria-label="Sort price field" style="width:auto">
+              <option value="listed">Listed Price ↓</option>
+              <option value="market">Market Price ↓</option>
+              <option value="popularity">Popularity (EDHREC) ↓</option>
+            </select>
+          </div>
+
+          <div class="displays-toolbar">
+            <div id="displays-min-presets" class="displays-min-presets" role="group" aria-label="Minimum price presets">
+              <button type="button" class="btn-sm active" data-min="0">All</button>
+              <button type="button" class="btn-sm" data-min="5">$5+</button>
+              <button type="button" class="btn-sm" data-min="10">$10+</button>
+              <button type="button" class="btn-sm" data-min="20">$20+</button>
+              <button type="button" class="btn-sm" data-min="50">$50+</button>
+            </div>
+            <label class="displays-min-input-wrap">
+              <span>Min $</span>
+              <input id="displays-min-price" type="number" min="0" step="1" value="0" style="width:68px;text-align:right" />
+            </label>
+            <label class="alerts-check-label">
+              <input id="displays-exclude-sealed" type="checkbox" checked />
+              <span>Exclude sealed</span>
+            </label>
+            <div id="displays-mtg-bar" class="displays-mtg-bar displays-mtg-bar--compact" style="display:none">
+              <div id="displays-color-pills" class="displays-color-pills" role="tablist" aria-label="Magic color filter"></div>
+              <div class="displays-mtg-actions">
+                <select id="displays-color-mode" aria-label="Magic section mode" style="width:auto">
+                  <option value="none">No Sections</option>
+                  <option value="color" selected>Card Color</option>
+                  <option value="identity">Color Identity</option>
+                  <option value="type">Card Type</option>
+                  <option value="set">Set</option>
+                </select>
+                <button type="button" id="displays-sync-colors-btn" class="btn-sm">Sync Colors</button>
+                <label class="alerts-check-label" title="Show only cards on EDHREC's top-played Commander staples list">
+                  <input type="checkbox" id="displays-staples-toggle" />
+                  <span>EDHREC</span>
+                </label>
+                <button type="button" id="displays-sync-staples-btn" class="btn-sm" title="Refresh EDHREC staple list (cached 7 days)">↻</button>
+                <span id="displays-staples-status" style="font-size:11px;color:var(--muted);white-space:nowrap"></span>
+              </div>
+            </div>
+          </div>
+
+          <div id="displays-status" class="status-line">Ordered most expensive to least expensive in live inventory.</div>
+          <div id="displays-error" class="error-box"></div>
+          <div id="displays-content" class="displays-content">
+            <div class="history-empty">Load inventory to inspect card display lists.</div>
+          </div>
+        </div>
+        <div class="workspace-footer">
+          <span class="settings-hint" style="margin-right:auto">Prints top 30/section — export CSV for all.</span>
+          <button type="button" id="displays-print-btn" disabled>Print List</button>
+          <button type="button" id="displays-export-btn" class="btn-primary" disabled>Export CSV</button>
+        </div>
+      </div>
+
+      <!-- Sub-view C: Prune Inventory -->
+      <div id="prune-modal" class="inventory-subview" role="tabpanel" aria-labelledby="prune-modal-title" hidden>
+        <div class="workspace-header workspace-header--sub">
+          <div class="tool-title-group">
+            <strong id="prune-modal-title">Prune Inventory</strong>
+            <button type="button" class="tool-help-btn" data-tool-help="prune" title="About Prune Inventory" aria-label="Help: Prune Inventory" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            </button>
+          </div>
+          <button type="button" id="close-prune-btn" class="btn-sm">← Register (Esc)</button>
+        </div>
+        <div class="workspace-body">
+          <div class="prune-controls-bar">
+            <label class="prune-inline-label">
+              Game
+              <select id="prune-game-select" aria-label="Filter by game" style="width:auto"></select>
+            </label>
+            <label class="prune-inline-label">
+              Market ≤
+              <span class="prune-price-wrap">
+                <span class="prune-dollar">$</span>
+                <input id="prune-threshold-input" type="number" min="0" step="0.01" value="0.25"
+                  style="width:72px;padding-left:18px" aria-label="Market price threshold" />
+              </span>
+            </label>
+            <div id="prune-presets-bar" role="group" aria-label="Quick thresholds" style="display:flex;gap:4px">
+              <button type="button" class="btn-sm" data-prune-preset="0.25">25¢</button>
+              <button type="button" class="btn-sm" data-prune-preset="0.50">50¢</button>
+              <button type="button" class="btn-sm" data-prune-preset="1.00">$1</button>
+              <button type="button" class="btn-sm" data-prune-preset="2.00">$2</button>
+            </div>
+            <input id="prune-search" type="search" placeholder="Filter card, set, SKU…" style="flex:1;min-width:150px;height:31px" />
+            <select id="prune-sort" aria-label="Sort prune list" style="width:auto;height:31px">
+              <option value="market">Sort: Market ↑</option>
+              <option value="color">Sort: Color → Name</option>
+            </select>
+            <label class="alerts-check-label">
+              <input type="checkbox" id="prune-no-price-chk" />
+              <span>Include unpriced</span>
+            </label>
+            <button type="button" id="prune-print-btn" class="btn-sm" title="Print prune list" disabled>
+              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+              <span>Print</span>
+            </button>
+          </div>
+          <p id="prune-summary" style="font-size:12px;color:var(--muted);margin:0"></p>
+          <div id="prune-content"></div>
+        </div>
+        <div class="workspace-footer">
+          <span id="prune-status" style="flex:1;font-size:12px;color:var(--muted)"></span>
+          <button type="button" id="prune-export-btn" class="btn-sm" disabled>Download CSV</button>
+          <button type="button" id="prune-remove-btn" class="btn-danger-solid btn-sm" disabled>
+            Remove 0 SKUs from inventory
+          </button>
+        </div>
+      </div>
+    </section><!-- /view-inventory -->
+
+    <!-- ══ VIEW 6: SETTINGS WORKSPACE ═══════════════════════════ -->
+    <aside id="settings-pane" class="workspace-view settings-workspace" role="complementary" aria-label="Settings" aria-hidden="true">
+      <div class="workspace-header">
+        <div class="tool-title-group">
+          <h2>Settings</h2>
+          <button type="button" class="tool-help-btn" data-tool-help="settings" title="About Settings" aria-label="Help: Settings" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </button>
+          <span id="settings-saved-pill" class="settings-saved-pill" hidden>Saved ✓</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <button type="button" id="settings-return-reprice-btn" class="btn-sm" hidden>← Return to Reprice</button>
+          <button type="button" id="close-settings-btn" class="btn-sm" aria-label="Close settings">← Register (Esc)</button>
+        </div>
+      </div>
+
+      <div class="settings-shell">
+        <nav id="settings-nav" class="settings-nav" role="tablist" aria-label="Settings categories">
+          <button type="button" class="settings-nav-btn active" data-settings-tab="general" role="tab" aria-selected="true">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+            <span>General</span>
+          </button>
+          <button type="button" class="settings-nav-btn" data-settings-tab="inventory" role="tab" aria-selected="false">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>
+            <span>Inventory</span>
+          </button>
+          <button type="button" class="settings-nav-btn" data-settings-tab="repricing" role="tab" aria-selected="false">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/></svg>
+            <span>Repricing</span>
+          </button>
+          <button type="button" class="settings-nav-btn" data-settings-tab="pricing" role="tab" aria-selected="false">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="2" x2="12" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            <span>Foil Multipliers</span>
+          </button>
+          <button type="button" class="settings-nav-btn" data-settings-tab="sheets" role="tab" aria-selected="false">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/></svg>
+            <span>Google Sheets</span>
+          </button>
+          <button type="button" class="settings-nav-btn" data-settings-tab="shopify" role="tab" aria-selected="false">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+            <span>Shopify</span>
+          </button>
+        </nav>
+
+        <div class="settings-body">
+
+          <!-- Panel 1: General -->
+          <section class="settings-section-panel active" data-settings-panel="general">
+            <div class="settings-card">
+              <div class="settings-section-label">Appearance</div>
+              <div class="theme-toggle" role="group" aria-label="Color theme">
+                <button id="theme-dark-btn" aria-pressed="false">
+                  <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+                  <span>Dark</span>
+                </button>
+                <button id="theme-light-btn" class="active" aria-pressed="true">
+                  <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+                  <span>Light</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div class="settings-section-label">Register Defaults</div>
+              <div class="settings-row">
+                <label for="settings-default-pl">Default search filter</label>
+                <select id="settings-default-pl" class="settings-select">
+                  <option value="0">All Products</option>
+                  <option value="1">MTG</option>
+                  <option value="3">Pokémon</option>
+                  <option value="4">One Piece</option>
+                  <option value="89">Riftbound</option>
+                </select>
+              </div>
+              <div class="settings-row">
+                <label for="settings-default-cond">Default condition</label>
+                <select id="settings-default-cond" class="settings-select">
+                  <option value="">Any</option>
+                </select>
+              </div>
+              <div class="settings-row">
+                <label for="settings-default-foil">Default foil type</label>
+                <select id="settings-default-foil" class="settings-select">
+                  <option value="">Any</option>
+                </select>
+              </div>
+              <div class="settings-row">
+                <label for="settings-tax-rate">Tax rate (%)</label>
+                <input id="settings-tax-rate" type="number" min="0" max="20" step="0.1" class="settings-num-input" placeholder="0.0" />
+              </div>
+              <div class="settings-row">
+                <label for="settings-hist-page-size">History page size</label>
+                <input id="settings-hist-page-size" type="number" min="5" max="100" step="5" class="settings-num-input" />
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div class="settings-section-label">Buy / Trade-In Rates</div>
+              <p class="settings-panel-desc">
+                Percentage of TCGplayer Market Price offered when buying cards in Buy Mode. Also see <strong>Repricing → Buy cost %</strong> to keep profit floors aligned.
+              </p>
+              <div class="settings-row">
+                <label for="settings-buy-cash-rate">Cash offer (%)</label>
+                <input id="settings-buy-cash-rate" type="number" min="1" max="100" step="1" class="settings-num-input" placeholder="55" />
+              </div>
+              <div class="settings-row">
+                <label for="settings-buy-credit-rate">Store credit offer (%)</label>
+                <input id="settings-buy-credit-rate" type="number" min="1" max="100" step="1" class="settings-num-input" placeholder="70" />
+              </div>
+            </div>
+          </section>
+
+          <!-- Panel 2: Inventory -->
+          <section class="settings-section-panel" data-settings-panel="inventory">
+            <div class="settings-card">
+              <div class="settings-section-label">TCGplayer Store Inventory</div>
+              <div class="settings-row settings-row--stacked">
+                <label for="settings-seller-key">TCGplayer seller key</label>
+                <input id="settings-seller-key" type="text" class="settings-input" placeholder="e.g. f25b4f42" autocomplete="off" spellcheck="false" />
+                <span class="settings-hint">Found in your store URL: tcgplayer.com/search/magic?seller=<em>key</em></span>
+              </div>
+              <div class="settings-row settings-row--actions" style="margin-top:8px">
+                <button id="settings-reload-inv" class="btn-sm">Reload inventory</button>
+                <span id="settings-inv-status" class="settings-status"></span>
+              </div>
+              <div class="settings-row settings-row--actions" style="margin-top:4px">
+                <button id="settings-sync-images" class="btn-sm">Sync Missing Images</button>
+                <span id="settings-sync-status" class="settings-status"></span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Panel 3: Repricing (Core + Advanced collapsible) -->
+          <section class="settings-section-panel" data-settings-panel="repricing">
+            <div class="settings-card">
+              <div class="settings-section-label">Core Repricing Rules</div>
+              <p class="settings-panel-desc">
+                Standard Level 4 fees, velocity-tiered ROI on buy cost, and Free Shipping over $5 using your actual Google Sheets &lt;$5 cart average.
+              </p>
+              <div class="settings-row">
+                <label for="settings-reprice-skip-sealed">Skip sealed (Unopened) products</label>
+                <input id="settings-reprice-skip-sealed" type="checkbox" checked />
+              </div>
+              <div class="settings-row">
+                <label for="settings-reprice-cost">Buy cost basis (%)</label>
+                <input id="settings-reprice-cost" type="number" min="0" max="100" step="1" class="settings-num-input" placeholder="55" />
+              </div>
+              <div class="settings-row">
+                <label for="settings-reprice-profit">High-velocity ROI floor (%)</label>
+                <input id="settings-reprice-profit" type="number" min="0" max="500" step="1" class="settings-num-input" placeholder="40" />
+              </div>
+              <div class="settings-row">
+                <label for="settings-reprice-dead-profit">Standard min ROI floor (%)</label>
+                <input id="settings-reprice-dead-profit" type="number" min="0" max="200" step="1" class="settings-num-input" placeholder="20" />
+              </div>
+              <div class="settings-row">
+                <label for="settings-reprice-min-price">Minimum listing price ($)</label>
+                <input id="settings-reprice-min-price" type="number" min="0.01" max="100" step="0.01" class="settings-num-input" placeholder="0.15" />
+              </div>
+              <div class="settings-row">
+                <label for="settings-reprice-category">Category filter</label>
+                <select id="settings-reprice-category" class="settings-select settings-select--wide">
+                  <option value="">All categories</option>
+                  <option value="Magic">Magic: The Gathering</option>
+                  <option value="Pokemon">Pokémon</option>
+                  <option value="One Piece">One Piece Card Game</option>
+                  <option value="Riftbound">Riftbound</option>
+                </select>
+              </div>
+
+              <details class="settings-details" style="margin-top:10px">
+                <summary>Advanced Shipping, Velocity &amp; Guardrails</summary>
+                <div style="padding:10px 12px;display:flex;flex-direction:column;gap:4px">
+                  <div class="settings-row">
+                    <label for="settings-reprice-shipping">Out-of-pocket shipping ($)</label>
+                    <input id="settings-reprice-shipping" type="number" min="0" max="50" step="0.01" class="settings-num-input" placeholder="0.82" />
+                  </div>
+                  <div class="settings-row">
+                    <label for="settings-reprice-buyer-shipping">Buyer shipping ($) (0 = Free over $5)</label>
+                    <input id="settings-reprice-buyer-shipping" type="number" min="0" max="50" step="0.01" class="settings-num-input" placeholder="0.00" />
+                  </div>
+                  <div class="settings-row">
+                    <label for="settings-reprice-hot-cutoff">High-velocity 30d txn cutoff</label>
+                    <input id="settings-reprice-hot-cutoff" type="number" min="1" max="500" step="1" class="settings-num-input" placeholder="12" />
+                  </div>
+                  <div class="settings-row">
+                    <label for="settings-reprice-max-drop-pct">Max % drop vs current on &gt;$5 cards (0=off)</label>
+                    <input id="settings-reprice-max-drop-pct" type="number" min="0" max="90" step="1" class="settings-num-input" placeholder="25" />
+                  </div>
+                  <div class="settings-row">
+                    <label for="settings-reprice-tracked-threshold">Tracked shipping threshold ($)</label>
+                    <input id="settings-reprice-tracked-threshold" type="number" min="1" max="500" step="1" class="settings-num-input" placeholder="50" />
+                  </div>
+                  <div class="settings-row">
+                    <label for="settings-reprice-tracked-shipping">Tracked out-of-pocket shipping ($)</label>
+                    <input id="settings-reprice-tracked-shipping" type="number" min="0" max="50" step="0.25" class="settings-num-input" placeholder="10.00" />
+                  </div>
+                  <div class="settings-row">
+                    <label for="settings-reprice-sub5-cart-avg">Fallback &lt;$5 free-ship cart avg ($)</label>
+                    <input id="settings-reprice-sub5-cart-avg" type="number" min="5" max="35" step="0.50" class="settings-num-input" placeholder="10.00" />
+                  </div>
+                  <div class="settings-row">
+                    <label for="settings-reprice-live-check">Live-check #1 listings (raise to 2nd − $0.01)</label>
+                    <input id="settings-reprice-live-check" type="checkbox" checked />
+                  </div>
+                  <div class="settings-row">
+                    <label for="settings-reprice-live-check-min-market">Live-check min market price ($) (0=all)</label>
+                    <input id="settings-reprice-live-check-min-market" type="number" min="0" max="500" step="0.50" class="settings-num-input" placeholder="3.00" />
+                  </div>
+                </div>
+              </details>
+
+              <div class="settings-row settings-row--actions" style="margin-top:10px;justify-content:space-between">
+                <button type="button" id="settings-reprice-open-btn" class="btn-primary btn-sm">Preview &amp; Reprice Inventory…</button>
+                <button type="button" id="settings-reprice-reset" class="btn-sm">Reset Defaults</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Panel 4: Foil Multipliers -->
+          <section class="settings-section-panel" data-settings-panel="pricing">
+            <div class="settings-card">
+              <div class="settings-section-label">Fallback Foil Multipliers</div>
+              <p class="settings-panel-desc">
+                Used only when an unlisted card has no exact per-SKU TCGplayer market price.
+              </p>
+              <div id="settings-mults-container"></div>
+            </div>
+          </section>
+
+          <!-- Panel 5: Google Sheets -->
+          <section class="settings-section-panel" data-settings-panel="sheets">
+            <div class="settings-card">
+              <div class="settings-section-label">Google Sheets Sales Log</div>
+              <div class="settings-row settings-row--stacked">
+                <label for="settings-sheet-id">Spreadsheet ID</label>
+                <input id="settings-sheet-id" type="text" class="settings-input" placeholder="spreadsheet ID" autocomplete="off" spellcheck="false" />
+              </div>
+              <div class="settings-row" style="margin-top:6px">
+                <label for="settings-sheet-tab">In-Store Sales tab</label>
+                <select id="settings-sheet-tab" class="settings-select settings-select--wide"></select>
+              </div>
+              <div class="settings-row">
+                <label for="settings-sheet-online-tab">Online Sales tab</label>
+                <select id="settings-sheet-online-tab" class="settings-select settings-select--wide"></select>
+              </div>
+              <div class="settings-row">
+                <label for="settings-sheet-summary-tab">Summary tab</label>
+                <select id="settings-sheet-summary-tab" class="settings-select settings-select--wide"></select>
+              </div>
+              <div class="settings-row">
+                <label for="settings-sheet-credit-tab">Store Credit tab</label>
+                <select id="settings-sheet-credit-tab" class="settings-select settings-select--wide"></select>
+              </div>
+              <div class="settings-row">
+                <label for="settings-sheet-customers-tab">Customers tab</label>
+                <select id="settings-sheet-customers-tab" class="settings-select settings-select--wide"></select>
+              </div>
+              <div class="settings-row">
+                <label for="settings-sheet-buys-tab">Card Buys tab</label>
+                <select id="settings-sheet-buys-tab" class="settings-select settings-select--wide"></select>
+              </div>
+              <div class="settings-row settings-row--actions" style="margin-top:8px">
+                <button id="settings-test-sheets" type="button" class="btn-sm">Test Connection</button>
+                <button id="settings-refresh-tabs" type="button" class="btn-sm" title="Reload visible tab names from Google Sheets">Refresh Tabs</button>
+                <span id="settings-sheets-status" class="settings-status"></span>
+              </div>
+              <div class="settings-row settings-row--actions" style="margin-top:6px">
+                <button id="settings-sync-online-sheets" type="button" class="btn-primary btn-sm">Sync Online Sales &amp; Summary</button>
+                <button id="settings-backfill-online-sheets" type="button" class="btn-sm" title="Fetch and backfill all active online orders from the last 2 years">Backfill 2 Years</button>
+                <button id="settings-cancel-online-sheets" type="button" class="btn-sm" hidden>Cancel</button>
+                <span id="settings-online-sheets-status" class="settings-status"></span>
+              </div>
+            </div>
+
+            <div class="settings-card" id="settings-retry-queue-card">
+              <div class="settings-section-label">Pending Sheets Sync Queue</div>
+              <p id="settings-retry-queue-summary" class="settings-panel-desc" style="margin-top:0;margin-bottom:8px">
+                No records waiting to sync.
+              </p>
+              <div class="settings-row settings-row--actions">
+                <button id="settings-retry-queue-btn" type="button" class="btn-primary btn-sm" disabled>Retry Queued Now</button>
+                <span id="settings-retry-queue-status" class="settings-status"></span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Panel 6: Shopify -->
+          <section class="settings-section-panel" data-settings-panel="shopify">
+            <div class="settings-card">
+              <div class="settings-section-label">Shopify Connection</div>
+              <p class="settings-panel-desc" style="margin-top:0;margin-bottom:10px">
+                Connect to your Shopify store to automatically sync TCGplayer online orders (from your Online Sales tab) into Shopify. Requires the <strong>write_orders</strong> scope.<br>
+                Redirect URI:<br>
+                <code id="settings-shopify-redirect-uri" class="settings-panel-desc" style="font-size:11px;user-select:all"></code>
+              </p>
+              <div class="settings-row">
+                <label for="settings-shopify-enabled">Enable Shopify sync</label>
+                <label class="toggle-switch" aria-label="Enable Shopify sync">
+                  <input id="settings-shopify-enabled" type="checkbox">
+                  <span class="toggle-track"></span>
+                </label>
+              </div>
+              <div class="settings-row settings-row--stacked">
+                <label for="settings-shopify-shop">Shop domain</label>
+                <input id="settings-shopify-shop" type="text" class="settings-input" placeholder="mystore.myshopify.com" autocomplete="off" spellcheck="false" />
+              </div>
+              <div class="settings-row settings-row--stacked">
+                <label for="settings-shopify-client-id">Client ID (API key)</label>
+                <input id="settings-shopify-client-id" type="text" class="settings-input" placeholder="Shopify API key" autocomplete="off" spellcheck="false" />
+              </div>
+              <div class="settings-row settings-row--stacked">
+                <label for="settings-shopify-client-secret">Client secret</label>
+                <input id="settings-shopify-client-secret" type="password" class="settings-input" placeholder="Shopify API secret key" autocomplete="new-password" spellcheck="false" />
+              </div>
+              <div class="settings-row settings-row--actions" style="margin-top:8px">
+                <button id="settings-shopify-connect-btn" type="button" class="btn-primary btn-sm">Connect / Authorize</button>
+                <button id="settings-shopify-disconnect-btn" type="button" class="btn-sm" hidden>Disconnect</button>
+                <button id="settings-shopify-test-btn" type="button" class="btn-sm" hidden>Test Connection</button>
+                <span id="settings-shopify-status" class="settings-status"></span>
+              </div>
+            </div>
+            <div class="settings-card" id="settings-shopify-location-card" hidden>
+              <div class="settings-section-label">Order Location</div>
+              <div class="settings-row settings-row--stacked">
+                <label for="settings-shopify-location-select">Location</label>
+                <select id="settings-shopify-location-select" class="settings-select settings-select--wide">
+                  <option value="">— Shopify default —</option>
+                </select>
+              </div>
+              <div class="settings-row settings-row--stacked" style="margin-top:4px">
+                <label for="settings-shopify-location-id">Location ID (manual override)</label>
+                <input id="settings-shopify-location-id" type="text" class="settings-input" placeholder="numeric Shopify location ID (optional)" autocomplete="off" spellcheck="false" />
+              </div>
+              <div class="settings-row settings-row--actions" style="margin-top:4px">
+                <button id="settings-shopify-locations-load" type="button" class="btn-sm">Load Locations</button>
+              </div>
+            </div>
+            <div class="settings-card" id="settings-shopify-backfill-card" hidden>
+              <div class="settings-section-label">Sync TCGplayer Orders to Shopify</div>
+              <div class="settings-row" style="margin-bottom:6px">
+                <span id="settings-shopify-backfill-summary" class="settings-panel-desc" style="font-style:italic"></span>
+              </div>
+              <div id="settings-shopify-backfill-progress-wrap" hidden style="margin-bottom:8px">
+                <progress id="settings-shopify-backfill-progress" value="0" max="100" style="width:100%;height:8px"></progress>
+                <div id="settings-shopify-backfill-progress-label" style="font-size:11px;margin-top:2px;color:var(--text-secondary)"></div>
+              </div>
+              <div class="settings-row settings-row--actions">
+                <button id="settings-shopify-backfill-btn" type="button" class="btn-primary btn-sm">Sync TCGplayer Orders</button>
+                <button id="settings-shopify-backfill-cancel-btn" type="button" class="btn-sm" hidden>Cancel</button>
+                <button id="settings-shopify-backfill-reset-btn" type="button" class="btn-sm btn-danger">Reset Sync History</button>
+              </div>
+              <div id="settings-shopify-backfill-errors" hidden style="margin-top:8px;font-size:11px;color:var(--amber);white-space:pre-line"></div>
+            </div>
+          </section>
+
+        </div>
+      </div>
+    </aside>
+
+  </div><!-- /app-stage -->
+</div><!-- /app-shell -->
+
+<!-- ── Mid-Transaction Overlay Modals ──────────────────────────── -->
+
+<!-- Verify Flagged Card Modal -->
 <div id="verify-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="verify-modal-title">
   <div class="modal">
     <div class="modal-header">
@@ -368,14 +1240,18 @@
           <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
         </button>
       </div>
-      <button id="close-verify-btn" class="btn-sm">Close</button>
+      <button id="close-verify-btn" class="btn-sm">Close (Esc)</button>
     </div>
     <div class="modal-body">
+      <div id="verify-scan-preview" class="verify-scan-preview" style="display:none">
+        <img id="verify-scan-img" alt="Captured card frame" />
+        <span id="verify-scan-caption"></span>
+      </div>
       <form id="verify-form" class="lookup-grid">
-        <div class="field" id="verify-set-wrap"><label>Set Code</label><input id="verify-set" type="text" placeholder="e.g. LTR" maxlength="24" /></div>
-        <div class="field"><label>Card #</label><input id="verify-num" type="text" placeholder="0046" /></div>
-        <div class="field"><label>Card Name</label><input id="verify-name" type="text" placeholder="Optional" /></div>
-        <div class="field"><label>Printing</label>
+        <div class="field" id="verify-name-wrap"><label for="verify-name">Card Name</label><input id="verify-name" type="text" placeholder="Optional" /></div>
+        <div class="field" id="verify-set-wrap"><label for="verify-set">Set Code</label><input id="verify-set" type="text" placeholder="e.g. LTR" maxlength="24" /></div>
+        <div class="field"><label for="verify-num">Card #</label><input id="verify-num" type="text" placeholder="0046" /></div>
+        <div class="field"><label for="verify-foil">Printing</label>
           <select id="verify-foil">
             <option value="">Any</option>
           </select>
@@ -388,12 +1264,12 @@
   </div>
 </div>
 
-<!-- ── Checkout Pipeline Modal ───────────────────────────────────── -->
+<!-- Checkout Pipeline Modal -->
 <div id="checkout-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="checkout-modal-title">
-  <div class="modal">
+  <div class="modal modal--md">
     <div class="modal-header">
       <strong id="checkout-modal-title">Completing Sale</strong>
-      <button id="close-checkout-x" class="btn-sm" disabled>Close</button>
+      <button id="close-checkout-x" class="btn-sm" disabled>Close (Esc)</button>
     </div>
     <div class="modal-body">
       <div id="pipeline-status" class="status-line">Executing background Seller Portal requests…</div>
@@ -431,14 +1307,56 @@
   </div>
 </div>
 
-<!-- ── Sale Confirm Modal ──────────────────────────────────────────── -->
+<!-- Buy Pipeline Modal -->
+<div id="buy-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="buy-modal-title" aria-hidden="true">
+  <div class="modal modal--md">
+    <div class="modal-header">
+      <strong id="buy-modal-title">Completing Buy</strong>
+      <button id="close-buy-x" class="btn-sm" disabled>Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <div id="buy-pipeline-status" class="status-line">Preparing…</div>
+      <div id="buy-error" class="error-box" style="display:none"></div>
+      <div class="step-list">
+        <div class="step-item" id="buy-step-1">
+          <span>1. Building inventory additions</span>
+          <span class="step-status">Pending</span>
+        </div>
+        <div class="step-item" id="buy-step-2">
+          <span>2. Submitting to TCGplayer</span>
+          <span class="step-status">Pending</span>
+        </div>
+        <div class="step-item" id="buy-step-3">
+          <span>3. Applying to live listings</span>
+          <span class="step-status">Pending</span>
+        </div>
+        <div class="step-item" id="buy-step-4">
+          <span>4. Logging to Google Sheets</span>
+          <span class="step-status">Pending</span>
+        </div>
+      </div>
+      <div id="buy-skipped-warning" class="warning-box" style="display:none"></div>
+
+      <div class="section-title" style="cursor:pointer;user-select:none" id="buy-csv-disclosure" aria-expanded="false">
+        <span>▶ Audit CSV</span>
+        <span id="buy-csv-row-count">0 SKU rows</span>
+      </div>
+      <pre id="buy-csv-preview" class="csv-preview" style="display:none">TCGplayer Id,Add to Quantity,TCG Marketplace Price</pre>
+    </div>
+    <div class="modal-footer">
+      <button type="button" id="buy-copy-csv-btn" disabled>Copy CSV</button>
+      <button id="finish-buy-btn" class="btn-success" disabled>Finish &amp; Clear Buy List</button>
+    </div>
+  </div>
+</div>
+
+<!-- Confirm Modal -->
 <div id="confirm-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
-  <div class="modal">
+  <div class="modal modal--sm">
     <div class="modal-header">
       <strong id="confirm-modal-title">Confirm Sale</strong>
     </div>
-    <div class="modal-body" id="confirm-modal-body" style="font-size:14px;line-height:1.7">
-    </div>
+    <div class="modal-body" id="confirm-modal-body" style="font-size:14px;line-height:1.7"></div>
     <div class="modal-footer">
       <button id="confirm-cancel-btn" class="btn-sm">Cancel</button>
       <button id="confirm-proceed-btn" class="btn-primary" style="padding:9px 20px">Complete Sale</button>
@@ -446,54 +1364,16 @@
   </div>
 </div>
 
-<!-- ── Sales History Modal ────────────────────────────────────────── -->
-<div id="history-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="history-modal-title">
-  <div class="modal">
-    <div class="modal-header">
-      <div class="tool-title-group">
-        <strong id="history-modal-title">Sales History</strong>
-        <button type="button" class="tool-help-btn" data-tool-help="history" title="About Sales History" aria-label="Help: Sales History" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-        </button>
-      </div>
-      <div style="display:flex;align-items:center;gap:8px">
-        <button id="sheets-status-pill" class="pill checking" style="display:none" title="Google Sheets connection status">
-          <span class="dot-blue" id="sheets-status-dot"></span>
-          <span id="sheets-status-text">Checking…</span>
-        </button>
-        <button type="button" id="close-history-btn" class="btn-sm">Close (Esc)</button>
-      </div>
-    </div>
-    <div class="modal-body">
-      <div class="history-search-row">
-        <input id="history-search" type="text" placeholder="Search by card name or order #…" style="flex:1" />
-        <select id="history-channel-filter" aria-label="Filter by sales channel" style="width:auto;min-width:130px">
-          <option value="all">All Channels</option>
-          <option value="in-store">In-Store</option>
-          <option value="online">Online</option>
-        </select>
-      </div>
-      <div id="history-results">
-        <div class="history-empty">Enter a card name above to search.</div>
-      </div>
-    </div>
-    <div class="modal-footer">
-      <span id="history-count" style="font-size:12px;color:var(--muted);margin-right:auto"></span>
-      <button id="close-history-footer-btn" class="btn-sm">Close</button>
-    </div>
-  </div>
-</div>
-
-<!-- ── Quick Price-Check Modal (Alt+P) ───────────────────────────── -->
+<!-- Quick Price-Check Modal (Alt+P) -->
 <div id="price-check-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="price-check-title">
   <div class="modal">
     <div class="modal-header">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <strong id="price-check-title">Quick Price Check</strong>
+        <span id="pc-mode-badge" class="target-pill target-pill--sell">Sell Mode</span>
         <button type="button" class="tool-help-btn" data-tool-help="price-check" title="About Quick Price Check" aria-label="Help: Quick Price Check" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
           <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
         </button>
-        <span id="pc-pl-badge" class="pl-badge" style="display:none">MTG</span>
         <div class="pl-quick-tabs" id="pc-pl-tabs" role="tablist" aria-label="Price check game filter">
           <button type="button" class="pl-quick-tab active" data-pc-plid="0">All</button>
           <button type="button" class="pl-quick-tab" data-pc-plid="1">MTG</button>
@@ -506,6 +1386,10 @@
     </div>
     <div class="modal-body">
       <form id="pc-form" class="pc-form">
+        <div class="field">
+          <label for="pc-name">Card Name</label>
+          <input id="pc-name" type="text" placeholder="Search any card for full condition pricing…" />
+        </div>
         <div class="field" id="pc-set-wrap">
           <label for="pc-set">Set Code</label>
           <input id="pc-set" type="text" placeholder="e.g. LTR" maxlength="24" />
@@ -513,10 +1397,6 @@
         <div class="field">
           <label for="pc-num">Card #</label>
           <input id="pc-num" type="text" placeholder="0046" />
-        </div>
-        <div class="field">
-          <label for="pc-name">Card Name</label>
-          <input id="pc-name" type="text" placeholder="Search any card for full condition pricing…" />
         </div>
         <button type="submit" class="btn-primary">Check Price</button>
         <button type="button" id="pc-clear-btn" class="btn-sm" style="height:36px" title="Clear search fields and results">Clear</button>
@@ -534,9 +1414,9 @@
   </div>
 </div>
 
-<!-- ── Edit Inventory Modal ─────────────────────────────────────── -->
+<!-- Edit Inventory Modal -->
 <div id="stock-adjust-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stock-adjust-title">
-  <div class="modal">
+  <div class="modal modal--sm">
     <div class="modal-header">
       <div class="tool-title-group">
         <strong id="stock-adjust-title">Edit Inventory</strong>
@@ -544,557 +1424,173 @@
           <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
         </button>
       </div>
-      <button id="sa-close-btn" class="btn-sm">Close</button>
+      <button id="sa-close-btn" class="btn-sm">Close (Esc)</button>
     </div>
-    <div class="modal-body">
-      <div id="sa-card-summary" class="sa-card-summary"></div>
+    <form id="sa-form" style="display:flex;flex-direction:column;min-height:0;flex:1">
+      <div class="modal-body">
+        <div id="sa-card-summary" class="sa-card-summary"></div>
 
-      <div class="sa-tabs" role="tablist">
-        <button type="button" id="sa-tab-adjust" class="sa-tab active" role="tab" aria-selected="true">Update Quantity</button>
-        <button type="button" id="sa-tab-recond" class="sa-tab" role="tab" aria-selected="false">Change Condition / Printing</button>
-      </div>
+        <div class="sa-tabs" role="tablist">
+          <button type="button" id="sa-tab-adjust" class="sa-tab active" role="tab" aria-selected="true">Update Quantity</button>
+          <button type="button" id="sa-tab-recond" class="sa-tab" role="tab" aria-selected="false">Change Condition / Printing</button>
+        </div>
 
-      <!-- Update Quantity panel -->
-      <div id="sa-adjust-panel">
-        <div class="sa-field-row">
-          <label for="sa-actual-qty">Quantity on hand</label>
-          <div class="sa-input-group">
-            <div class="sa-stepper">
-              <button type="button" id="sa-quick-dec" aria-label="Decrease quantity">−</button>
-              <input id="sa-actual-qty" type="number" min="0" step="1" />
-              <button type="button" id="sa-quick-inc" aria-label="Increase quantity">+</button>
+        <div id="sa-adjust-panel">
+          <div class="sa-field-row">
+            <label for="sa-actual-qty">Quantity on hand</label>
+            <div class="sa-input-group">
+              <div class="sa-stepper">
+                <button type="button" id="sa-quick-dec" aria-label="Decrease quantity">−</button>
+                <input id="sa-actual-qty" type="number" min="0" step="1" />
+                <button type="button" id="sa-quick-inc" aria-label="Increase quantity">+</button>
+              </div>
+              <button type="button" id="sa-quick-zero" class="btn-sm btn-danger" title="Set quantity to 0 (out of stock)">Set to 0</button>
             </div>
-            <button type="button" id="sa-quick-zero" class="btn-sm btn-danger" title="Set quantity to 0 (out of stock)">Set to 0</button>
           </div>
-        </div>
-        <div class="sa-field-row" id="sa-price-row">
-          <label for="sa-price">Listed price ($)</label>
-          <div class="sa-input-group">
-            <input id="sa-price" type="number" min="0.01" step="0.01" style="width:104px;text-align:right" />
-          </div>
-        </div>
-      </div>
-
-      <!-- Change Condition / Printing panel -->
-      <div id="sa-recond-panel" style="display:none">
-        <div class="sa-field-row">
-          <label for="sa-move-qty">Copies to change <span id="sa-move-max-hint" class="sa-max-hint"></span></label>
-          <div class="sa-input-group">
-            <div class="sa-stepper">
-              <button type="button" id="sa-move-dec" aria-label="Decrease copies to change">−</button>
-              <input id="sa-move-qty" type="number" min="1" step="1" value="1" />
-              <button type="button" id="sa-move-inc" aria-label="Increase copies to change">+</button>
+          <div class="sa-field-row" id="sa-price-row">
+            <label for="sa-price">Listed price ($)</label>
+            <div class="sa-input-group">
+              <input id="sa-price" type="number" min="0.01" step="0.01" style="width:104px;text-align:right" />
             </div>
           </div>
         </div>
-        <div class="sa-field-row">
-          <label for="sa-target-cond">Condition</label>
-          <div class="sa-input-group">
-            <select id="sa-target-cond" style="min-width:176px"></select>
-          </div>
-        </div>
-        <div class="sa-field-row">
-          <label for="sa-target-foil">Printing</label>
-          <div class="sa-input-group">
-            <select id="sa-target-foil" style="min-width:176px"></select>
-          </div>
-        </div>
-        <div class="sa-field-row">
-          <label for="sa-target-price">New listing price ($)</label>
-          <div class="sa-input-group">
-            <input id="sa-target-price" type="number" min="0.01" step="0.01" style="width:104px;text-align:right" />
-          </div>
-        </div>
-        <div id="sa-target-hint" class="status-line" style="margin-top:6px"></div>
-      </div>
 
-      <div id="sa-preview" class="sa-preview"></div>
-      <div id="sa-status" class="status-line"></div>
-      <div id="sa-error" class="error-box"></div>
-
-      <div id="sa-csv-wrap" style="display:none">
-        <div class="section-title" style="margin-bottom:4px">
-          <span>Audit CSV</span>
-          <button type="button" id="sa-copy-csv-btn" class="btn-sm">Copy CSV</button>
+        <div id="sa-recond-panel" style="display:none">
+          <div class="sa-field-row">
+            <label for="sa-move-qty">Copies to change <span id="sa-move-max-hint" class="sa-max-hint"></span></label>
+            <div class="sa-input-group">
+              <div class="sa-stepper">
+                <button type="button" id="sa-move-dec" aria-label="Decrease copies to change">−</button>
+                <input id="sa-move-qty" type="number" min="1" step="1" value="1" />
+                <button type="button" id="sa-move-inc" aria-label="Increase copies to change">+</button>
+              </div>
+            </div>
+          </div>
+          <div class="sa-field-row">
+            <label for="sa-target-cond">Condition</label>
+            <div class="sa-input-group">
+              <select id="sa-target-cond" style="min-width:176px"></select>
+            </div>
+          </div>
+          <div class="sa-field-row">
+            <label for="sa-target-foil">Printing</label>
+            <div class="sa-input-group">
+              <select id="sa-target-foil" style="min-width:176px"></select>
+            </div>
+          </div>
+          <div class="sa-field-row">
+            <label for="sa-target-price">New listing price ($)</label>
+            <div class="sa-input-group">
+              <input id="sa-target-price" type="number" min="0.01" step="0.01" style="width:104px;text-align:right" />
+            </div>
+          </div>
+          <div id="sa-target-hint" class="status-line" style="margin-top:6px"></div>
         </div>
-        <pre id="sa-csv-preview" class="csv-preview"></pre>
+
+        <div id="sa-preview" class="sa-preview"></div>
+        <div id="sa-status" class="status-line"></div>
+        <div id="sa-error" class="error-box"></div>
+
+        <div id="sa-csv-wrap" style="display:none">
+          <div class="section-title" style="margin-bottom:4px">
+            <span>Audit CSV</span>
+            <button type="button" id="sa-copy-csv-btn" class="btn-sm">Copy CSV</button>
+          </div>
+          <pre id="sa-csv-preview" class="csv-preview"></pre>
+        </div>
       </div>
-    </div>
-    <div class="modal-footer">
-      <button type="button" id="sa-submit-btn" class="btn-primary" disabled>Save to TCGplayer</button>
-    </div>
+      <div class="modal-footer">
+        <button type="button" id="sa-done-btn" class="btn-sm" hidden>Done</button>
+        <button type="submit" id="sa-submit-btn" class="btn-primary" disabled>Save to TCGplayer</button>
+      </div>
+    </form>
   </div>
 </div>
 
-<!-- ── Unshipped Online Orders Modal ─────────────────────────────── -->
-<div id="orders-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="orders-modal-title">
-  <div class="modal orders-modal-inner">
-    <div class="modal-header">
-      <div class="tool-title-group">
-        <strong id="orders-modal-title">Unshipped Online Orders (Conflict Guard)</strong>
-        <button type="button" class="tool-help-btn" data-tool-help="orders" title="About Online Orders (Conflict Guard)" aria-label="Help: Online Orders (Conflict Guard)" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-        </button>
-      </div>
-      <button id="close-orders-btn" class="btn-sm">Close (Esc)</button>
-    </div>
-    <div class="modal-body">
-      <div class="orders-toolbar">
-        <button type="button" id="orders-refresh-btn" class="btn-primary btn-sm">Refresh Live Orders</button>
-        <select id="orders-sort-select" aria-label="Sort online order items" style="width:auto">
-          <option value="color">Sort: Color → Card</option>
-          <option value="price_color">Sort: Price ↓ → Color</option>
-          <option value="order">Sort: By Order</option>
-          <option value="pullsheet">Sort: Set → Card</option>
-        </select>
-        <button type="button" id="orders-print-btn" class="btn-sm" title="Print pull sheet" style="margin-left:auto">🖨 Print</button>
-      </div>
-      <div id="orders-modal-status" class="status-line">Checking unshipped Seller Portal orders…</div>
-      <div id="orders-modal-list">
-        <div class="history-empty">No unshipped online order items active.</div>
-      </div>
-    </div>
-  </div>
-</div>
-
-
-<!-- ── Price-Spike & Banlist Alerts Modal ────────────────────────── -->
-<div id="alerts-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="alerts-modal-title">
-  <div class="modal modal--wide">
-    <div class="modal-header">
-      <div class="tool-title-group">
-        <strong id="alerts-modal-title">Price-Spike &amp; Banlist Alerts</strong>
-        <button type="button" class="tool-help-btn" data-tool-help="alerts" title="About Price-Spike &amp; Banlist Alerts" aria-label="Help: Price-Spike &amp; Banlist Alerts" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-        </button>
-      </div>
-      <button id="close-alerts-btn" class="btn-sm">Close (Esc)</button>
-    </div>
-    <div class="modal-body">
-      <div id="alerts-status" class="status-line"></div>
-      <div id="alerts-error"  class="error-line"  hidden></div>
-      <div id="alerts-kpis"   class="kpi-row"     hidden></div>
-      <!-- Tabs -->
-      <div class="tab-bar" role="tablist" aria-label="Alerts sections" style="margin-bottom:10px">
-        <button type="button" id="alerts-tab-spikes"  class="tab-btn active" role="tab" aria-selected="true"  aria-controls="alerts-spikes-panel">Spikes</button>
-        <button type="button" id="alerts-tab-banlist" class="tab-btn"        role="tab" aria-selected="false" aria-controls="alerts-banlist-panel">Banlist</button>
-      </div>
-      <!-- Spikes panel -->
-      <div id="alerts-spikes-panel" role="tabpanel">
-        <div class="toolbar-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-          <input  type="search" id="alerts-spike-search" placeholder="Filter by name…" style="flex:1;min-width:140px">
-          <select id="alerts-spike-game"   aria-label="Filter by game">  <option value="">All Games</option></select>
-          <select id="alerts-spike-signal" aria-label="Filter by signal"><option value="">All Signals</option></select>
-          <label style="display:flex;align-items:center;gap:4px;font-size:12px">
-            <input type="checkbox" id="alerts-show-dismissed"> Show dismissed
-          </label>
-        </div>
-        <div id="alerts-spikes-table"></div>
-        <div class="modal-footer-row" style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
-          <button type="button" id="alerts-reset-baseline-btn" class="btn-sm">Reset Baseline</button>
-          <button type="button" id="alerts-export-btn"         class="btn-sm">Export CSV</button>
-          <button type="button" id="alerts-reprice-selected-btn" class="btn-sm btn-primary" disabled>Reprice Selected</button>
-          <button type="button" id="alerts-edit-settings-btn"  class="btn-sm" style="margin-left:auto">Alert Rules</button>
-        </div>
-      </div>
-      <!-- Banlist panel -->
-      <div id="alerts-banlist-panel" role="tabpanel" hidden>
-        <div class="toolbar-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-          <input  type="search" id="alerts-ban-search"  placeholder="Filter by name…" style="flex:1;min-width:140px">
-          <select id="alerts-ban-format" aria-label="Filter by format"><option value="">All Formats</option></select>
-          <label style="display:flex;align-items:center;gap:4px;font-size:12px">
-            <input type="checkbox" id="alerts-ban-recent-only"> Recent only
-          </label>
-          <button type="button" id="alerts-sync-banlist-btn" class="btn-sm">Sync Banlist</button>
-        </div>
-        <div id="alerts-banlist-table"></div>
-        <div id="alerts-ban-status" class="status-line"></div>
-        <div id="alerts-ban-error"  class="error-line" hidden></div>
-        <!-- Watchlist -->
-        <div style="margin-top:16px">
-          <div id="alerts-watchlist-chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px"></div>
-          <form id="alerts-watchlist-form" style="display:flex;gap:6px;flex-wrap:wrap">
-            <input type="text"   id="alerts-watch-name" placeholder="Card name" required style="flex:2;min-width:120px">
-            <select             id="alerts-watch-game"  aria-label="Game"><option value="">All</option></select>
-            <input type="text"   id="alerts-watch-tag"  placeholder="Tag (optional)" style="flex:1;min-width:80px">
-            <input type="text"   id="alerts-watch-note" placeholder="Note (optional)" style="flex:2;min-width:100px">
-            <button type="submit" class="btn-sm btn-primary">Add</button>
-          </form>
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- ── Store Credit Modal ─────────────────────────────────────────── -->
+<!-- Lightweight Customer Picker / Apply Store Credit Modal -->
 <div id="store-credit-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sc-modal-title">
-  <div class="modal sc-modal">
+  <div class="modal modal--md sc-modal">
     <div class="modal-header">
-      <strong id="sc-modal-title">Store Credit</strong>
+      <div class="tool-title-group">
+        <strong id="sc-modal-title">Apply Store Credit</strong>
+        <button type="button" class="tool-help-btn" data-tool-help="store-credit" title="About Customer Picker &amp; Store Credit" aria-label="Help: Store Credit" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
+      </div>
       <div style="display:flex;align-items:center;gap:8px">
-        <button type="button" id="sc-new-customer-btn" class="btn-sm">New Customer</button>
+        <button type="button" id="sc-new-customer-btn" class="btn-sm">+ New Customer</button>
         <button id="close-store-credit-btn" type="button" class="btn-sm">Close (Esc)</button>
       </div>
     </div>
     <div class="modal-body sc-modal-body">
-
-      <!-- ── Lookup ── -->
       <div class="sc-lookup-section">
-        <div class="sc-lookup-fields">
-          <div class="field sc-input-field">
-            <input id="sc-name" type="text" class="sc-input" placeholder="Customer name" autocomplete="off" />
-          </div>
-          <div class="field sc-input-field">
-            <input id="sc-phone" type="tel" class="sc-input" placeholder="Phone number" autocomplete="off" />
-          </div>
-          <button type="button" id="sc-lookup-btn" class="btn-primary btn-sm">Look Up</button>
-        </div>
+        <input id="sc-search" type="search" class="sc-input" style="width:100%" placeholder="Filter customers by name, phone, email, or ID…" autocomplete="off" />
         <div id="sc-status" class="sc-status" aria-live="polite"></div>
       </div>
 
-      <!-- ── Customer section (hidden until lookup) ── -->
-      <div id="sc-customer-section" style="display:none">
+      <div id="sc-picker-list" class="sc-picker-list" role="listbox" aria-label="Customers">
+        <div class="sc-picker-empty">Loading customers…</div>
+      </div>
 
-        <!-- Customer profile card -->
-        <div class="sc-customer-card">
+      <!-- Inline New Customer Form -->
+      <div id="sc-customer-form" class="sc-customer-form" style="display:none;margin-top:12px">
+        <div class="sc-form-title-row">
+          <strong id="sc-form-title">New Customer</strong>
+        </div>
+        <div class="sc-form-grid">
+          <label for="sc-form-name">Name</label>
+          <input id="sc-form-name" type="text" class="sc-input" autocomplete="off" />
+          <label for="sc-form-phone">Phone</label>
+          <input id="sc-form-phone" type="tel" class="sc-input" autocomplete="off" />
+          <label for="sc-form-email">Email</label>
+          <input id="sc-form-email" type="email" class="sc-input" autocomplete="off" />
+          <label for="sc-form-notes">Notes</label>
+          <textarea id="sc-form-notes" class="sc-input sc-textarea" rows="2"></textarea>
+        </div>
+        <div class="sc-form-btns">
+          <button type="button" id="sc-form-cancel-btn" class="btn-sm">Cancel</button>
+          <button type="button" id="sc-form-save-btn" class="btn-primary btn-sm">Create &amp; Select</button>
+        </div>
+      </div>
+
+      <!-- Selected Customer Summary & Apply -->
+      <div id="sc-customer-section" style="display:none;margin-top:12px">
+        <div class="sc-customer-card" style="margin-bottom:0">
           <div class="sc-customer-card-top">
             <div class="sc-customer-card-identity">
               <span id="sc-cv-name"  class="sc-cv-name"></span>
               <span id="sc-cv-phone" class="sc-cv-muted"></span>
               <span id="sc-cv-email" class="sc-cv-muted"></span>
             </div>
-            <button type="button" id="sc-edit-btn" class="btn-sm">Edit Profile</button>
+            <button type="button" id="sc-open-profile-btn" class="btn-sm">Open Full Customer Profile →</button>
           </div>
-          <div id="sc-cv-notes" class="sc-cv-notes"></div>
           <div class="sc-balance-row">
             <span class="sc-balance-label">Available Balance</span>
             <span id="sc-balance-amount" class="sc-balance-amount">$0.00</span>
           </div>
           <div id="sc-cv-id" class="sc-cv-id"></div>
         </div>
-
-        <!-- ── Edit / Create form (hidden by default) ── -->
-        <div id="sc-customer-form" class="sc-customer-form" style="display:none">
-          <div class="sc-form-title-row">
-            <strong id="sc-form-title">Edit Profile</strong>
-          </div>
-          <div class="sc-form-grid">
-            <label for="sc-form-name">Name</label>
-            <input id="sc-form-name" type="text" class="sc-input" autocomplete="off" />
-            <label for="sc-form-phone">Phone</label>
-            <input id="sc-form-phone" type="tel" class="sc-input" autocomplete="off" />
-            <label for="sc-form-email">Email</label>
-            <input id="sc-form-email" type="email" class="sc-input" autocomplete="off" />
-            <label for="sc-form-notes">Notes</label>
-            <textarea id="sc-form-notes" class="sc-input sc-textarea" rows="2"></textarea>
-          </div>
-          <div class="sc-form-btns">
-            <button type="button" id="sc-form-save-btn" class="btn-primary btn-sm">Save</button>
-            <button type="button" id="sc-form-cancel-btn" class="btn-sm">Cancel</button>
-          </div>
-        </div>
-
-        <!-- ── Credit actions (hidden while form is open) ── -->
-        <div id="sc-credit-actions">
-
-          <div class="sc-section-label sc-section-label--mt">Apply to Current Sale</div>
-          <div class="sc-action-row">
-            <span class="sc-dollar-sign">$</span>
-            <input id="sc-apply-amount" type="number" min="0" step="0.01" class="sc-num-input" placeholder="0.00" />
-            <button type="button" id="sc-apply-btn" class="btn-primary btn-sm">Apply Credit</button>
-          </div>
-
-          <div class="sc-section-label sc-section-label--mt">Issue Credit</div>
-          <div class="sc-action-row">
-            <span class="sc-dollar-sign">$</span>
-            <input id="sc-issue-amount" type="number" min="0.01" step="0.01" class="sc-num-input" placeholder="0.00" />
-            <input id="sc-issue-note" type="text" class="sc-input sc-note-input" placeholder="Reason / note (optional)" />
-            <button type="button" id="sc-issue-btn" class="btn-sm">Issue</button>
-          </div>
-
-          <div class="sc-section-label sc-section-label--mt">Manual Balance Adjustment</div>
-          <div class="sc-action-row sc-action-row--wide">
-            <span class="sc-dollar-sign">$</span>
-            <input id="sc-adjust-amount" type="number" min="0.01" step="0.01" class="sc-num-input" placeholder="0.00" />
-            <input id="sc-adjust-note" type="text" class="sc-input sc-note-input" placeholder="Reason (required)" />
-            <button type="button" id="sc-adjust-add-btn" class="btn-sm sc-btn-add" title="Add to balance">+ Add</button>
-            <button type="button" id="sc-adjust-sub-btn" class="btn-sm sc-btn-sub" title="Remove from balance">− Remove</button>
-          </div>
-
-          <div class="sc-section-label sc-section-label--mt">Recent Activity</div>
-          <div class="sc-activity-wrap">
-            <table class="sc-activity-table">
-              <thead>
-                <tr>
-                  <th>Date</th><th>Type</th><th style="text-align:right">Amount</th><th>Sale ID</th><th>Note</th>
-                </tr>
-              </thead>
-              <tbody id="sc-activity-body">
-                <tr><td colspan="5" class="sc-no-activity">No activity yet</td></tr>
-              </tbody>
-            </table>
-          </div>
-
-        </div><!-- /sc-credit-actions -->
-      </div><!-- /sc-customer-section -->
-
-    </div><!-- /modal-body -->
-  </div>
-</div>
-
-<!-- ── Customers Modal (Alt+U) ───────────────────────────────────── -->
-<div id="customers-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cm-modal-title">
-  <div class="modal cm-modal">
-    <div class="modal-header">
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <strong id="cm-modal-title">Customers</strong>
-        <button type="button" class="tool-help-btn" data-tool-help="customers" title="About Customers" aria-label="Help: Customers" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-        </button>
       </div>
-      <button id="close-customers-modal-btn" type="button" class="btn-sm">Close (Esc)</button>
     </div>
-    <div class="modal-body cm-modal-body">
-
-      <!-- Status / error line -->
-      <div id="cm-status" class="cm-status" aria-live="polite"></div>
-
-      <!-- Search toolbar -->
-      <div class="cm-toolbar">
-        <input id="cm-search" type="search" class="cm-search-input" placeholder="Search by name, phone, or email…" autocomplete="off" />
-        <span id="cm-count" class="cm-count-badge" aria-live="polite"></span>
+    <div class="modal-footer" style="justify-content:space-between">
+      <div id="sc-apply-amount-row" style="display:flex;align-items:center;gap:6px">
+        <span class="sc-dollar-sign">$</span>
+        <input id="sc-apply-amount" type="number" min="0" step="0.01" class="sc-num-input" placeholder="0.00" aria-label="Store credit amount to apply" />
       </div>
-
-      <!-- Customer table -->
-      <div class="cm-table-wrap">
-        <table class="cm-table" aria-label="Customer list">
-          <thead>
-            <tr>
-              <th class="cm-th-name">Name</th>
-              <th class="cm-th-phone">Phone</th>
-              <th class="cm-th-email">Email</th>
-              <th class="cm-th-notes">Notes</th>
-              <th class="cm-th-balance">Balance</th>
-              <th class="cm-th-actions">Actions</th>
-            </tr>
-          </thead>
-          <tbody id="cm-tbody">
-            <tr><td colspan="6" class="cm-empty">Loading…</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- New customer form (shown when New Customer is clicked) -->
-      <div id="cm-new-form-section" class="cm-form-section" style="display:none">
-        <div class="cm-form-section-header">
-          <strong class="cm-form-section-title">New Customer</strong>
-        </div>
-        <div class="cm-form-grid">
-          <label for="cm-new-name">Name</label>
-          <input id="cm-new-name" type="text" class="sc-input" autocomplete="off" placeholder="Full name" />
-          <label for="cm-new-phone">Phone</label>
-          <input id="cm-new-phone" type="tel" class="sc-input" autocomplete="off" placeholder="Phone number" />
-          <label for="cm-new-email">Email</label>
-          <input id="cm-new-email" type="email" class="sc-input" autocomplete="off" placeholder="Email address" />
-          <label for="cm-new-notes">Notes</label>
-          <textarea id="cm-new-notes" class="sc-input cm-textarea" rows="2" placeholder="Internal notes"></textarea>
-        </div>
-        <div class="cm-form-actions">
-          <button type="button" id="cm-new-save-btn" class="btn-primary btn-sm">Create Customer</button>
-          <button type="button" id="cm-new-cancel-btn" class="btn-sm">Cancel</button>
-        </div>
-      </div>
-
-    </div><!-- /modal-body -->
-    <div class="modal-footer">
-      <button type="button" id="cm-show-disabled-btn" class="btn-sm">Show Disabled</button>
-      <button type="button" id="cm-new-customer-btn" class="btn-primary">New Customer</button>
-    </div>
-  </div>
-</div>
-
-<!-- ── Keyboard Shortcuts Help Modal (?) ─────────────────────────── -->
-<div id="help-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
-  <div class="modal">
-    <div class="modal-header">
-      <strong id="help-modal-title">Keyboard Shortcuts &amp; Tips</strong>
-      <button id="close-help-btn" class="btn-sm">Close (Esc)</button>
-    </div>
-    <div class="modal-body">
-      <p class="help-tool-note">
-        Click the <strong>?</strong> icon in any tool header or in the <strong>Tools</strong> menu for a description of what that tool does and how to use it.
-      </p>
-      <div class="help-section">
-        <div class="help-section-title">General Navigation</div>
-        <div class="help-row">
-          <span>Focus Card Name search</span>
-          <span class="help-keys"><kbd class="help-kbd">/</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Open / close this Shortcuts panel</span>
-          <span class="help-keys"><kbd class="help-kbd">?</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Toggle Settings drawer</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">,</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Close open modal / settings, or hide search tray</span>
-          <span class="help-keys"><kbd class="help-kbd">Esc</kbd></span>
-        </div>
-      </div>
-
-      <div class="help-section">
-        <div class="help-section-title">Game Filter</div>
-        <div class="help-row">
-          <span>All Products</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">0</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Magic: The Gathering (MTG)</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">1</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Pokémon (PKM)</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">2</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>One Piece Card Game (ONE)</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">3</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Riftbound (RFT)</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">4</kbd></span>
-        </div>
-      </div>
-
-      <div class="help-section">
-        <div class="help-section-title">Tools &amp; Webcam Scanner</div>
-        <div class="help-row">
-          <span>Toggle Quick Price-Check Mode</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">P</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Toggle Automated Repricing modal</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">R</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Toggle Card Displays</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">D</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Toggle Price-Spike &amp; Banlist Alerts</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">A</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Toggle Online Orders modal</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">O</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Toggle Sales History modal</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">H</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Toggle Manage Customers modal</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">U</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Toggle Webcam Scanner sidebar</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">S</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Capture webcam frame to scan queue</span>
-          <span class="help-keys"><kbd class="help-kbd">Space</kbd></span>
-        </div>
-      </div>
-
-      <div class="help-section">
-        <div class="help-section-title">Search, Cart &amp; Checkout</div>
-        <div class="help-row">
-          <span>Toggle In Stock Only filter</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">I</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Focus Store Credit ($) input</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">K</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Complete Sale &amp; Deduct Inventory</span>
-          <span class="help-keys"><kbd class="help-kbd">Ctrl</kbd>+<kbd class="help-kbd">Enter</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Clear Cart</span>
-          <span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">Backspace</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Move between search result cards or typeahead items</span>
-          <span class="help-keys"><kbd class="help-kbd">↑</kbd><kbd class="help-kbd">↓</kbd><kbd class="help-kbd">←</kbd><kbd class="help-kbd">→</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Add focused result / select typeahead item</span>
-          <span class="help-keys"><kbd class="help-kbd">Enter</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Override a cart row's unit price</span>
-          <span class="help-keys"><kbd class="help-kbd">Click Price</kbd></span>
-        </div>
-        <div class="help-row">
-          <span>Reset cart sidebar width</span>
-          <span class="help-keys"><kbd class="help-kbd">Double-click Divider</kbd></span>
-        </div>
+      <div style="display:flex;gap:8px;margin-left:auto">
+        <button type="button" id="sc-browse-customers-btn" class="btn-sm" title="Manage all customers">Manage Customers</button>
+        <button type="button" id="sc-apply-btn" class="btn-primary">Apply Credit</button>
       </div>
     </div>
   </div>
 </div>
 
-<!-- ── Inventory Reprice Preview & Apply Modal ──────────────────── -->
-<div id="reprice-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reprice-modal-title">
-  <div class="modal">
-    <div class="modal-header">
-      <div style="display:flex;align-items:center;gap:10px">
-        <strong id="reprice-modal-title">Inventory Repricing</strong>
-        <button type="button" class="tool-help-btn" data-tool-help="reprice" title="About Inventory Repricing" aria-label="Help: Inventory Repricing" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-        </button>
-        <button type="button" id="reprice-edit-settings-btn" class="btn-sm">
-          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-          <span>Edit Rules</span>
-        </button>
-      </div>
-      <button id="close-reprice-btn" class="btn-sm">Close (Esc)</button>
-    </div>
-    <div class="modal-body">
-      <div class="reprice-top-bar">
-        <div id="reprice-config-summary" class="reprice-cfg-chips"></div>
-        <button type="button" id="reprice-run-btn" class="btn-primary btn-sm">Run Reprice Preview</button>
-      </div>
-      <div id="reprice-status" class="status-line">Click Run Reprice Preview to evaluate your live TCGplayer inventory.</div>
-      <div id="reprice-error" class="error-box"></div>
-      <div id="reprice-kpis" class="reprice-kpis" style="display:none"></div>
-      <div style="display:flex;gap:8px;flex-shrink:0">
-        <input id="reprice-filter-input" type="text" placeholder="Filter changes by card name, set, #, game, or SKU…" style="flex:1" />
-      </div>
-      <div id="reprice-table-wrap" class="reprice-table-wrap">
-        <div class="history-empty">Click <strong>Run Reprice Preview</strong> to fetch live inventory and calculate price changes.</div>
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button type="button" id="reprice-velocity-btn" disabled title="Fetch 90-day market-wide sales for each in-stock SKU and download an analysis CSV (does not change any prices)">
-        <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
-        <span>Sales Velocity Analysis</span>
-      </button>
-      <button type="button" id="reprice-download-btn" disabled>Download Repriced CSV</button>
-      <button type="button" id="reprice-apply-btn" class="btn-success" disabled>Apply Price Changes to Live</button>
-    </div>
-  </div>
-</div>
-
-<!-- ── Confirm & Live Apply Reprice Modal ─────────────────────────── -->
+<!-- Confirm & Live Apply Reprice Modal -->
 <div id="reprice-apply-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reprice-apply-title">
-  <div class="modal">
+  <div class="modal modal--sm">
     <div class="modal-header">
       <strong id="reprice-apply-title">Confirm Live Reprice</strong>
-      <button type="button" id="reprice-apply-close-x" class="btn-sm">Close</button>
+      <button type="button" id="reprice-apply-close-x" class="btn-sm">Close (Esc)</button>
     </div>
     <div class="modal-body">
       <div id="reprice-apply-summary" style="font-size:13px;line-height:1.6"></div>
@@ -1125,89 +1621,10 @@
     </div>
   </div>
 </div>
-<div id="displays-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="displays-modal-title">
-  <div class="modal">
-    <div class="modal-header">
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <strong id="displays-modal-title">Card Displays</strong>
-        <button type="button" class="tool-help-btn" data-tool-help="displays" title="About Card Displays" aria-label="Help: Card Displays" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-        </button>
-        <span id="displays-summary-chip" class="reprice-cfg-chip">0 SKUs</span>
-      </div>
-      <button type="button" id="close-displays-btn" class="btn-sm">Close (Esc)</button>
-    </div>
-    <div class="modal-body">
-      <div id="displays-pl-tabs" class="displays-pl-tabs" role="tablist" aria-label="Display product lines"></div>
 
-      <!-- Magic-specific sectioning controls -->
-      <div id="displays-mtg-bar" class="displays-mtg-bar" style="display:none">
-        <div id="displays-color-pills" class="displays-color-pills" role="tablist" aria-label="Magic color filter"></div>
-        <div class="displays-mtg-actions">
-          <label style="font-size:12px;white-space:nowrap;color:var(--muted)">Section by</label>
-          <select id="displays-color-mode" aria-label="Magic section mode" style="width:auto">
-            <option value="none">No Sections</option>
-            <optgroup label="By Color">
-              <option value="color" selected>Card Color</option>
-              <option value="identity">Color Identity</option>
-            </optgroup>
-            <optgroup label="By Theme">
-              <option value="type">Card Type</option>
-              <option value="set">Set</option>
-            </optgroup>
-          </select>
-          <button type="button" id="displays-sync-colors-btn" class="btn-sm">Sync MTG Colors</button>
-          <span style="color:var(--border);margin:0 2px">|</span>
-          <label class="alerts-check-label" title="Show only cards on EDHREC's top-played Commander staples list">
-            <input type="checkbox" id="displays-staples-toggle" />
-            <span>EDHREC Staples</span>
-          </label>
-          <button type="button" id="displays-sync-staples-btn" class="btn-sm" title="Refresh EDHREC staple list (cached 7 days)">↻</button>
-          <span id="displays-staples-status" style="font-size:11px;color:var(--muted);white-space:nowrap"></span>
-        </div>
-      </div>
-
-      <!-- Search, sort & min-price filter toolbar -->
-      <div class="displays-toolbar">
-        <input id="displays-search" type="text" placeholder="Filter by name, set, #, SKU — or type:dragon to match type line only" style="flex:1;min-width:170px" />
-        <select id="displays-sort" aria-label="Sort price field" style="width:auto">
-          <option value="listed">Listed Price ↓</option>
-          <option value="market">Market Price ↓</option>
-          <option value="popularity">Popularity (EDHREC) ↓</option>
-        </select>
-        <div id="displays-min-presets" class="displays-min-presets" role="group" aria-label="Minimum price presets">
-          <button type="button" class="btn-sm active" data-min="0">All</button>
-          <button type="button" class="btn-sm" data-min="5">$5+</button>
-          <button type="button" class="btn-sm" data-min="10">$10+</button>
-          <button type="button" class="btn-sm" data-min="20">$20+</button>
-          <button type="button" class="btn-sm" data-min="50">$50+</button>
-        </div>
-        <label class="displays-min-input-wrap">
-          <span>Min $</span>
-          <input id="displays-min-price" type="number" min="0" step="1" value="0" style="width:68px;text-align:right" />
-        </label>
-        <label class="alerts-check-label">
-          <input id="displays-exclude-sealed" type="checkbox" checked />
-          <span>Exclude sealed</span>
-        </label>
-      </div>
-
-      <div id="displays-status" class="status-line">Ordered most expensive to least expensive in live inventory.</div>
-      <div id="displays-error" class="error-box"></div>
-      <div id="displays-content" class="displays-content">
-        <div class="history-empty">Load inventory to inspect card display lists.</div>
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button type="button" id="displays-print-btn" disabled>Print List</button>
-      <button type="button" id="displays-export-btn" class="btn-primary" disabled>Export CSV</button>
-    </div>
-  </div>
-</div>
-
-<!-- ── Blocking Connection Gate Modal (shown only when disconnected) ── -->
+<!-- Blocking Connection Gate Modal -->
 <div id="connection-gate-modal" class="modal-backdrop gate-backdrop" role="dialog" aria-modal="true" aria-labelledby="connection-gate-title">
-  <div class="modal">
+  <div class="modal modal--md">
     <div class="modal-header">
       <strong id="connection-gate-title">Connection Required Before Using POS</strong>
     </div>
@@ -1215,8 +1632,6 @@
       <p style="font-size:13px;color:var(--muted);line-height:1.5">
         Resolve the disconnected service(s) below to continue. Any items already in your cart are preserved.
       </p>
-
-      <!-- TCGplayer Seller Portal card -->
       <div id="gate-tcgp-card" class="gate-card">
         <div class="gate-card-head">
           <span class="gate-card-title">TCGplayer Seller Portal</span>
@@ -1234,8 +1649,6 @@
           </div>
         </div>
       </div>
-
-      <!-- Google Sheets card -->
       <div id="gate-sheets-card" class="gate-card">
         <div class="gate-card-head">
           <span class="gate-card-title">Google Sheets (Sales Log)</span>
@@ -1249,6 +1662,7 @@
           <div class="gate-actions" style="margin-top:10px">
             <button type="button" id="gate-auth-sheets-btn" class="btn-primary btn-sm">Authorize Google Sheets</button>
             <button type="button" id="gate-open-settings-btn" class="btn-sm">Open Settings</button>
+            <button type="button" id="gate-continue-offline-btn" class="btn-sm" title="Use POS now; sales, buys, and credit entries will queue locally until Google Sheets reconnects">Continue Offline (Queue Locally)</button>
             <span id="gate-sheets-msg" class="gate-msg"></span>
           </div>
         </div>
@@ -1257,362 +1671,53 @@
   </div>
 </div>
 
-<!-- ── Settings Overlay + Pane ───────────────────────────────────── -->
-<div id="settings-overlay" class="settings-overlay" aria-hidden="true"></div>
-<aside id="settings-pane" class="settings-pane" role="complementary" aria-label="Settings">
-  <div class="settings-header">
-    <div class="tool-title-group">
-      <h2>Settings</h2>
-      <button type="button" class="tool-help-btn" data-tool-help="settings" title="About Settings" aria-label="Help: Settings" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-        <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-      </button>
+<!-- Keyboard Shortcuts Help Modal (?) -->
+<div id="help-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+  <div class="modal modal--md">
+    <div class="modal-header">
+      <strong id="help-modal-title">Keyboard Shortcuts &amp; Tips</strong>
+      <button id="close-help-btn" class="btn-sm">Close (Esc)</button>
     </div>
-    <button id="close-settings-btn" class="btn-sm" aria-label="Close settings">Close</button>
-  </div>
-  <div class="settings-shell">
-    <nav id="settings-nav" class="settings-nav" role="tablist" aria-label="Settings categories">
-      <button type="button" class="settings-nav-btn active" data-settings-tab="general" role="tab" aria-selected="true">
-        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-        <span>General</span>
-      </button>
-      <button type="button" class="settings-nav-btn" data-settings-tab="inventory" role="tab" aria-selected="false">
-        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>
-        <span>Inventory</span>
-      </button>
-      <button type="button" class="settings-nav-btn" data-settings-tab="repricing" role="tab" aria-selected="false">
-        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/></svg>
-        <span>Repricing</span>
-      </button>
-      <button type="button" class="settings-nav-btn" data-settings-tab="pricing" role="tab" aria-selected="false">
-        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="2" x2="12" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
-        <span>Foil Multipliers</span>
-      </button>
-      <button type="button" class="settings-nav-btn" data-settings-tab="sheets" role="tab" aria-selected="false">
-        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/></svg>
-        <span>Google Sheets</span>
-      </button>
-      <button type="button" class="settings-nav-btn" data-settings-tab="shopify" role="tab" aria-selected="false">
-        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
-        <span>Shopify</span>
-      </button>
-    </nav>
+    <div class="modal-body">
+      <p class="help-tool-note">
+        Use the <strong>left navigation rail</strong> to switch between Register, Orders, Customers, History, Inventory Hub (Reprice / Displays / Prune), and Settings. Click any <strong>?</strong> icon for contextual tool help.
+      </p>
+      <div class="help-section">
+        <div class="help-section-title">Workspace Navigation</div>
+        <div class="help-row"><span>Focus Card Name search</span><span class="help-keys"><kbd class="help-kbd">/</kbd></span></div>
+        <div class="help-row"><span>Open / close Shortcuts panel</span><span class="help-keys"><kbd class="help-kbd">?</kbd></span></div>
+        <div class="help-row"><span>Online Orders workspace</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">O</kbd></span></div>
+        <div class="help-row"><span>Customers workspace</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">U</kbd></span></div>
+        <div class="help-row"><span>Transaction History workspace</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">H</kbd></span></div>
+        <div class="help-row"><span>Inventory Hub — Reprice / Displays / Prune</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">R</kbd> / <kbd class="help-kbd">D</kbd> / <kbd class="help-kbd">N</kbd></span></div>
+        <div class="help-row"><span>Settings workspace</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">,</kbd></span></div>
+        <div class="help-row"><span>Close modal or return to Register</span><span class="help-keys"><kbd class="help-kbd">Esc</kbd></span></div>
+      </div>
 
-    <div class="settings-body">
+      <div class="help-section">
+        <div class="help-section-title">Game Filter (Register)</div>
+        <div class="help-row"><span>All / MTG / PKM / ONE / RFT</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">0</kbd>–<kbd class="help-kbd">4</kbd></span></div>
+      </div>
 
-      <!-- ── Panel 1: General (Appearance + Defaults) ──────────────── -->
-      <section class="settings-section-panel active" data-settings-panel="general">
-        <div class="settings-card">
-          <div class="settings-section-label">Appearance</div>
-          <div class="theme-toggle" role="group" aria-label="Color theme">
-            <button id="theme-dark-btn" aria-pressed="false">
-              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-              <span>Dark</span>
-            </button>
-            <button id="theme-light-btn" class="active" aria-pressed="true">
-              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
-              <span>Light</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="settings-card">
-          <div class="settings-section-label">Register Defaults</div>
-          <div class="settings-row">
-            <label for="settings-default-pl">Default search filter</label>
-            <select id="settings-default-pl" class="settings-select">
-              <option value="0">All Products</option>
-              <option value="1">MTG</option>
-              <option value="3">Pokémon</option>
-              <option value="4">One Piece</option>
-              <option value="89">Riftbound</option>
-            </select>
-          </div>
-          <div class="settings-row">
-            <label for="settings-default-cond">Default condition</label>
-            <select id="settings-default-cond" class="settings-select">
-              <option value="">Any</option>
-            </select>
-          </div>
-          <div class="settings-row">
-            <label for="settings-default-foil">Default foil type</label>
-            <select id="settings-default-foil" class="settings-select">
-              <option value="">Any</option>
-            </select>
-          </div>
-          <div class="settings-row">
-            <label for="settings-tax-rate">Tax rate (%)</label>
-            <input id="settings-tax-rate" type="number" min="0" max="20" step="0.1"
-                   class="settings-num-input" placeholder="0.0" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-hist-page-size">History page size</label>
-            <input id="settings-hist-page-size" type="number" min="5" max="100" step="5"
-                   class="settings-num-input" />
-          </div>
-        </div>
-      </section>
-
-      <!-- ── Panel 2: Inventory ────────────────────────────────────── -->
-      <section class="settings-section-panel" data-settings-panel="inventory">
-        <div class="settings-card">
-          <div class="settings-section-label">TCGplayer Store Inventory</div>
-          <div class="settings-row settings-row--stacked">
-            <label for="settings-seller-key">TCGplayer seller key</label>
-            <input id="settings-seller-key" type="text" class="settings-input"
-                   placeholder="e.g. f25b4f42" autocomplete="off" spellcheck="false" />
-            <span class="settings-hint">Found in your store URL: tcgplayer.com/search/magic?seller=<em>key</em></span>
-          </div>
-          <div class="settings-row settings-row--actions" style="margin-top:8px">
-            <button id="settings-reload-inv" class="btn-sm">Reload inventory</button>
-            <span id="settings-inv-status" class="settings-status"></span>
-          </div>
-          <div class="settings-row settings-row--actions" style="margin-top:4px">
-            <button id="settings-sync-images" class="btn-sm">Sync Missing Images</button>
-            <span id="settings-sync-status" class="settings-status"></span>
-          </div>
-        </div>
-      </section>
-
-      <!-- ── Panel 3: Inventory Repricing ──────────────────────────── -->
-      <section class="settings-section-panel" data-settings-panel="repricing">
-        <div class="settings-card">
-          <div class="settings-section-label">Repricing Rules</div>
-          <p class="settings-panel-desc">
-            Standard Level 4 fees (10.75% commission capped at $75 + 2.5% CC incl. tax + $0.30 flat), pure ROI on buy cost (40% very high velocity / 20% standard), and Free Shipping over $5 ($0 sort rank even under $5, using actual Sheets &lt;$5 cart avg).
-          </p>
-          <div class="settings-row">
-            <label for="settings-reprice-skip-sealed">Skip sealed (Unopened) products</label>
-            <input id="settings-reprice-skip-sealed" type="checkbox" checked />
-          </div>
-          <div class="settings-row">
-            <label for="settings-reprice-cost">Cost % (decimal)</label>
-            <input id="settings-reprice-cost" type="number" min="0" max="1" step="0.01"
-                   class="settings-num-input" placeholder="0.55" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-reprice-profit">High-velocity ROI floor (decimal)</label>
-            <input id="settings-reprice-profit" type="number" min="0" max="5" step="0.01"
-                   class="settings-num-input" placeholder="0.40" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-reprice-shipping">Out-of-pocket shipping ($)</label>
-            <input id="settings-reprice-shipping" type="number" min="0" max="50" step="0.01"
-                   class="settings-num-input" placeholder="0.82" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-reprice-buyer-shipping">Buyer shipping ($) (0 = Free over $5)</label>
-            <input id="settings-reprice-buyer-shipping" type="number" min="0" max="50" step="0.01"
-                   class="settings-num-input" placeholder="0.00" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-reprice-min-price">Minimum listing price ($)</label>
-            <input id="settings-reprice-min-price" type="number" min="0.01" max="100" step="0.01"
-                   class="settings-num-input" placeholder="0.15" />
-          </div>
-          <div class="settings-section-label" style="margin-top:10px">Velocity Tiers</div>
-          <div class="settings-row">
-            <label for="settings-reprice-hot-cutoff">High-velocity 30d txn cutoff ($5–$25 base, scaled by price)</label>
-            <input id="settings-reprice-hot-cutoff" type="number" min="1" max="500" step="1"
-                   class="settings-num-input" placeholder="12" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-reprice-dead-profit">Standard min ROI floor (decimal)</label>
-            <input id="settings-reprice-dead-profit" type="number" min="0" max="2" step="0.05"
-                   class="settings-num-input" placeholder="0.20" />
-          </div>
-          <div class="settings-section-label" style="margin-top:10px">Guardrails</div>
-          <div class="settings-row">
-            <label for="settings-reprice-max-drop-pct">Max % drop vs current on &gt;$5 cards (0=off)</label>
-            <input id="settings-reprice-max-drop-pct" type="number" min="0" max="90" step="1"
-                   class="settings-num-input" placeholder="25" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-reprice-tracked-threshold">Tracked shipping threshold ($)</label>
-            <input id="settings-reprice-tracked-threshold" type="number" min="1" max="500" step="1"
-                   class="settings-num-input" placeholder="50" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-reprice-tracked-shipping">Tracked out-of-pocket shipping ($)</label>
-            <input id="settings-reprice-tracked-shipping" type="number" min="0" max="50" step="0.25"
-                   class="settings-num-input" placeholder="10.00" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-reprice-sub5-cart-avg">Fallback &lt;$5 free-ship cart avg ($) (auto from Sheets)</label>
-            <input id="settings-reprice-sub5-cart-avg" type="number" min="5" max="35" step="0.50"
-                   class="settings-num-input" placeholder="10.00" />
-          </div>
-          <div class="settings-row">
-            <label for="settings-reprice-live-check">Live-check #1 listings (raise to 2nd lowest − $0.01)</label>
-            <input id="settings-reprice-live-check" type="checkbox" checked />
-          </div>
-          <div class="settings-row">
-            <label for="settings-reprice-live-check-min-market">Live-check min market price ($) (0=all)</label>
-            <input id="settings-reprice-live-check-min-market" type="number" min="0" max="500" step="0.50"
-                   class="settings-num-input" placeholder="3.00" />
-          </div>
-          <div class="settings-row settings-row--stacked" style="margin-top:4px">
-            <label for="settings-reprice-category">Category filter (blank = all categories)</label>
-            <input id="settings-reprice-category" type="text" class="settings-input"
-                   placeholder="All categories (e.g. Magic, Pokemon, One Piece)" autocomplete="off" />
-          </div>
-          <div class="settings-row settings-row--actions" style="margin-top:10px;justify-content:space-between">
-            <button type="button" id="settings-reprice-open-btn" class="btn-primary btn-sm">Preview &amp; Reprice Inventory…</button>
-            <button type="button" id="settings-reprice-reset" class="btn-sm">Reset Defaults</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- ── Panel 4: Foil Multipliers ─────────────────────────────── -->
-      <section class="settings-section-panel" data-settings-panel="pricing">
-        <div class="settings-card">
-          <div class="settings-section-label">Fallback Foil Multipliers</div>
-          <p class="settings-panel-desc">
-            Used only when an unlisted card has no exact per-SKU TCGplayer market price.
-          </p>
-          <div id="settings-mults-container"></div>
-        </div>
-      </section>
-
-      <!-- ── Panel 5: Google Sheets ────────────────────────────────── -->
-      <section class="settings-section-panel" data-settings-panel="sheets">
-        <div class="settings-card">
-          <div class="settings-section-label">Google Sheets Sales Log</div>
-          <div class="settings-row settings-row--stacked">
-            <label for="settings-sheet-id">Spreadsheet ID</label>
-            <input id="settings-sheet-id" type="text" class="settings-input"
-                   placeholder="spreadsheet ID" autocomplete="off" spellcheck="false" />
-          </div>
-          <div class="settings-row" style="margin-top:6px">
-            <label for="settings-sheet-tab">In-Store Sales tab</label>
-            <select id="settings-sheet-tab" class="settings-select settings-select--wide"></select>
-          </div>
-          <div class="settings-row">
-            <label for="settings-sheet-online-tab">Online Sales tab</label>
-            <select id="settings-sheet-online-tab" class="settings-select settings-select--wide"></select>
-          </div>
-          <div class="settings-row">
-            <label for="settings-sheet-summary-tab">Summary tab</label>
-            <select id="settings-sheet-summary-tab" class="settings-select settings-select--wide"></select>
-          </div>
-          <div class="settings-row">
-            <label for="settings-sheet-credit-tab">Store Credit tab</label>
-            <select id="settings-sheet-credit-tab" class="settings-select settings-select--wide"></select>
-          </div>
-          <div class="settings-row">
-            <label for="settings-sheet-customers-tab">Customers tab</label>
-            <select id="settings-sheet-customers-tab" class="settings-select settings-select--wide"></select>
-          </div>
-          <div class="settings-row settings-row--actions" style="margin-top:8px">
-            <button id="settings-test-sheets" type="button" class="btn-sm">Test Connection</button>
-            <button id="settings-refresh-tabs" type="button" class="btn-sm" title="Reload visible tab names from Google Sheets">Refresh Tabs</button>
-            <span id="settings-sheets-status" class="settings-status"></span>
-          </div>
-          <div class="settings-row settings-row--actions" style="margin-top:6px">
-            <button id="settings-sync-online-sheets" type="button" class="btn-primary btn-sm">Sync Online Sales &amp; Summary</button>
-            <button id="settings-backfill-online-sheets" type="button" class="btn-sm" title="Fetch and backfill all active online orders from the last 2 years (deduplicated &amp; checkpointed every 100 orders)">Backfill 2 Years</button>
-            <span id="settings-online-sheets-status" class="settings-status"></span>
-          </div>
-          <p class="settings-panel-desc" style="margin-top:4px;margin-bottom:0">
-            Appends new TCGplayer online orders to the assigned <strong>Online Sales</strong> tab (deduplicated by Order #) and refreshes KPI formulas &amp; 3 velocity charts in the assigned <strong>Summary</strong> tab without touching In-Store Sales. Use <strong>Backfill 2 Years</strong> for historical orders (<code>LastTwoYears</code>).
-          </p>
-        </div>
-      </section>
-
-      <!-- ── Panel 7: Shopify ─────────────────────────────────────── -->
-      <section class="settings-section-panel" data-settings-panel="shopify">
-        <!-- Connection -->
-        <div class="settings-card">
-          <div class="settings-section-label">Shopify Connection</div>
-          <p class="settings-panel-desc" style="margin-top:0;margin-bottom:10px">
-            Connect to your Shopify store to automatically create an order in Shopify
-            after every in-store sale. Requires a custom or public app installed on your
-            store with the <strong>write_orders</strong> scope.<br>
-            Add this URL as a redirect URI in your Shopify app settings:<br>
-            <code id="settings-shopify-redirect-uri" class="settings-panel-desc" style="font-size:11px;user-select:all"></code>
-          </p>
-          <div class="settings-row">
-            <label for="settings-shopify-enabled">Enable Shopify sync</label>
-            <label class="toggle-switch" aria-label="Enable Shopify sync">
-              <input id="settings-shopify-enabled" type="checkbox">
-              <span class="toggle-track"></span>
-            </label>
-          </div>
-          <div class="settings-row settings-row--stacked">
-            <label for="settings-shopify-shop">Shop domain</label>
-            <input id="settings-shopify-shop" type="text" class="settings-input"
-                   placeholder="mystore.myshopify.com" autocomplete="off" spellcheck="false" />
-          </div>
-          <div class="settings-row settings-row--stacked">
-            <label for="settings-shopify-client-id">Client ID (API key)</label>
-            <input id="settings-shopify-client-id" type="text" class="settings-input"
-                   placeholder="Shopify API key" autocomplete="off" spellcheck="false" />
-          </div>
-          <div class="settings-row settings-row--stacked">
-            <label for="settings-shopify-client-secret">Client secret</label>
-            <input id="settings-shopify-client-secret" type="password" class="settings-input"
-                   placeholder="Shopify API secret key" autocomplete="new-password" spellcheck="false" />
-          </div>
-          <div class="settings-row settings-row--actions" style="margin-top:8px">
-            <button id="settings-shopify-connect-btn" type="button" class="btn-primary btn-sm">Connect / Authorize</button>
-            <button id="settings-shopify-disconnect-btn" type="button" class="btn-sm" hidden>Disconnect</button>
-            <button id="settings-shopify-test-btn" type="button" class="btn-sm" hidden>Test Connection</button>
-            <span id="settings-shopify-status" class="settings-status"></span>
-          </div>
-        </div>
-        <!-- Location (shown after connecting) -->
-        <div class="settings-card" id="settings-shopify-location-card" hidden>
-          <div class="settings-section-label">Order Location</div>
-          <p class="settings-panel-desc" style="margin-top:0;margin-bottom:10px">
-            Optional. Select the Shopify location to associate with new orders (for
-            multi-location stores). Leave blank to use Shopify's default.
-          </p>
-          <div class="settings-row settings-row--stacked">
-            <label for="settings-shopify-location-select">Location</label>
-            <select id="settings-shopify-location-select" class="settings-select settings-select--wide">
-              <option value="">— Shopify default —</option>
-            </select>
-          </div>
-          <div class="settings-row settings-row--stacked" style="margin-top:4px">
-            <label for="settings-shopify-location-id">Location ID (manual override)</label>
-            <input id="settings-shopify-location-id" type="text" class="settings-input"
-                   placeholder="numeric Shopify location ID (optional)" autocomplete="off" spellcheck="false" />
-          </div>
-          <div class="settings-row settings-row--actions" style="margin-top:4px">
-            <button id="settings-shopify-locations-load" type="button" class="btn-sm">Load Locations</button>
-          </div>
-        </div>
-        <!-- Backfill -->
-        <div class="settings-card" id="settings-shopify-backfill-card" hidden>
-          <div class="settings-section-label">Sync TCGplayer Orders to Shopify</div>
-          <p class="settings-panel-desc" style="margin-top:0;margin-bottom:10px">
-            Read all orders from the Online Sales tab and push any not yet in Shopify.
-            New orders are also synced automatically after each background TCGplayer
-            import — this button is for backfilling historical orders or retrying failures.
-            Orders already pushed are skipped. Synced order IDs are tracked in the
-            "Shopify Sync" sheet tab shared across all instances.
-          </p>
-          <div class="settings-row" style="margin-bottom:6px">
-            <span id="settings-shopify-backfill-summary" class="settings-panel-desc" style="font-style:italic"></span>
-          </div>
-          <!-- Progress bar (hidden until a sync is running) -->
-          <div id="settings-shopify-backfill-progress-wrap" hidden style="margin-bottom:8px">
-            <progress id="settings-shopify-backfill-progress" value="0" max="100" style="width:100%;height:8px"></progress>
-            <div id="settings-shopify-backfill-progress-label" style="font-size:11px;margin-top:2px;color:var(--text-secondary)"></div>
-          </div>
-          <div class="settings-row settings-row--actions">
-            <button id="settings-shopify-backfill-btn" type="button" class="btn-primary btn-sm">Sync TCGplayer Orders</button>
-            <button id="settings-shopify-backfill-cancel-btn" type="button" class="btn-sm" hidden>Cancel</button>
-            <button id="settings-shopify-backfill-reset-btn" type="button" class="btn-sm btn-danger-outline">Reset Sync History</button>
-          </div>
-          <div id="settings-shopify-backfill-errors" hidden style="margin-top:8px;font-size:11px;color:var(--color-warn)"></div>
-        </div>
-      </section>
-
+      <div class="help-section">
+        <div class="help-section-title">Register, Buy Mode &amp; Scanner</div>
+        <div class="help-row"><span>Toggle Sell / Buy Mode</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">B</kbd></span></div>
+        <div class="help-row"><span>Quick Price Check modal</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">P</kbd></span></div>
+        <div class="help-row"><span>Toggle Webcam Scanner sidebar</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">S</kbd></span></div>
+        <div class="help-row"><span>Capture webcam frame</span><span class="help-keys"><kbd class="help-kbd">Space</kbd></span></div>
+        <div class="help-row"><span>Toggle In Stock Only filter</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">I</kbd></span></div>
+        <div class="help-row"><span>Store Credit input / Pick Buy Customer</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">K</kbd></span></div>
+        <div class="help-row"><span>Complete Sale / Complete Buy</span><span class="help-keys"><kbd class="help-kbd">Ctrl</kbd>+<kbd class="help-kbd">Enter</kbd></span></div>
+        <div class="help-row"><span>Clear Active Cart / Buy List</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">Backspace</kbd></span></div>
+        <div class="help-row"><span>Navigate search results / typeahead</span><span class="help-keys"><kbd class="help-kbd">↑</kbd><kbd class="help-kbd">↓</kbd><kbd class="help-kbd">←</kbd><kbd class="help-kbd">→</kbd></span></div>
+        <div class="help-row"><span>Override a cart/buy row price</span><span class="help-keys"><kbd class="help-kbd">Click Price</kbd></span></div>
+        <div class="help-row"><span>Reset cart sidebar width</span><span class="help-keys"><kbd class="help-kbd">Double-click Divider</kbd></span></div>
+      </div>
     </div>
   </div>
-</aside>
+</div>
 
-<!-- ── Script ────────────────────────────────────────────────────── -->
+<!-- ── Scripts & Utility Roots ─────────────────────────────────── -->
 <script type="module" src="../src/ui/pos.js"></script>
 <div id="card-preview"><img id="card-preview-img" alt="" /></div>
 <div id="displays-print-root" aria-hidden="true"></div>
@@ -1621,62 +1726,5 @@
 <div id="tool-help-popover" class="tool-help-popover" role="dialog" aria-labelledby="tool-help-title" hidden></div>
 <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
 
-<!-- ── Prune Inventory Modal ─────────────────────────────────────── -->
-<div id="prune-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="prune-modal-title" hidden>
-  <div class="modal">
-    <div class="modal-header">
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <strong id="prune-modal-title">Prune Inventory</strong>
-        <button type="button" class="tool-help-btn" data-tool-help="prune" title="About Prune Inventory" aria-label="Help: Prune Inventory" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
-          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-        </button>
-      </div>
-      <button type="button" id="close-prune-btn" class="btn-sm">Close (Esc)</button>
-    </div>
-    <div class="modal-body">
-
-      <!-- Controls bar -->
-      <div class="prune-controls-bar" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <label style="display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px">
-          Game
-          <select id="prune-game-select" aria-label="Filter by game" style="width:auto"></select>
-        </label>
-        <label style="display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px">
-          Market price ≤
-          <span style="position:relative;display:inline-flex;align-items:center">
-            <span style="position:absolute;left:7px;color:var(--muted);font-size:13px;pointer-events:none">$</span>
-            <input id="prune-threshold-input" type="number" min="0" step="0.01" value="0.25"
-              style="width:72px;padding-left:18px" aria-label="Market price threshold" />
-          </span>
-        </label>
-        <div id="prune-presets-bar" role="group" aria-label="Quick thresholds" style="display:flex;gap:4px">
-          <button type="button" class="btn-sm" data-prune-preset="0.25">¢25</button>
-          <button type="button" class="btn-sm" data-prune-preset="0.50">¢50</button>
-          <button type="button" class="btn-sm" data-prune-preset="1.00">$1</button>
-          <button type="button" class="btn-sm" data-prune-preset="2.00">$2</button>
-        </div>
-        <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);cursor:pointer;margin-left:4px">
-          <input type="checkbox" id="prune-no-price-chk" />
-          Include cards with no market price data
-        </label>
-        <button type="button" id="prune-print-btn" class="btn-sm" title="Print prune list" style="margin-left:auto" disabled>🖨 Print</button>
-      </div>
-
-      <!-- Summary line -->
-      <p id="prune-summary" style="font-size:12px;color:var(--muted);margin:0"></p>
-
-      <!-- Results table -->
-      <div id="prune-content"></div>
-
-    </div>
-    <div class="modal-footer">
-      <span id="prune-status" style="flex:1;font-size:12px;color:var(--muted)"></span>
-      <button type="button" id="prune-export-btn" class="btn-sm" disabled>Download CSV</button>
-      <button type="button" id="prune-remove-btn" class="btn-primary btn-sm" style="background:var(--error,#c0392b)" disabled>
-        Remove 0 SKUs from inventory
-      </button>
-    </div>
-  </div>
-</div>
 </body>
 </html>

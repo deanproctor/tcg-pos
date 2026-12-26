@@ -15,30 +15,42 @@ import { idbGet, idbSet, IDB_KEYS } from "../api/idbCache.js";
 import { syncInventoryAgeFromCsv } from "./sheetsAnalytics.js";
 import {
   app, state, el, hooks, PRODUCT_LINE_CONFIGS,
-  mergeProductLineMetadata, markSessionExpired, normSetToken, sleep,
+  mergeProductLineMetadata, markSessionExpired, normSetToken, sleep, showToast,
 } from "./posState.js";
 import { resolvePrice, hydrateRowMarketPricing } from "./pricing.js";
 import { renderCart } from "./cart.js";
 import { initSetTypeahead, initCardNameTypeahead } from "./typeahead.js";
 
-let _imageSyncPromise     = null;
-let _loadInvPromise       = null;
-let _freshnessTimer       = null;
+let _imageSyncPromise = null;
+let _loadInvPromise   = null;
+let _freshnessTimer   = null;
+let _invLoadError     = false;
+let _cachedSnapTs     = 0;
+
+function formatAgeLabel(ts) {
+  if (!ts) return "";
+  const mins = Math.floor((Date.now() - ts) / 60_000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  return `${hrs}h ago`;
+}
 
 function formatInventoryAgeSuffix(isCached = false) {
-  if (isCached) return " (cached · refreshing…)";
+  if (isCached) {
+    const age = formatAgeLabel(_cachedSnapTs);
+    return age ? ` (cached ${age} · refreshing…)` : " (cached · refreshing…)";
+  }
   if (!app.inventoryLoadedAt) return "";
-  const mins = Math.floor((Date.now() - app.inventoryLoadedAt) / 60_000);
-  if (mins < 1) return " · just now ⟳";
-  if (mins < 60) return ` · ${mins}m ago ⟳`;
-  const hrs = Math.floor(mins / 60);
-  return ` · ${hrs}h ago ⟳`;
+  return ` · ${formatAgeLabel(app.inventoryLoadedAt)} ⟳`;
 }
 
 export function renderInventoryStatusText({ isCached = false } = {}) {
   if (!el.inventoryStatus || app.inventory.size === 0) return;
   const inStockSkuCount = app.inventory.inStockSkuCount ?? app.inventory.skuCount ?? app.inventory.size;
   const totalCards      = app.inventory.totalCards ?? 0;
+  const mins = app.inventoryLoadedAt ? Math.floor((Date.now() - app.inventoryLoadedAt) / 60_000) : 0;
+  el.inventoryStatus.classList.toggle("inventory-status-btn--stale", !isCached && !_invLoadError && mins >= 45);
   el.inventoryStatus.textContent =
     `Inventory: ${inStockSkuCount.toLocaleString()} SKUs · ${totalCards.toLocaleString()} cards` +
     formatInventoryAgeSuffix(isCached);
@@ -49,14 +61,14 @@ export function initInventoryRefreshUI() {
     if (_loadInvPromise) return;
     el.inventoryStatus.disabled = true;
     try {
-      await loadInventory();
+      await loadInventory({ manual: true });
     } finally {
       if (el.inventoryStatus) el.inventoryStatus.disabled = false;
     }
   });
   if (!window.__POS_TEST_MODE && !_freshnessTimer) {
     _freshnessTimer = setInterval(() => {
-      if (app.inventoryLoadedAt > 0 && !_loadInvPromise) {
+      if (!_invLoadError && app.inventoryLoadedAt > 0 && !_loadInvPromise) {
         renderInventoryStatusText({ isCached: false });
       }
     }, 60_000);
@@ -614,7 +626,11 @@ function ingestInventoryMetadata(invMap) {
 
 function applyParsedInventory(csv, { isCached = false } = {}) {
   app.inventory = parseLiveExportCSV(csv);
-  if (!isCached) app.inventoryLoadedAt = Date.now();
+  if (!isCached) {
+    app.inventoryLoadedAt = Date.now();
+    _invLoadError = false;
+    el.inventoryStatus?.classList.remove("inventory-status-btn--err", "inventory-status-btn--stale");
+  }
   app.priceCache.clear();
   enrichInventoryWithSetCodes();
   ingestInventoryMetadata(app.inventory);
@@ -634,7 +650,7 @@ function applyParsedInventory(csv, { isCached = false } = {}) {
   return { cacheStats, skuCount, inStockSkuCount, totalCards };
 }
 
-export async function loadInventory() {
+export async function loadInventory({ manual = false } = {}) {
   if (_loadInvPromise) return _loadInvPromise;
 
   _loadInvPromise = (async () => {
@@ -650,6 +666,7 @@ export async function loadInventory() {
           loadProductIdCache(),
         ]);
         if (cachedSnap?.csv && typeof cachedSnap.csv === "string") {
+          _cachedSnapTs = Number(cachedSnap.ts) || 0;
           applyParsedInventory(cachedSnap.csv, { isCached: true });
           appliedCached = true;
         }
@@ -660,6 +677,12 @@ export async function loadInventory() {
       const csv = await liveCsvPromise;
       const { cacheStats, skuCount, inStockSkuCount, totalCards } = applyParsedInventory(csv, { isCached: false });
       idbSet(IDB_KEYS.INVENTORY_CSV, { csv, ts: Date.now() }).catch(() => {});
+      if (manual) {
+        showToast(`Live inventory updated (${inStockSkuCount.toLocaleString()} in-stock SKUs).`, {
+          variant:    "success",
+          durationMs: 2600,
+        });
+      }
       if (!window.__POS_TEST_MODE) {
         syncInventoryAgeFromCsv(csv, { interactive: false }).catch(() => {});
       }
@@ -690,6 +713,8 @@ export async function loadInventory() {
       return { ok: true, skuCount, inStockSkuCount, totalCards };
     } catch (e) {
       console.warn("[POS] Inventory load failed:", e.message);
+      _invLoadError = true;
+      el.inventoryStatus?.classList.add("inventory-status-btn--err");
       if (e.message === "SessionExpired") {
         markSessionExpired();
         el.inventoryStatus.textContent = "Session expired — inventory not updated";
@@ -697,6 +722,12 @@ export async function loadInventory() {
         el.inventoryStatus.textContent = app.inventory.size > 0
           ? `Inventory refresh failed (using ${(app.inventory.skuCount ?? app.inventory.size).toLocaleString()} ${appliedCached ? "cached" : "loaded"} SKUs)`
           : "Inventory unavailable — Market prices used";
+        if (app.inventory.size === 0) {
+          showToast("Could not load live TCGplayer inventory — falling back to Market prices.", {
+            variant:    "warn",
+            durationMs: 5500,
+          });
+        }
       }
       for (const r of state.cart) {
         if (!r.fromInventory && r.tcgplayerId && (!r.skuMap || !r.skuPrices)) {

@@ -19,10 +19,11 @@ import {
   getEdhrecStapleNames,
 } from "../api/edhrecApi.js";
 import {
-  app, el, hooks, PRODUCT_LINE_CONFIGS,
+  app, state, el, hooks, PRODUCT_LINE_CONFIGS,
   renderConditionBadge, getRowProductLineId,
-  trapFocus, fmt, esc, iconSvg, buildTcgUrl,
+  showToast, fmt, esc, iconSvg, buildTcgUrl,
 } from "./posState.js";
+import { addCardToCartWithFlash } from "./cart.js";
 
 const COLOR_DOT_CLASSES = {
   black:      "display-color-pill--black",
@@ -47,7 +48,6 @@ const TYPE_DOT_CLASSES = {
   other:        "display-color-pill--type-other",
 };
 
-let _trapCleanup      = null;
 let _productLines     = [];
 let _selectedPlKey    = "1";
 let _colorFilter      = "all";
@@ -185,6 +185,7 @@ function renderDisplayTable(items, key, limit) {
         <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:700">${fmt(it.listedPrice)}</td>
         <td style="text-align:right;font-variant-numeric:tabular-nums;color:${mktDiffers ? "var(--text)" : "var(--muted)"}">${it.marketPrice > 0 ? fmt(it.marketPrice) : "—"}</td>
         <td style="text-align:right;white-space:nowrap">
+          <button type="button" class="result-micro-btn" data-disp-add="${it.skuId}" title="${state.isBuyMode ? "Add to Buy List" : "Add to Cart"}">${state.isBuyMode ? "+ Buy" : "+ Cart"}</button>
           <button type="button" class="result-micro-btn" data-disp-pc="${it.skuId}" title="Quick Price Check" aria-label="Quick Price Check for ${esc(it.cardName)}">${iconSvg("dollar", "ui-icon ui-icon--sm")}</button>
           <button type="button" class="result-micro-btn" data-disp-sa="${it.skuId}" title="Edit inventory" aria-label="Edit inventory for ${esc(it.cardName)}">${iconSvg("sliders", "ui-icon ui-icon--sm")}</button>
         </td>
@@ -236,9 +237,7 @@ async function loadEdhrecStaples({ force = false } = {}) {
       setStatus(`${count} staples`);
     } else {
       // Fetches succeeded but parser found nothing — the wire format may have changed.
-      // Don't uncheck the toggle; leave the status as a warning so the user can
-      // open DevTools and share the [edhrecApi] debug output.
-      setStatus("⚠ 0 cards parsed — check console for debug output");
+      setStatus("⚠ Could not load EDHREC list — click ↻ to retry");
     }
   } catch (err) {
     setStatus(`Error: ${err?.message || "fetch failed"}`);
@@ -259,6 +258,15 @@ function renderDisplaysBody() {
 
   renderPlTabs();
   const pl             = getSelectedProductLineObj();
+  const isMtgPl        = Number(pl.plId) === 1 || String(pl.productLineName || "").toLowerCase().startsWith("magic");
+  const popOpt         = el.displaysSort?.querySelector('option[value="popularity"]');
+  if (popOpt) {
+    popOpt.hidden   = !isMtgPl;
+    popOpt.disabled = !isMtgPl;
+  }
+  if (!isMtgPl && el.displaysSort?.value === "popularity") {
+    el.displaysSort.value = "listed";
+  }
   const sortBy         = el.displaysSort?.value || "listed";
   const minPrice       = Number(el.displaysMinPrice?.value) || 0;
   const excludeSealed  = Boolean(el.displaysExcludeSealed?.checked ?? true);
@@ -272,8 +280,7 @@ function renderDisplaysBody() {
   }
 
   // Staples filter only makes sense for the MTG product line
-  const isMtgPl     = Number(pl.plId) === 1 || String(pl.productLineName || "").toLowerCase().startsWith("magic");
-  const staplesOnly = el.displaysStaplesToggle?.checked && isMtgPl && _edhrecData instanceof Map;
+  const staplesOnly = Boolean(el.displaysStaplesToggle?.checked && isMtgPl && _edhrecData instanceof Map);
   // Pass edhrecData even when "staples only" is off so rows still show inclusion %
   // and so popularity sort works across the full MTG inventory.
   const edhrecDataForPl = isMtgPl && _edhrecData instanceof Map ? _edhrecData : null;
@@ -286,15 +293,26 @@ function renderDisplaysBody() {
     searchQuery,
     mtgMetaByKey:     getAllMtgMetaMap(),
     mtgSectionMode,
-    edhrecData:       staplesOnly ? edhrecDataForPl : (sortBy === "popularity" ? edhrecDataForPl : null),
+    edhrecData:       edhrecDataForPl,
+    filterToStaples:  staplesOnly,
   });
   _lastResult = result;
 
   if (el.displaysSummaryChip) {
-    el.displaysSummaryChip.textContent =
-      `${result.summary.skuCount.toLocaleString()} SKUs · ` +
-      `${result.summary.totalQty.toLocaleString()} cards · ` +
-      `Value ${fmt(result.summary.totalValue)}`;
+    const activeSec = result.isMtg && _colorFilter !== "all"
+      ? result.sections.find(s => s.key === _colorFilter)
+      : null;
+    if (activeSec) {
+      el.displaysSummaryChip.textContent =
+        `${activeSec.label} · ${activeSec.skuCount.toLocaleString()} SKUs · ` +
+        `${activeSec.totalQty.toLocaleString()} cards · ` +
+        `Value ${fmt(activeSec.totalValue)}`;
+    } else {
+      el.displaysSummaryChip.textContent =
+        `${result.summary.skuCount.toLocaleString()} SKUs · ` +
+        `${result.summary.totalQty.toLocaleString()} cards · ` +
+        `Value ${fmt(result.summary.totalValue)}`;
+    }
   }
 
   if (el.displaysMtgBar) {
@@ -344,8 +362,8 @@ function renderDisplaysBody() {
     : result.sections.filter(s => s.key === _colorFilter);
 
   const rowLimit = 30;
-  el.displaysContent.innerHTML = sectionsToRender.map(sec => {
-    const isOpen = _colorFilter !== "all" || sec.skuCount > 0;
+  el.displaysContent.innerHTML = sectionsToRender.map((sec, idx) => {
+    const isOpen = _colorFilter !== "all" || (result.sectionMode === "set" ? idx < 5 : sec.skuCount > 0);
     return `
       <details class="display-color-section display-color-section--${esc(getSectionCssKey(sec.key))}" ${isOpen ? "open" : ""}>
         <summary>
@@ -444,9 +462,14 @@ async function syncMtgColorsIfNeeded({ force = false } = {}) {
 function buildPrintHtml(result, plLabel) {
   const stamp = new Date().toLocaleString();
   const minP = Number(el.displaysMinPrice?.value) || 0;
-  const sortLabel = el.displaysSort?.value === "market" ? "Market Price" : "Listed Price";
+  const sortVal = el.displaysSort?.value || "listed";
+  const sortLabel = sortVal === "market"
+    ? "Market Price"
+    : sortVal === "popularity"
+      ? "Popularity (EDHREC)"
+      : "Listed Price";
 
-  const makeTable = items => `
+  const makeTable = (items, totalCount = items.length) => `
     <table class="print-table">
       <thead>
         <tr>
@@ -471,7 +494,10 @@ function buildPrintHtml(result, plLabel) {
             <td style="text-align:right">${it.marketPrice > 0 ? fmt(it.marketPrice) : "—"}</td>
           </tr>`).join("")}
       </tbody>
-    </table>`;
+    </table>
+    ${totalCount > items.length
+      ? `<div style="font-size:10px;color:#475569;margin-top:4px">Showing top ${items.length} of ${totalCount.toLocaleString()} SKUs — export CSV for the full list.</div>`
+      : ""}`;
 
   const PRINT_LIMIT = 30;
   let bodyHtml = "";
@@ -482,10 +508,10 @@ function buildPrintHtml(result, plLabel) {
     bodyHtml = sections.map(sec => `
       <div class="print-section">
         <h3>${esc(sec.label)} — ${sec.skuCount} SKUs (${sec.totalQty} cards · ${fmt(sec.totalValue)})</h3>
-        ${makeTable(sec.items.slice(0, PRINT_LIMIT))}
+        ${makeTable(sec.items.slice(0, PRINT_LIMIT), sec.items.length)}
       </div>`).join("");
   } else {
-    bodyHtml = `<div class="print-section">${makeTable(result.items.slice(0, PRINT_LIMIT))}</div>`;
+    bodyHtml = `<div class="print-section">${makeTable(result.items.slice(0, PRINT_LIMIT), result.items.length)}</div>`;
   }
 
   return `
@@ -513,6 +539,23 @@ function handleDisplayRowAction(skuId, action) {
   };
   if (action === "pc") {
     hooks.openPriceCheckModal?.(card);
+  } else if (action === "add") {
+    if (state.isBuyMode) {
+      hooks.addCardToBuyList?.({ ...card, marketPrice: it.marketPrice || 0 }, it.foilType, it.condition);
+      showToast(`Added ${it.cardName} to Buy List.`, { variant: "success", durationMs: 2200 });
+    } else {
+      addCardToCartWithFlash({
+        ...card,
+        fromInventory: true,
+        sku:           it.skuId,
+        condition:     it.condition,
+        foilType:      it.foilType,
+        marketPrice:   it.marketPrice || 0,
+        listedPrice:   it.listedPrice || 0,
+        stock:         it.qty,
+      }, it.foilType, it.condition);
+      showToast(`Added ${it.cardName} to Cart.`, { variant: "success", durationMs: 2200 });
+    }
   } else if (action === "sa") {
     hooks.openStockAdjustModal?.({
       sku:         it.skuId,
@@ -550,8 +593,7 @@ export async function openDisplaysModal({ productLineName = "", searchQuery = ""
   }
 
   renderDisplaysBody();
-  el.displaysModal.classList.add("open");
-  _trapCleanup = trapFocus(el.displaysModal);
+  hooks.switchView?.("inventory", { subTab: "displays" });
 
   if (getSelectedProductLineObj().plId === 1) {
     syncMtgColorsIfNeeded({ force: false });
@@ -562,7 +604,9 @@ export function closeDisplaysModal() {
   if (!el.displaysModal) return;
   if (_colorSyncAbort) _colorSyncAbort.abort();
   el.displaysModal.classList.remove("open");
-  if (_trapCleanup) { _trapCleanup(); _trapCleanup = null; }
+  if (state.activeView === "inventory") {
+    hooks.switchView?.("register");
+  }
 }
 
 export function refreshDisplaysIfOpen() {
@@ -576,9 +620,6 @@ export function initDisplaysUI() {
 
   el.displaysBtn?.addEventListener("click", () => openDisplaysModal());
   el.closeDisplaysBtn?.addEventListener("click", closeDisplaysModal);
-  el.displaysModal?.addEventListener("click", e => {
-    if (e.target === el.displaysModal) closeDisplaysModal();
-  });
 
   el.displaysPlTabs?.addEventListener("click", e => {
     const btn = e.target.closest("[data-display-pl]");
@@ -622,7 +663,12 @@ export function initDisplaysUI() {
   });
 
   el.displaysSearch?.addEventListener("input", renderDisplaysBody);
-  el.displaysSort?.addEventListener("change", renderDisplaysBody);
+  el.displaysSort?.addEventListener("change", async () => {
+    if (el.displaysSort.value === "popularity" && !(_edhrecData instanceof Map && _edhrecData.size > 0)) {
+      await loadEdhrecStaples({ force: false });
+    }
+    renderDisplaysBody();
+  });
   el.displaysExcludeSealed?.addEventListener("change", renderDisplaysBody);
 
   el.displaysMinPresets?.addEventListener("click", e => {
@@ -651,6 +697,8 @@ export function initDisplaysUI() {
       renderDisplaysBody();
       return;
     }
+    const addBtn = e.target.closest("[data-disp-add]");
+    if (addBtn) { handleDisplayRowAction(Number(addBtn.dataset.dispAdd), "add"); return; }
     const pcBtn = e.target.closest("[data-disp-pc]");
     if (pcBtn) { handleDisplayRowAction(Number(pcBtn.dataset.dispPc), "pc"); return; }
     const saBtn = e.target.closest("[data-disp-sa]");

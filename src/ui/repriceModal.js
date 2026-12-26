@@ -18,13 +18,11 @@ import {
 import { loadProductIdCache, getCachedProduct } from "../api/httpHelpers.js";
 import { fetchSub5FreeShipCartStats } from "./sheetsAnalytics.js";
 import {
-  app, el, hooks, SETTINGS_DEFAULTS, PRODUCT_LINE_CONFIGS,
+  app, state, el, hooks, SETTINGS_DEFAULTS, PRODUCT_LINE_CONFIGS,
   renderProductLineBadge, renderConditionBadge, getRowProductLineId,
-  markSessionExpired, trapFocus, fmt, esc, iconSvg, buildTcgUrl,
+  markSessionExpired, pushModal, popModal, fmt, esc, iconSvg, buildTcgUrl,
 } from "./posState.js";
 
-let _trapCleanup      = null;
-let _applyTrapCleanup = null;
 let _lastResult       = null;
 let _lastCsv          = null;
 let _lastCartStats    = null;
@@ -33,6 +31,42 @@ let _isApplying       = false;
 let _applyDone        = false;
 let _refreshTimer     = null;
 let _velocityAbort    = null;
+const _excludedSkus   = new Set();
+let _quickFilter      = "all";
+let _sortCol          = "absDiff";
+let _sortDir          = "desc";
+let _visibleLimit     = 200;
+
+function getSelectedChanges() {
+  return (_lastResult?.changes || []).filter(c => !_excludedSkus.has(String(c.sku)));
+}
+
+function getFilteredChanges() {
+  if (!_lastResult?.changes) return [];
+  const q = (el.repriceFilterInput?.value || "").trim().toLowerCase();
+  const list = _lastResult.changes.filter(c => {
+    if (_quickFilter === "raises" && !(c.diff > 0)) return false;
+    if (_quickFilter === "drops"  && !(c.diff < 0)) return false;
+    if (_quickFilter === "spikes") {
+      const { isSpike, isBuyout } = isSpikeOrBuyout(c);
+      if (!isSpike && !isBuyout) return false;
+    }
+    if (!q) return true;
+    return (
+      c.name.toLowerCase().includes(q) ||
+      c.setName.toLowerCase().includes(q) ||
+      c.number.toLowerCase().includes(q) ||
+      c.productLine.toLowerCase().includes(q) ||
+      String(c.sku).includes(q)
+    );
+  });
+  const dir = _sortDir === "asc" ? 1 : -1;
+  return [...list].sort((a, b) => {
+    if (_sortCol === "name") return dir * String(a.name || "").localeCompare(String(b.name || ""));
+    if (_sortCol === "absDiff") return dir * (Math.abs(Number(a.diff) || 0) - Math.abs(Number(b.diff) || 0));
+    return dir * ((Number(a[_sortCol]) || 0) - (Number(b[_sortCol]) || 0));
+  });
+}
 
 function getRepriceSettings() {
   const c = app.settingsCfg || {};
@@ -79,6 +113,10 @@ function renderConfigSummary() {
   }
   if (cfg.maxDropPct > 0) chips.push(`Max Drop ${cfg.maxDropPct}%`);
   if (cfg.category) chips.push(`Category: ${cfg.category}`);
+  if (el.repriceSummaryLine) {
+    el.repriceSummaryLine.textContent =
+      `Buy ${(cfg.cost * 100).toFixed(0)}% · ROI ${(cfg.deadProfit * 100).toFixed(0)}%–${(cfg.profit * 100).toFixed(0)}% · Min ${fmt(cfg.minPrice)}${cfg.category ? ` · ${cfg.category}` : ""}`;
+  }
   el.repriceConfigSummary.innerHTML = chips
     .map(t => `<span class="reprice-cfg-chip">${esc(t)}</span>`)
     .join("");
@@ -121,18 +159,7 @@ function renderKpis(res) {
     </div>`;
 }
 
-const TIER_LABELS = {
-  hot:      "Hot 40%",
-  standard: "20% Floor",
-  dead:     "Dead 20%",
-};
-
-function renderTierBadge(c) {
-  const parts = [];
-  if (c.tier && TIER_LABELS[c.tier]) parts.push(TIER_LABELS[c.tier]);
-  if (c.liveRecoveredUp) parts.push("Live ↑");
-  if (c.guardrailed) parts.push("Guard");
-
+function isSpikeOrBuyout(c) {
   const minMkt     = Number(app.settingsCfg?.posAlertMinMarket ?? SETTINGS_DEFAULTS.posAlertMinMarket);
   const spikePct   = Number(app.settingsCfg?.posAlertSpikePct ?? SETTINGS_DEFAULTS.posAlertSpikePct);
   const spikeDllrs = Number(app.settingsCfg?.posAlertSpikeDollars ?? SETTINGS_DEFAULTS.posAlertSpikeDollars);
@@ -152,10 +179,28 @@ function renderTierBadge(c) {
     ? (mkt > 0 && mkt < 5 ? (loLow < 4.995 ? loLow : hiLow) : (hiLow >= 5 ? hiLow : loLow))
     : 0;
   const isBuyout = mkt >= 2 && lowNet >= mkt * buyoutRat && (lowNet - mkt) >= 3 && old < lowNet * 0.90;
+  return { isSpike, isBuyout };
+}
 
-  const chips = parts.map(label =>
-    `<span class="reprice-cfg-chip" style="padding:1px 5px;font-size:10px">${esc(label)}</span>`
-  );
+function renderTierBadge(c) {
+  const cfg = getRepriceSettings();
+  const tierLabels = {
+    hot:      `Hot ${Math.round(cfg.profit * 100)}%`,
+    standard: `${Math.round(cfg.deadProfit * 100)}% Floor`,
+    dead:     `Dead ${Math.round(cfg.deadProfit * 100)}%`,
+  };
+  const chips = [];
+  if (c.tier && tierLabels[c.tier]) {
+    chips.push(`<span class="reprice-cfg-chip" style="padding:1px 5px;font-size:10px">${esc(tierLabels[c.tier])}</span>`);
+  }
+  if (c.liveRecoveredUp) {
+    chips.push(`<span class="reprice-cfg-chip" style="padding:1px 5px;font-size:10px" title="Raised toward 2nd lowest live competitor (−$0.01)">Live ↑</span>`);
+  }
+  if (c.guardrailed) {
+    chips.push(`<span class="reprice-cfg-chip" style="padding:1px 5px;font-size:10px" title="Capped by max % drop guardrail">Guard</span>`);
+  }
+
+  const { isSpike, isBuyout } = isSpikeOrBuyout(c);
   if (isSpike)  chips.push(`<span class="alert-badge alert-badge--spike" style="padding:1px 5px;font-size:10px">${iconSvg("flame", "ui-icon ui-icon--sm")} Spike</span>`);
   if (isBuyout) chips.push(`<span class="alert-badge alert-badge--buyout" style="padding:1px 5px;font-size:10px">Buyout</span>`);
   return chips.join(" ");
@@ -170,27 +215,29 @@ function renderChangesTable() {
   }
 
   const q = (el.repriceFilterInput?.value || "").trim().toLowerCase();
-  const filtered = q
-    ? _lastResult.changes.filter(c =>
-        c.name.toLowerCase().includes(q) ||
-        c.setName.toLowerCase().includes(q) ||
-        c.number.toLowerCase().includes(q) ||
-        c.productLine.toLowerCase().includes(q) ||
-        String(c.sku).includes(q)
-      )
-    : _lastResult.changes;
+  const filtered = getFilteredChanges();
 
   if (!filtered.length) {
     el.repriceTableWrap.innerHTML = _lastResult.changes.length === 0
       ? `<div class="history-empty" style="color:var(--green)">✓ No price changes needed — your inventory already matches your rules.</div>`
-      : `<div class="history-empty">No price changes match "${esc(q)}".</div>`;
+      : `<div class="history-empty">No price changes match ${q ? `"${esc(q)}"` : "this filter"}.</div>`;
     return;
   }
 
-  const MAX_ROWS = 200;
-  const shown = filtered.slice(0, MAX_ROWS);
-  const truncNote = filtered.length > MAX_ROWS
-    ? `<div style="font-size:11px;color:var(--muted);margin-bottom:6px">Showing top ${MAX_ROWS} of ${filtered.length.toLocaleString()} price changes (sorted by largest $ change). All ${_lastResult.changes.length.toLocaleString()} changes are included on Download / Apply.</div>`
+  const shown = filtered.slice(0, _visibleLimit);
+  const selectedCount = getSelectedChanges().length;
+  const allFilteredSelected = filtered.every(c => !_excludedSkus.has(String(c.sku)));
+  const exclNote = _excludedSkus.size > 0
+    ? ` (${selectedCount.toLocaleString()} of ${_lastResult.changes.length.toLocaleString()} selected to apply)`
+    : ` (all ${_lastResult.changes.length.toLocaleString()} selected)`;
+  const truncNote = filtered.length > shown.length
+    ? `<div style="font-size:11px;color:var(--muted);margin-bottom:6px">Showing ${shown.length.toLocaleString()} of ${filtered.length.toLocaleString()} matching changes${exclNote}.</div>`
+    : (_excludedSkus.size > 0
+        ? `<div style="font-size:11px;color:var(--muted);margin-bottom:6px">${selectedCount.toLocaleString()} of ${_lastResult.changes.length.toLocaleString()} price changes selected to apply.</div>`
+        : "");
+  const sortArrow = col => _sortCol === col ? (_sortDir === "asc" ? " ↑" : " ↓") : "";
+  const moreBtn = filtered.length > shown.length
+    ? `<div style="margin-top:10px;text-align:center"><button type="button" class="btn-sm" data-reprice-more>Show ${Math.min(200, filtered.length - shown.length)} more (${(filtered.length - shown.length).toLocaleString()} remaining)</button></div>`
     : "";
 
   el.repriceTableWrap.innerHTML = `
@@ -198,20 +245,22 @@ function renderChangesTable() {
     <table class="pc-table">
       <thead>
         <tr>
-          <th>Card</th>
+          <th style="width:28px;text-align:center" title="Select all ${filtered.length.toLocaleString()} matching"><input type="checkbox" id="reprice-select-all" aria-label="Select all ${filtered.length.toLocaleString()} matching price changes" ${allFilteredSelected ? "checked" : ""} /></th>
+          <th class="sortable-th" data-reprice-sort="name">Card${sortArrow("name")}</th>
           <th>Cond</th>
-          <th style="text-align:right">Qty</th>
-          <th style="text-align:right">Market</th>
+          <th class="sortable-th" data-reprice-sort="qty" style="text-align:right">Qty${sortArrow("qty")}</th>
+          <th class="sortable-th" data-reprice-sort="marketPrice" style="text-align:right">Market${sortArrow("marketPrice")}</th>
           <th style="text-align:right">Low+Ship</th>
           <th style="text-align:right">Last Sold</th>
-          <th style="text-align:right">Old</th>
-          <th style="text-align:right">New</th>
-          <th style="text-align:right">Diff</th>
-          <th style="text-align:right">Est. Profit</th>
+          <th class="sortable-th" data-reprice-sort="oldPrice" style="text-align:right">Old${sortArrow("oldPrice")}</th>
+          <th class="sortable-th" data-reprice-sort="newPrice" style="text-align:right">New${sortArrow("newPrice")}</th>
+          <th class="sortable-th" data-reprice-sort="diff" style="text-align:right">Diff${sortArrow("diff")}</th>
+          <th class="sortable-th" data-reprice-sort="profitDollars" style="text-align:right">Est. Profit${sortArrow("profitDollars")}</th>
         </tr>
       </thead>
       <tbody>
         ${shown.map(c => {
+          const isChecked = !_excludedSkus.has(String(c.sku));
           const diffSign  = c.diff > 0 ? "+" : "−";
           const diffColor = c.diff > 0 ? "var(--green)" : "var(--red)";
           const profColor = c.profitDollars >= 0 ? "var(--green)" : "var(--red)";
@@ -219,8 +268,8 @@ function renderChangesTable() {
           const tcgUrl = buildTcgUrl(resolveRowProductId(c), { condition: baseCond, foilType }) ?? (() => {
             const plId = getRowProductLineId({ productLine: c?.productLine });
             const slug = PRODUCT_LINE_CONFIGS[plId]?.mpProductLineSlug || "all";
-            const q    = [c?.name, c?.setName].filter(Boolean).join(" ");
-            return `https://www.tcgplayer.com/search/${slug}/product?q=${encodeURIComponent(q)}&view=grid`;
+            const fq   = [c?.name, c?.setName].filter(Boolean).join(" ");
+            return `https://www.tcgplayer.com/search/${slug}/product?q=${encodeURIComponent(fq)}&view=grid`;
           })();
           const foilHtml = foilType && foilType !== "Normal"
             ? ` <span style="font-size:11px;color:var(--muted)">${esc(foilType)}</span>`
@@ -238,7 +287,8 @@ function renderChangesTable() {
                 : "Last sold incl. shipping")
             : "No recent sales data";
           return `
-            <tr>
+            <tr${isChecked ? "" : ` class="reprice-row--excluded"`}>
+              <td style="text-align:center"><input type="checkbox" data-reprice-sku="${esc(String(c.sku))}" ${isChecked ? "checked" : ""} aria-label="Include ${esc(c.name)}" /></td>
               <td>
                 <div style="display:flex;align-items:center;gap:5px">
                   ${renderProductLineBadge({ productLine: c.productLine })}
@@ -265,20 +315,28 @@ function renderChangesTable() {
             </tr>`;
         }).join("")}
       </tbody>
-    </table>`;
+    </table>
+    ${moreBtn}`;
 }
 
 function updateActionButtons() {
-  const hasChanges = Boolean(_lastResult?.changes?.length);
-  const busy       = _isRunning || _isApplying;
+  const totalChanges = _lastResult?.changes?.length || 0;
+  const selected     = getSelectedChanges();
+  const selCount     = selected.length;
+  const busy         = _isRunning || _isApplying;
   if (el.repriceRunBtn) el.repriceRunBtn.disabled = busy;
-  if (el.repriceDownloadBtn) el.repriceDownloadBtn.disabled = busy || !_lastResult?.repricedCsv;
+  if (el.repriceCancelBtn) el.repriceCancelBtn.hidden = !_isRunning;
+  if (el.repriceDownloadBtn) el.repriceDownloadBtn.disabled = busy || !_lastResult?.repricedCsv || (_excludedSkus.size > 0 && !selCount);
   if (el.repriceVelocityBtn) el.repriceVelocityBtn.disabled = busy || !_lastCsv;
   if (el.repriceApplyBtn) {
-    el.repriceApplyBtn.disabled = busy || !hasChanges;
-    el.repriceApplyBtn.textContent = hasChanges
-      ? `Apply ${_lastResult.changes.length.toLocaleString()} Price Changes to Live`
-      : "Apply Price Changes to Live";
+    el.repriceApplyBtn.disabled = busy || !selCount;
+    if (selCount > 0) {
+      el.repriceApplyBtn.textContent = _excludedSkus.size > 0
+        ? `Apply ${selCount.toLocaleString()} of ${totalChanges.toLocaleString()} Changes to Live`
+        : `Apply ${selCount.toLocaleString()} Price Change${selCount === 1 ? "" : "s"} to Live`;
+    } else {
+      el.repriceApplyBtn.textContent = "Apply Price Changes to Live";
+    }
   }
   if (el.closeRepriceBtn) el.closeRepriceBtn.disabled = _isApplying;
 }
@@ -324,6 +382,11 @@ async function runPreview() {
   }
 
   _isRunning = true;
+  _excludedSkus.clear();
+  _quickFilter = "all";
+  el.repriceQuickFilters?.querySelectorAll("[data-reprice-filter]").forEach(b => {
+    b.classList.toggle("active", b.dataset.repriceFilter === "all");
+  });
   el.repriceError.classList.remove("visible");
   el.repriceStatus.textContent = "Downloading live TCGplayer inventory CSV…";
   updateActionButtons();
@@ -541,7 +604,17 @@ async function runVelocityAnalysis() {
 
 function downloadRepricedCsv() {
   if (!_lastResult?.repricedCsv) return;
-  downloadTextFile(_lastResult.repricedCsv, "repriced_inventory.csv");
+  if (_excludedSkus.size === 0) {
+    downloadTextFile(_lastResult.repricedCsv, "repriced_inventory.csv");
+    return;
+  }
+  const selected = getSelectedChanges();
+  if (!selected.length) return;
+  const header = "TCGplayer Id,Add to Quantity,TCG Marketplace Price";
+  const rows = selected.map(c =>
+    [c.sku, 0, (Number(c.newPrice) || 0).toFixed(2)].map(csvCell).join(",")
+  );
+  downloadTextFile([header, ...rows].join("\n") + "\n", "repriced_inventory_selected.csv");
 }
 
 function setRepriceStep(stepEl, mode, label) {
@@ -556,17 +629,20 @@ function closeRepricePreviewModal() {
   if (!el.repriceModal) return;
   if (_velocityAbort) _velocityAbort.abort();
   el.repriceModal.classList.remove("open");
-  if (_trapCleanup) { _trapCleanup(); _trapCleanup = null; }
+  if (state.activeView === "inventory") {
+    hooks.switchView?.("register");
+  }
 }
 
 export function closeRepriceApplyModal() {
   if (!el.repriceApplyModal || _isApplying) return;
   el.repriceApplyModal.classList.remove("open");
-  if (_applyTrapCleanup) { _applyTrapCleanup(); _applyTrapCleanup = null; }
+  popModal(el.repriceApplyModal);
 }
 
 function openRepriceApplyModal() {
-  if (_isRunning || _isApplying || !_lastResult?.changes?.length) return;
+  const selected = getSelectedChanges();
+  if (_isRunning || _isApplying || !selected.length) return;
   if (!app.sessionOk) {
     el.repriceError.textContent = "Seller Portal session expired — sign in first.";
     el.repriceError.classList.add("visible");
@@ -574,16 +650,19 @@ function openRepriceApplyModal() {
     return;
   }
 
-  const count    = _lastResult.changes.length;
-  const upCount  = _lastResult.changes.filter(c => c.diff > 0).length;
-  const dnCount  = _lastResult.changes.filter(c => c.diff < 0).length;
-  const delta    = _lastResult.totalAdjustedValue - _lastResult.totalOldValue;
+  const count    = selected.length;
+  const upCount  = selected.filter(c => c.diff > 0).length;
+  const dnCount  = selected.filter(c => c.diff < 0).length;
+  const delta    = selected.reduce((s, c) => s + ((Number(c.diff) || 0) * (Number(c.qty) || 1)), 0);
   const deltaStr = `${delta >= 0 ? "+" : "−"}${fmt(Math.abs(delta))}`;
 
   _applyDone = false;
   if (el.repriceApplySummary) {
+    const exclLine = _excludedSkus.size > 0
+      ? ` (${_excludedSkus.size.toLocaleString()} excluded from preview)`
+      : "";
     el.repriceApplySummary.innerHTML =
-      `Apply <strong>${count.toLocaleString()}</strong> price change${count === 1 ? "" : "s"} to your live TCGplayer inventory?<br>` +
+      `Apply <strong>${count.toLocaleString()}</strong> price change${count === 1 ? "" : "s"}${exclLine} to your live TCGplayer inventory?<br>` +
       `• Raises: <strong style="color:var(--green)">${upCount.toLocaleString()}</strong> · ` +
       `Drops: <strong style="color:var(--red)">${dnCount.toLocaleString()}</strong> · ` +
       `Net value: <strong>${deltaStr}</strong><br>` +
@@ -608,18 +687,24 @@ function openRepriceApplyModal() {
     el.repriceApplyConfirmBtn.textContent = `Apply ${count.toLocaleString()} Prices`;
   }
 
-  closeRepricePreviewModal();
   el.repriceApplyModal?.classList.add("open");
-  _applyTrapCleanup = el.repriceApplyModal ? trapFocus(el.repriceApplyModal) : null;
-  el.repriceApplyConfirmBtn?.focus();
+  if (el.repriceApplyModal) {
+    pushModal(el.repriceApplyModal, {
+      onClose: closeRepriceApplyModal,
+      canClose: () => !_isApplying,
+      triggerEl: el.repriceApplyBtn,
+    });
+  }
+  el.repriceApplyCancelBtn?.focus();
 }
 
 async function executeApplyPipeline() {
-  if (_isApplying || !_lastResult?.changes?.length) return;
   if (_applyDone) {
     closeRepriceApplyModal();
     return;
   }
+  const selected = getSelectedChanges();
+  if (_isApplying || !selected.length) return;
   if (!app.sessionOk) {
     if (el.repriceApplyError) {
       el.repriceApplyError.textContent = "Seller Portal session expired — sign in first.";
@@ -644,7 +729,7 @@ async function executeApplyPipeline() {
   setRepriceStep(el.repriceStep1, "running", "Initializing…");
 
   try {
-    const res = await runRepriceUploadPipeline(_lastResult.changes, p => {
+    const res = await runRepriceUploadPipeline(selected, p => {
       if (p.phase === "init") {
         activeStepEl = el.repriceStep1;
         setRepriceStep(el.repriceStep1, "running", "Initializing…");
@@ -679,7 +764,7 @@ async function executeApplyPipeline() {
 
     // Update local in-memory prices optimistically and clear stale live listings cache
     clearLiveListingsCache();
-    for (const ch of _lastResult.changes) {
+    for (const ch of selected) {
       const entry = app.inventory.get(String(ch.sku));
       if (entry) entry.price = ch.newPrice;
     }
@@ -696,6 +781,11 @@ async function executeApplyPipeline() {
 
     if (el.repriceApplyStatus) el.repriceApplyStatus.textContent = msg;
     if (el.repriceStatus)      el.repriceStatus.textContent      = msg;
+
+    _lastResult = null;
+    _excludedSkus.clear();
+    renderKpis(null);
+    renderChangesTable();
 
     _applyDone = true;
     if (el.repriceApplyCancelBtn)  el.repriceApplyCancelBtn.style.display = "none";
@@ -736,14 +826,14 @@ async function executeApplyPipeline() {
 
 export function openRepriceModal({ autoRun = false } = {}) {
   if (!el.repriceModal) return;
+  _visibleLimit = 200;
   renderConfigSummary();
   renderKpis(_lastResult);
   renderChangesTable();
   el.repriceError?.classList.remove("visible");
   updateActionButtons();
 
-  el.repriceModal.classList.add("open");
-  _trapCleanup = trapFocus(el.repriceModal);
+  hooks.switchView?.("inventory", { subTab: "reprice" });
 
   if (autoRun) runPreview();
 }
@@ -759,11 +849,24 @@ export function closeRepriceModal() {
 
 export function initRepriceUI() {
   hooks.openRepriceModal = openRepriceModal;
+  hooks.invalidateRepricePreview = () => {
+    _lastResult = null;
+    _excludedSkus.clear();
+    if (el.repriceModal?.classList.contains("open")) {
+      renderConfigSummary();
+      renderKpis(null);
+      renderChangesTable();
+      updateActionButtons();
+      if (el.repriceStatus) {
+        el.repriceStatus.textContent = "Repricing rules changed — click Run Reprice Preview to recalculate.";
+      }
+    }
+  };
 
   el.repriceBtn?.addEventListener("click", () => openRepriceModal({ autoRun: false }));
   el.closeRepriceBtn?.addEventListener("click", closeRepriceModal);
-  el.repriceModal?.addEventListener("click", e => {
-    if (e.target === el.repriceModal && !_isApplying) closeRepriceModal();
+  el.repriceCancelBtn?.addEventListener("click", () => {
+    _velocityAbort?.abort();
   });
 
   el.repriceApplyCloseX?.addEventListener("click", closeRepriceApplyModal);
@@ -774,12 +877,68 @@ export function initRepriceUI() {
   });
 
   el.repriceEditSettingsBtn?.addEventListener("click", () => {
-    closeRepriceModal();
+    state.repriceReturnTo = true;
     hooks.openSettingsTab?.("repricing");
   });
 
   el.repriceRunBtn?.addEventListener("click", runPreview);
-  el.repriceFilterInput?.addEventListener("input", renderChangesTable);
+  el.repriceFilterInput?.addEventListener("input", () => {
+    _visibleLimit = 200;
+    renderChangesTable();
+  });
+  el.repriceQuickFilters?.addEventListener("click", e => {
+    const btn = e.target.closest("[data-reprice-filter]");
+    if (!btn) return;
+    _quickFilter = btn.dataset.repriceFilter || "all";
+    _visibleLimit = 200;
+    el.repriceQuickFilters.querySelectorAll("[data-reprice-filter]").forEach(b => {
+      b.classList.toggle("active", b === btn);
+    });
+    renderChangesTable();
+  });
+  el.repriceTableWrap?.addEventListener("click", e => {
+    const moreBtn = e.target.closest("[data-reprice-more]");
+    if (moreBtn) {
+      _visibleLimit += 200;
+      renderChangesTable();
+      return;
+    }
+    const sortTh = e.target.closest("[data-reprice-sort]");
+    if (sortTh) {
+      const col = sortTh.dataset.repriceSort;
+      if (_sortCol === col) _sortDir = _sortDir === "asc" ? "desc" : "asc";
+      else {
+        _sortCol = col;
+        _sortDir = col === "name" ? "asc" : "desc";
+      }
+      renderChangesTable();
+    }
+  });
+  el.repriceTableWrap?.addEventListener("change", e => {
+    const target = e.target;
+    if (target.id === "reprice-select-all") {
+      const checked = Boolean(target.checked);
+      for (const c of getFilteredChanges()) {
+        const key = String(c.sku);
+        if (checked) _excludedSkus.delete(key);
+        else _excludedSkus.add(key);
+      }
+      renderChangesTable();
+      updateActionButtons();
+      return;
+    }
+    const sku = target.dataset?.repriceSku;
+    if (!sku) return;
+    if (target.checked) _excludedSkus.delete(sku);
+    else _excludedSkus.add(sku);
+    const row = target.closest("tr");
+    row?.classList.toggle("reprice-row--excluded", !target.checked);
+    const selectAll = el.repriceTableWrap.querySelector("#reprice-select-all");
+    if (selectAll) {
+      selectAll.checked = getFilteredChanges().every(c => !_excludedSkus.has(String(c.sku)));
+    }
+    updateActionButtons();
+  });
   el.repriceDownloadBtn?.addEventListener("click", downloadRepricedCsv);
   el.repriceVelocityBtn?.addEventListener("click", runVelocityAnalysis);
   el.repriceApplyBtn?.addEventListener("click", openRepriceApplyModal);

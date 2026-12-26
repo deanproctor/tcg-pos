@@ -133,9 +133,16 @@ export function updateTotals() {
   el.totalTax.textContent                     = fmt(tax);
   el.totalGrand.textContent                   = fmt(grand);
   el.checkoutBtn.disabled                     = itemCount === 0 || app.isCheckingOut;
-  if (el.cartCountBadge) {
+  if (el.sellTabCount) {
+    el.sellTabCount.textContent   = String(itemCount);
+    el.sellTabCount.style.display = itemCount > 0 ? "" : "none";
+  }
+  if (el.cartCountBadge && !state.isBuyMode) {
     el.cartCountBadge.textContent   = `${itemCount} item${itemCount === 1 ? "" : "s"}`;
     el.cartCountBadge.style.display = itemCount > 0 ? "" : "none";
+  }
+  if (el.scUnlinkedWarn) {
+    el.scUnlinkedWarn.style.display = (credit > 0 && !app.storeCreditCustomer?.id) ? "" : "none";
   }
   hooks.renderCreditCustomerPill();
 }
@@ -217,8 +224,9 @@ export function renderCart() {
 
     const orderConflict = getOrderConflict(item, p);
     const conflictBadge = renderConflictBadge(orderConflict, p.stock, totalSkuQ);
+    const priceCheckBtn = `<button type="button" class="badge-fix-btn" data-action="priceCheck" data-id="${item.rowId}" title="Inspect all conditions &amp; printing prices">${iconSvg("dollar", "ui-icon ui-icon--sm")} Prices</button>`;
     const fixStockBtn   = p.sku > 0
-      ? `<button type="button" class="badge-fix-btn" data-action="fixStock" data-id="${item.rowId}" title="Edit inventory quantity, condition, or printing (SKU ${p.sku})">${iconSvg("sliders", "ui-icon ui-icon--sm")} Edit Stock</button>`
+      ? `<button type="button" class="badge-fix-btn" data-action="fixStock" data-id="${item.rowId}" title="Edit inventory quantity, condition, or printing (SKU ${p.sku})">${iconSvg("sliders", "ui-icon ui-icon--sm")} Edit</button>`
       : "";
 
     const priceBadge = p.source === "override"
@@ -250,7 +258,7 @@ export function renderCart() {
     const condOpts  = buildConditionOptions(item);
     const foilOpts  = buildFoilTypes(item.availableVariants, item);
     const rowImgSrc = item.img || rowCfg?.fallback || placeholderSvgDataUri(rowCfg?.label || "TCG");
-    const hasBadges = Boolean(confBadge || stockBadge || conflictBadge || fixStockBtn);
+    const hasBadges = Boolean(confBadge || stockBadge || conflictBadge || priceCheckBtn || fixStockBtn);
 
     const stockRowClass = isInStock
       ? " cart-row--in-stock"
@@ -274,7 +282,7 @@ export function renderCart() {
             <span class="card-name-text">${esc(item.name)}</span>
           </div>
           <div class="card-meta"><span>${esc(item.set)}${item.num ? ` #${esc(item.num)}` : ""}</span><span>SKU: ${p.sku > 0 ? p.sku : "—"}</span></div>
-          ${hasBadges ? `<div class="badge-row">${confBadge}${stockBadge}${conflictBadge}${fixStockBtn}</div>` : ""}
+          ${hasBadges ? `<div class="badge-row">${confBadge}${stockBadge}${conflictBadge}${priceCheckBtn}${fixStockBtn}</div>` : ""}
         </div>
         <div class="cart-remove-col">
           <button class="btn-remove" data-action="remove" data-id="${item.rowId}" title="Remove" aria-label="Remove ${esc(item.name)} from cart">
@@ -392,6 +400,11 @@ export function initCartEvents() {
       return;
     }
     if (action === "verify") { hooks.openVerifyModal(rowId); }
+    if (action === "priceCheck") {
+      const item = state.cart[idx];
+      if (item) hooks.openPriceCheckModal?.(item);
+      return;
+    }
     if (action === "fixStock") {
       const item = state.cart[idx];
       const p    = resolvePrice(item);
@@ -459,16 +472,19 @@ export function initCartEvents() {
       itemCount,
       grand,
       credit:    creditVal,
+      storeCreditCustomer: app.storeCreditCustomer ? { ...app.storeCreditCustomer } : null,
       preview:   state.cart[0]?.name || "",
       items:     state.cart.map(({ _pricingLoading, ...r }) => ({ ...r, flash: false })),
     };
     state.heldCarts = [snapshot, ...(state.heldCarts || [])].slice(0, 8);
     state.cart = [];
+    app.storeCreditCustomer = null;
     app.priceCache.clear();
     if (el.creditInput) el.creditInput.value = "0.00";
     persistCart();
     persistHeldCarts();
     renderCart();
+    hooks.renderCreditCustomerPill?.();
     hooks.rerenderSearchTray?.();
     if (!silent) {
       showToast(`Cart held (${itemCount} item${itemCount === 1 ? "" : "s"} · ${fmt(grand)})`, {
@@ -485,9 +501,26 @@ export function initCartEvents() {
     const delBtn = e.target.closest("[data-hold-del]");
     if (delBtn) {
       const id = delBtn.dataset.holdDel;
-      state.heldCarts = state.heldCarts.filter(h => h.id !== id);
+      const idx = state.heldCarts.findIndex(h => h.id === id);
+      if (idx === -1) return;
+      const removed = state.heldCarts.splice(idx, 1)[0];
       persistHeldCarts();
       renderHeldCartsBar();
+      showToast(
+        `Discarded held cart (${removed.itemCount} item${removed.itemCount === 1 ? "" : "s"} · ${fmt(removed.grand)})`,
+        {
+          variant:     "warn",
+          durationMs:  4500,
+          extraClass:  "undo-toast",
+          actionLabel: "Undo",
+          actionClass: "undo-toast-btn",
+          onAction: () => {
+            state.heldCarts.splice(Math.min(idx, state.heldCarts.length), 0, removed);
+            persistHeldCarts();
+            renderHeldCartsBar();
+          },
+        }
+      );
       return;
     }
     const resBtn = e.target.closest("[data-hold-resume]");
@@ -498,11 +531,13 @@ export function initCartEvents() {
     const target = state.heldCarts.splice(idx, 1)[0];
     if (state.cart.length > 0) holdActiveCart({ silent: true });
     state.cart = (target.items || []).map(r => ({ ...r, rowId: app.nextRowId++, flash: false }));
+    app.storeCreditCustomer = target.storeCreditCustomer ? { ...target.storeCreditCustomer } : null;
     app.priceCache.clear();
     if (el.creditInput) el.creditInput.value = (Number(target.credit) || 0).toFixed(2);
     persistCart();
     persistHeldCarts();
     renderCart();
+    hooks.renderCreditCustomerPill?.();
     hooks.rerenderSearchTray?.();
     showToast(`Resumed held cart (${target.itemCount} item${target.itemCount === 1 ? "" : "s"})`, {
       variant:    "info",
@@ -521,8 +556,17 @@ export function initCartEvents() {
   el.creditInput.addEventListener("focus", () => { el.creditInput.select(); });
   el.creditInput.addEventListener("input", () => { updateTotals(); });
   el.creditInput.addEventListener("change", () => {
-    const v = parseFloat(el.creditInput.value);
-    el.creditInput.value = isNaN(v) || v < 0 ? "0.00" : v.toFixed(2);
+    let v = parseFloat(el.creditInput.value);
+    if (isNaN(v) || v < 0) v = 0;
+    const maxBal = Number(app.storeCreditCustomer?.balance);
+    if (app.storeCreditCustomer && Number.isFinite(maxBal) && maxBal >= 0 && v > maxBal + 0.001) {
+      v = Math.max(0, maxBal);
+      showToast(`Store credit capped at available balance (${fmt(v)}).`, {
+        variant:    "warn",
+        durationMs: 3200,
+      });
+    }
+    el.creditInput.value = v.toFixed(2);
     updateTotals();
   });
   el.creditInput.addEventListener("keydown", e => {

@@ -4,18 +4,19 @@
  */
 import {
   setSheetConfig, testSheetConnection, fetchVisibleSheetTabs, getAuthToken,
-  getSheetConfig, sheetsReadTab,
+  getSheetConfig, sheetsReadTab, getPendingSaleQueue, flushPendingSaleQueue,
 } from "./sheetsIntegration.js";
 import { syncOnlineSalesAndSummary } from "./sheetsAnalytics.js";
 import {
-  app, el, hooks, PRODUCT_LINE_CONFIGS, SETTINGS_DEFAULTS,
+  app, state, el, hooks, PRODUCT_LINE_CONFIGS, SETTINGS_DEFAULTS,
   foilTypesByPl, getFoilTypesForProductLine, esc, showToast,
 } from "./posState.js";
 import { renderCart, updateTotals } from "./cart.js";
+import { showConfirmModal } from "./checkout.js";
 import { loadInventory, syncMissingInventoryImages } from "./inventorySync.js";
 import { isToolHelpOpen } from "./toolHelp.js";
 import {
-  setShopifyRuntimeConfig, loadShopifyTokenData, loadShopifyAccessToken,
+  setShopifyRuntimeConfig, loadShopifyTokenData,
   shopifyConnect, shopifyDisconnect, testShopifyConnection, fetchShopifyLocations,
   parseOnlineOrderRowsToOrders, syncOnlineOrdersToShopify,
 } from "../api/shopifyApi.js";
@@ -25,6 +26,20 @@ import {
 
 let _settingsUIInited    = false;
 let _rebuildMultsUiFn    = null;
+let _savedPillTimer      = null;
+
+function flashSettingsSaved() {
+  const pill = el.settingsSavedPill;
+  if (!pill) return;
+  pill.hidden = false;
+  pill.classList.add("visible");
+  if (_savedPillTimer) clearTimeout(_savedPillTimer);
+  _savedPillTimer = setTimeout(() => {
+    pill.classList.remove("visible");
+    pill.hidden = true;
+    _savedPillTimer = null;
+  }, 1600);
+}
 
 export async function loadAllSettings() {
   try {
@@ -46,6 +61,7 @@ export async function loadAllSettings() {
 
 export function saveSettings(partial) {
   try { chrome.storage.local.set(partial).catch(() => {}); } catch { /* storage unavailable */ }
+  if (_settingsUIInited) flashSettingsSaved();
 }
 
 export function applyFoilMults(mults) {
@@ -91,6 +107,8 @@ export function initSettingsUI() {
   el.settingsSellerKey.value    = cfg.posSellerKey || "";
   el.settingsDefaultCond.value  = cfg.posDefaultCond;
   updateSettingsFoilOptions(Number(el.settingsDefaultPL.value));
+  if (el.settingsBuyCashRate)   el.settingsBuyCashRate.value   = String(Math.round((Number(cfg.posBuyCashRate)   || 0.55) * 100));
+  if (el.settingsBuyCreditRate) el.settingsBuyCreditRate.value = String(Math.round((Number(cfg.posBuyCreditRate) || 0.70) * 100));
 
   const multInputs = new Map();
 
@@ -158,48 +176,72 @@ export function initSettingsUI() {
     el.themeLightBtn.classList.toggle("active", theme === "light");
     el.themeLightBtn.setAttribute("aria-pressed", String(theme === "light"));
     app.settingsCfg.posTheme = theme;
+    try { localStorage.setItem("posTheme", theme); } catch { /* storage unavailable */ }
     saveSettings({ posTheme: theme });
   }
   applyTheme(cfg.posTheme);
   el.themeDarkBtn.addEventListener("click",  () => applyTheme("dark"));
   el.themeLightBtn.addEventListener("click", () => applyTheme("light"));
 
+  const syncReturnRepriceBtn = () => {
+    if (el.settingsReturnRepriceBtn) {
+      el.settingsReturnRepriceBtn.hidden = !state.repriceReturnTo;
+    }
+  };
+
   const openSettings = (tabName = null) => {
+    hooks.pauseGateFocusTrap?.();
     if (tabName) selectSettingsTab(tabName);
     else if (el.settingsPane?.querySelector('[data-settings-panel="sheets"]')?.classList.contains("active")) {
       const sheetId = el.settingsSheetId?.value.trim() || app.settingsCfg.posSheetId;
       if (sheetId && _loadedSheetTabsId !== sheetId) {
         loadVisibleSheetTabs({ interactive: false }).catch(() => {});
       }
+      refreshSheetsQueueUI();
     }
-    el.settingsPane.classList.add("open");
-    el.settingsOverlay.classList.add("open");
-    el.settingsPane.removeAttribute("aria-hidden");
-    el.settingsBtn.setAttribute("aria-expanded", "true");
-    el.closeSettingsBtn.focus();
+    syncReturnRepriceBtn();
+    hooks.switchView?.("settings");
+    el.closeSettingsBtn?.focus();
   };
   const closeSettings = () => {
-    el.settingsPane.classList.remove("open");
-    el.settingsOverlay.classList.remove("open");
-    el.settingsPane.setAttribute("aria-hidden", "true");
-    el.settingsBtn.setAttribute("aria-expanded", "false");
-    el.settingsBtn.focus();
+    state.repriceReturnTo = false;
+    syncReturnRepriceBtn();
+    el.settingsPane?.classList.remove("open", "active", "settings-over-gate");
+    el.settingsPane?.setAttribute("aria-hidden", "true");
+    el.settingsBtn?.setAttribute("aria-expanded", "false");
+    if (el.connectionGateModal?.classList.contains("open")) {
+      state.activeView = "register";
+      el.viewRegister?.classList.add("active");
+      el.appNavRail?.querySelectorAll("[data-nav-view]").forEach(btn => {
+        const active = btn.dataset.navView === "register";
+        btn.classList.toggle("active", active);
+        if (active) btn.setAttribute("aria-current", "page");
+        else btn.removeAttribute("aria-current");
+      });
+      hooks.resumeGateFocusTrap?.();
+      el.gateOpenSettingsBtn?.focus();
+    } else {
+      hooks.switchView?.("register");
+    }
   };
 
   function selectSettingsTab(tabName) {
+    const valid = tabName && el.settingsNav?.querySelector(`[data-settings-tab="${CSS.escape(tabName)}"]`);
+    const target = valid ? tabName : "general";
     el.settingsNav?.querySelectorAll("[data-settings-tab]").forEach(btn => {
-      const active = btn.dataset.settingsTab === tabName;
+      const active = btn.dataset.settingsTab === target;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", String(active));
     });
     el.settingsPane?.querySelectorAll("[data-settings-panel]").forEach(panel => {
-      panel.classList.toggle("active", panel.dataset.settingsPanel === tabName);
+      panel.classList.toggle("active", panel.dataset.settingsPanel === target);
     });
-    if (tabName === "sheets") {
+    if (target === "sheets") {
       const sheetId = el.settingsSheetId?.value.trim() || app.settingsCfg.posSheetId;
       if (sheetId && _loadedSheetTabsId !== sheetId) {
         loadVisibleSheetTabs({ interactive: false }).catch(() => {});
       }
+      refreshSheetsQueueUI();
     }
   }
 
@@ -212,7 +254,11 @@ export function initSettingsUI() {
 
   el.settingsBtn.addEventListener("click", () => openSettings());
   el.closeSettingsBtn.addEventListener("click", closeSettings);
-  el.settingsOverlay.addEventListener("click", closeSettings);
+  el.settingsReturnRepriceBtn?.addEventListener("click", () => {
+    state.repriceReturnTo = false;
+    syncReturnRepriceBtn();
+    hooks.openRepriceModal?.({ autoRun: false });
+  });
   el.settingsPane.addEventListener("keydown", e => { if (e.key === "Escape" && !isToolHelpOpen()) closeSettings(); });
 
   el.settingsDefaultPL.addEventListener("change", async () => {
@@ -251,18 +297,42 @@ export function initSettingsUI() {
     updateTotals();
   });
 
+  el.settingsBuyCashRate?.addEventListener("change", () => {
+    const v = Math.min(100, Math.max(1, Math.round(parseFloat(el.settingsBuyCashRate.value) || 55)));
+    el.settingsBuyCashRate.value = String(v);
+    app.settingsCfg.posBuyCashRate = v / 100;
+    saveSettings({ posBuyCashRate: v / 100 });
+    hooks.renderBuyList?.();
+    hooks.updateBuyTotals?.();
+  });
+
+  el.settingsBuyCreditRate?.addEventListener("change", () => {
+    const v = Math.min(100, Math.max(1, Math.round(parseFloat(el.settingsBuyCreditRate.value) || 70)));
+    el.settingsBuyCreditRate.value = String(v);
+    app.settingsCfg.posBuyCreditRate = v / 100;
+    saveSettings({ posBuyCreditRate: v / 100 });
+    hooks.renderBuyList?.();
+    hooks.updateBuyTotals?.();
+  });
+
   let _loadedSheetTabsId = "";
   let _knownVisibleTabs  = [];
 
   const checkSheetTabCollision = () => {
-    const inStore = el.settingsSheetTab?.value || "";
-    const online  = el.settingsSheetOnlineTab?.value || "";
-    const summary = el.settingsSheetSummaryTab?.value || "";
-    if (!inStore || !online || !summary) return;
-    if (summary === inStore || summary === online || inStore === online) {
-      el.settingsSheetsStatus.textContent = "Each role should use a distinct tab.";
+    const vals = [
+      el.settingsSheetTab?.value || "",
+      el.settingsSheetOnlineTab?.value || "",
+      el.settingsSheetSummaryTab?.value || "",
+      el.settingsSheetCreditTab?.value || "",
+      el.settingsSheetCustomersTab?.value || "",
+      el.settingsSheetBuysTab?.value || "",
+    ].filter(Boolean);
+    const hasCollision = new Set(vals).size < vals.length;
+    const msg = "Each Google Sheets role must use a distinct tab.";
+    if (hasCollision) {
+      el.settingsSheetsStatus.textContent = msg;
       el.settingsSheetsStatus.className   = "settings-status settings-status--err";
-    } else if (el.settingsSheetsStatus?.textContent === "Each role should use a distinct tab.") {
+    } else if (el.settingsSheetsStatus?.textContent === msg) {
       el.settingsSheetsStatus.textContent = "";
       el.settingsSheetsStatus.className   = "settings-status";
     }
@@ -297,12 +367,14 @@ export function initSettingsUI() {
     const summaryVal = el.settingsSheetSummaryTab?.value || app.settingsCfg.posSheetSummaryTab || SETTINGS_DEFAULTS.posSheetSummaryTab;
     const creditVal    = el.settingsSheetCreditTab?.value    || app.settingsCfg.posSheetCreditTab    || SETTINGS_DEFAULTS.posSheetCreditTab;
     const customersVal = el.settingsSheetCustomersTab?.value || app.settingsCfg.posSheetCustomersTab || SETTINGS_DEFAULTS.posSheetCustomersTab;
+    const buysVal      = el.settingsSheetBuysTab?.value      || app.settingsCfg.posSheetBuysTab      || SETTINGS_DEFAULTS.posSheetBuysTab;
 
     populateSelectWithTabs(el.settingsSheetTab,           tabsToUse, inStoreVal,    "not in sheet");
     populateSelectWithTabs(el.settingsSheetOnlineTab,     tabsToUse, onlineVal,     "will be created");
     populateSelectWithTabs(el.settingsSheetSummaryTab,    tabsToUse, summaryVal,    "will be created");
     populateSelectWithTabs(el.settingsSheetCreditTab,     tabsToUse, creditVal,     "will be created");
     populateSelectWithTabs(el.settingsSheetCustomersTab,  tabsToUse, customersVal,  "will be created");
+    populateSelectWithTabs(el.settingsSheetBuysTab,       tabsToUse, buysVal,       "will be created");
     checkSheetTabCollision();
   };
 
@@ -351,6 +423,7 @@ export function initSettingsUI() {
     const summaryTab = el.settingsSheetSummaryTab?.value || SETTINGS_DEFAULTS.posSheetSummaryTab;
     const creditTab    = el.settingsSheetCreditTab?.value    || SETTINGS_DEFAULTS.posSheetCreditTab;
     const customersTab = el.settingsSheetCustomersTab?.value || SETTINGS_DEFAULTS.posSheetCustomersTab;
+    const buysTab      = el.settingsSheetBuysTab?.value      || SETTINGS_DEFAULTS.posSheetBuysTab;
 
     app.settingsCfg.posSheetId           = id;
     app.settingsCfg.posSheetTab          = tab;
@@ -358,6 +431,7 @@ export function initSettingsUI() {
     app.settingsCfg.posSheetSummaryTab   = summaryTab;
     app.settingsCfg.posSheetCreditTab    = creditTab;
     app.settingsCfg.posSheetCustomersTab = customersTab;
+    app.settingsCfg.posSheetBuysTab      = buysTab;
     saveSettings({
       posSheetId:           id,
       posSheetTab:          tab,
@@ -365,8 +439,9 @@ export function initSettingsUI() {
       posSheetSummaryTab:   summaryTab,
       posSheetCreditTab:    creditTab,
       posSheetCustomersTab: customersTab,
+      posSheetBuysTab:      buysTab,
     });
-    setSheetConfig(id, tab, { onlineTab, summaryTab, creditTab, customersTab });
+    setSheetConfig(id, tab, { onlineTab, summaryTab, creditTab, customersTab, buysTab });
     checkSheetTabCollision();
     if (!app.sheetsOk) hooks.checkSheetsConnection();
   };
@@ -385,6 +460,7 @@ export function initSettingsUI() {
   el.settingsSheetSummaryTab?.addEventListener("change", saveSheetConfig);
   el.settingsSheetCreditTab?.addEventListener("change", saveSheetConfig);
   el.settingsSheetCustomersTab?.addEventListener("change", saveSheetConfig);
+  el.settingsSheetBuysTab?.addEventListener("change", saveSheetConfig);
 
   el.settingsRefreshTabs?.addEventListener("click", () => {
     saveSheetConfig();
@@ -397,7 +473,9 @@ export function initSettingsUI() {
     el.settingsSheetsStatus.className   = "settings-status";
     el.settingsTestSheets.disabled = true;
     try {
-      const token = await getAuthToken(false);
+      let token;
+      try { token = await getAuthToken(false); }
+      catch { token = await getAuthToken(true); }
       const info  = await testSheetConnection(
         el.settingsSheetId.value.trim(),
         el.settingsSheetTab?.value || SETTINGS_DEFAULTS.posSheetTab,
@@ -425,10 +503,83 @@ export function initSettingsUI() {
     }
   });
 
+  async function refreshSheetsQueueUI() {
+    const queue   = await getPendingSaleQueue();
+    const salesN  = queue.filter(i => !i.kind || i.kind === "sale").length;
+    const creditN = queue.filter(i => i.kind === "credit").length;
+    const buysN   = queue.filter(i => i.kind === "buy").length;
+    const parts   = [];
+    if (salesN)  parts.push(`${salesN} sale${salesN !== 1 ? "s" : ""}`);
+    if (creditN) parts.push(`${creditN} credit entr${creditN !== 1 ? "ies" : "y"}`);
+    if (buysN)   parts.push(`${buysN} buy${buysN !== 1 ? "s" : ""}`);
+    const lastErr = queue.find(i => i.lastError)?.lastError || "";
+
+    if (el.settingsRetryQueueSummary) {
+      el.settingsRetryQueueSummary.textContent = queue.length
+        ? `${parts.join(", ")} waiting to sync to Google Sheets.${lastErr ? ` Last error: ${lastErr}` : ""}`
+        : "No records waiting to sync.";
+    }
+    if (el.settingsRetryQueueBtn) {
+      el.settingsRetryQueueBtn.disabled = queue.length === 0;
+    }
+    if (el.sheetsQueuePill && el.sheetsQueuePillText) {
+      const showPill = queue.length > 0 || (!app.sheetsOk && !window.__POS_TEST_MODE);
+      el.sheetsQueuePill.style.display = showPill ? "" : "none";
+      if (showPill) {
+        el.sheetsQueuePillText.textContent = !app.sheetsOk
+          ? (queue.length > 0 ? `Sheets Offline (${queue.length} queued)` : "Sheets Offline")
+          : `${queue.length} Queued for Sheets`;
+      }
+    }
+  }
+  hooks.refreshSheetsQueueUI = refreshSheetsQueueUI;
+  el.sheetsQueuePill?.addEventListener("click", () => openSettings("sheets"));
+  el.settingsRetryQueueBtn?.addEventListener("click", async () => {
+    el.settingsRetryQueueBtn.disabled = true;
+    if (el.settingsRetryQueueStatus) {
+      el.settingsRetryQueueStatus.className = "settings-status";
+      el.settingsRetryQueueStatus.textContent = "Syncing queued records…";
+    }
+    try {
+      const res = await flushPendingSaleQueue({ interactive: true });
+      if (el.settingsRetryQueueStatus) {
+        el.settingsRetryQueueStatus.className = res.ok
+          ? "settings-status settings-status--ok"
+          : "settings-status settings-status--warn";
+        el.settingsRetryQueueStatus.textContent = res.ok
+          ? `✓ Synced ${res.flushed} record${res.flushed !== 1 ? "s" : ""}.`
+          : `Synced ${res.flushed}, ${res.remaining} remaining${res.needsReauth ? " (auth required)" : ""}.`;
+      }
+      if (res.ok) {
+        showToast(`Google Sheets queue synced (${res.flushed} record${res.flushed !== 1 ? "s" : ""}).`, { variant: "success" });
+        hooks.markSheetsConnected?.();
+      } else {
+        showToast(`Sheets queue: ${res.remaining} record${res.remaining !== 1 ? "s" : ""} still pending.`, { variant: "warn" });
+      }
+    } catch (err) {
+      if (el.settingsRetryQueueStatus) {
+        el.settingsRetryQueueStatus.className = "settings-status settings-status--err";
+        el.settingsRetryQueueStatus.textContent = `Retry failed: ${err.message}`;
+      }
+    } finally {
+      await refreshSheetsQueueUI();
+    }
+  });
+  refreshSheetsQueueUI();
+
+  let _onlineSyncAbort = null;
+  el.settingsCancelOnlineSheets?.addEventListener("click", () => {
+    _onlineSyncAbort?.abort();
+    if (el.settingsCancelOnlineSheets) el.settingsCancelOnlineSheets.hidden = true;
+    if (el.settingsOnlineSheetsStatus) el.settingsOnlineSheetsStatus.textContent = "Cancelling sync…";
+  });
+
   async function runOnlineSheetsSync(searchRange) {
     saveSheetConfig();
+    _onlineSyncAbort = new AbortController();
     if (el.settingsSyncOnlineSheets) el.settingsSyncOnlineSheets.disabled = true;
     if (el.settingsBackfillOnlineSheets) el.settingsBackfillOnlineSheets.disabled = true;
+    if (el.settingsCancelOnlineSheets) el.settingsCancelOnlineSheets.hidden = false;
     el.settingsOnlineSheetsStatus.className = "settings-status";
     el.settingsOnlineSheetsStatus.textContent = searchRange === "LastTwoYears"
       ? "Starting 2-year historical backfill…"
@@ -451,6 +602,10 @@ export function initSettingsUI() {
 
       const res = await syncOnlineSalesAndSummary(sellerKey, {
         searchRange,
+        signal:           _onlineSyncAbort.signal,
+        stdShipping:      Number(app.settingsCfg.posRepriceShipping)         || 0.82,
+        trackedShipping:  Number(app.settingsCfg.posRepriceTrackedShipping)   || 10.00,
+        trackedThreshold: Number(app.settingsCfg.posRepriceTrackedThreshold)  || 50,
         onProgress: msg => {
           el.settingsOnlineSheetsStatus.textContent = msg;
         },
@@ -459,16 +614,25 @@ export function initSettingsUI() {
         _loadedSheetTabsId = el.settingsSheetId?.value.trim() || app.settingsCfg.posSheetId;
         populateSheetTabSelects(res.visibleTabs);
       }
-      el.settingsOnlineSheetsStatus.className = "settings-status settings-status--ok";
-      el.settingsOnlineSheetsStatus.textContent =
-        `✓ +${res.newOrdersCount.toLocaleString()} orders (${res.newRowsCount.toLocaleString()} rows); ` +
+      const msg = `✓ +${res.newOrdersCount.toLocaleString()} orders (${res.newRowsCount.toLocaleString()} rows); ` +
         `${res.skippedExisting.toLocaleString()} already synced · ${app.settingsCfg.posSheetSummaryTab || "Summary"} updated`;
+      el.settingsOnlineSheetsStatus.className = "settings-status settings-status--ok";
+      el.settingsOnlineSheetsStatus.textContent = msg;
+      showToast(`Online Sales sync complete: +${res.newOrdersCount.toLocaleString()} orders.`, { variant: "success" });
     } catch (err) {
-      el.settingsOnlineSheetsStatus.className   = "settings-status settings-status--err";
-      el.settingsOnlineSheetsStatus.textContent = `Error: ${err.message}`;
+      if (err?.name === "AbortError") {
+        el.settingsOnlineSheetsStatus.className   = "settings-status settings-status--warn";
+        el.settingsOnlineSheetsStatus.textContent = "Sync cancelled.";
+      } else {
+        el.settingsOnlineSheetsStatus.className   = "settings-status settings-status--err";
+        el.settingsOnlineSheetsStatus.textContent = `Error: ${err.message}`;
+        showToast(`Online Sales sync failed: ${err.message}`, { variant: "error", durationMs: 6000 });
+      }
     } finally {
+      _onlineSyncAbort = null;
       if (el.settingsSyncOnlineSheets) el.settingsSyncOnlineSheets.disabled = false;
       if (el.settingsBackfillOnlineSheets) el.settingsBackfillOnlineSheets.disabled = false;
+      if (el.settingsCancelOnlineSheets) el.settingsCancelOnlineSheets.hidden = true;
     }
   }
 
@@ -476,7 +640,13 @@ export function initSettingsUI() {
     runOnlineSheetsSync("LastThreeMonths");
   });
 
-  el.settingsBackfillOnlineSheets?.addEventListener("click", () => {
+  el.settingsBackfillOnlineSheets?.addEventListener("click", async () => {
+    const ok = await showConfirmModal(
+      `<p>Run a <strong>2-year historical backfill</strong> from TCGplayer Online Orders into your Google Sheets tabs?</p>` +
+      `<p style="margin-top:6px;color:var(--muted);font-size:12.5px">Existing orders are skipped automatically, but fetching two years of history may take a minute or more.</p>`,
+      { title: "Backfill 2 Years of Orders", proceedLabel: "Start Backfill", focusCancel: true }
+    );
+    if (!ok) return;
     runOnlineSheetsSync("LastTwoYears");
   });
 
@@ -551,14 +721,14 @@ export function initSettingsUI() {
   function syncRepriceInputs() {
     const c = app.settingsCfg;
     if (el.settingsRepriceSkipSealed)          el.settingsRepriceSkipSealed.checked         = Boolean(c.posRepriceSkipSealed ?? SETTINGS_DEFAULTS.posRepriceSkipSealed);
-    if (el.settingsRepriceCost)                el.settingsRepriceCost.value                = String(c.posRepriceCost ?? SETTINGS_DEFAULTS.posRepriceCost);
-    if (el.settingsRepriceProfit)              el.settingsRepriceProfit.value              = String(c.posRepriceProfit ?? SETTINGS_DEFAULTS.posRepriceProfit);
+    if (el.settingsRepriceCost)                el.settingsRepriceCost.value                = String(Math.round(Number(c.posRepriceCost ?? SETTINGS_DEFAULTS.posRepriceCost) * 100));
+    if (el.settingsRepriceProfit)              el.settingsRepriceProfit.value              = String(Math.round(Number(c.posRepriceProfit ?? SETTINGS_DEFAULTS.posRepriceProfit) * 100));
     if (el.settingsRepriceShipping)            el.settingsRepriceShipping.value            = Number(c.posRepriceShipping ?? SETTINGS_DEFAULTS.posRepriceShipping).toFixed(2);
     if (el.settingsRepriceBuyerShip)           el.settingsRepriceBuyerShip.value           = Number(c.posRepriceBuyerShipping ?? SETTINGS_DEFAULTS.posRepriceBuyerShipping).toFixed(2);
     if (el.settingsRepriceCategory)            el.settingsRepriceCategory.value            = String(c.posRepriceCategory ?? SETTINGS_DEFAULTS.posRepriceCategory);
     if (el.settingsRepriceMinPrice)            el.settingsRepriceMinPrice.value            = Number(c.posRepriceMinPrice ?? SETTINGS_DEFAULTS.posRepriceMinPrice).toFixed(2);
     if (el.settingsRepriceHotCutoff)           el.settingsRepriceHotCutoff.value           = String(c.posRepriceHotCutoff ?? SETTINGS_DEFAULTS.posRepriceHotCutoff);
-    if (el.settingsRepriceDeadProfit)          el.settingsRepriceDeadProfit.value          = String(c.posRepriceDeadProfit ?? SETTINGS_DEFAULTS.posRepriceDeadProfit);
+    if (el.settingsRepriceDeadProfit)          el.settingsRepriceDeadProfit.value          = String(Math.round(Number(c.posRepriceDeadProfit ?? SETTINGS_DEFAULTS.posRepriceDeadProfit) * 100));
     if (el.settingsRepriceMaxDropPct)          el.settingsRepriceMaxDropPct.value          = String(c.posRepriceMaxDropPct ?? SETTINGS_DEFAULTS.posRepriceMaxDropPct);
     if (el.settingsRepriceTrackedThreshold)    el.settingsRepriceTrackedThreshold.value    = String(c.posRepriceTrackedThreshold ?? SETTINGS_DEFAULTS.posRepriceTrackedThreshold);
     if (el.settingsRepriceTrackedShipping)     el.settingsRepriceTrackedShipping.value     = Number(c.posRepriceTrackedShipping ?? SETTINGS_DEFAULTS.posRepriceTrackedShipping).toFixed(2);
@@ -574,6 +744,7 @@ export function initSettingsUI() {
       if (allowEmpty && raw === "") {
         app.settingsCfg[key] = "";
         saveSettings({ [key]: "" });
+        if (key.startsWith("posReprice")) hooks.invalidateRepricePreview?.();
         return;
       }
       const parsed = parseFloat(raw);
@@ -584,6 +755,21 @@ export function initSettingsUI() {
       inputEl.value = decimals != null ? numVal.toFixed(decimals) : String(numVal);
       app.settingsCfg[key] = numVal;
       saveSettings({ [key]: numVal });
+      if (key.startsWith("posReprice")) hooks.invalidateRepricePreview?.();
+    });
+  };
+
+  const bindPctSetting = (inputEl, key, { min = 0, max = 500 } = {}) => {
+    inputEl?.addEventListener("change", () => {
+      const parsed = parseFloat(inputEl.value.trim());
+      const pct = Number.isNaN(parsed)
+        ? Math.round(SETTINGS_DEFAULTS[key] * 100)
+        : Math.min(max, Math.max(min, Math.round(parsed)));
+      const decVal = Math.round(pct * 100) / 10000;
+      inputEl.value = String(pct);
+      app.settingsCfg[key] = decVal;
+      saveSettings({ [key]: decVal });
+      hooks.invalidateRepricePreview?.();
     });
   };
 
@@ -591,15 +777,16 @@ export function initSettingsUI() {
     const v = Boolean(el.settingsRepriceSkipSealed.checked);
     app.settingsCfg.posRepriceSkipSealed = v;
     saveSettings({ posRepriceSkipSealed: v });
+    hooks.invalidateRepricePreview?.();
   });
 
-  bindNumSetting(el.settingsRepriceCost,                "posRepriceCost",                { min: 0, max: 1, decimals: null });
-  bindNumSetting(el.settingsRepriceProfit,              "posRepriceProfit",              { min: 0, max: 5, decimals: null });
+  bindPctSetting(el.settingsRepriceCost,                "posRepriceCost",                { min: 0, max: 100 });
+  bindPctSetting(el.settingsRepriceProfit,              "posRepriceProfit",              { min: 0, max: 500 });
   bindNumSetting(el.settingsRepriceShipping,            "posRepriceShipping",            { min: 0, max: 50, decimals: 2 });
   bindNumSetting(el.settingsRepriceBuyerShip,           "posRepriceBuyerShipping",       { min: 0, max: 50, decimals: 2 });
   bindNumSetting(el.settingsRepriceMinPrice,            "posRepriceMinPrice",            { min: 0.01, max: 100, decimals: 2 });
   bindNumSetting(el.settingsRepriceHotCutoff,           "posRepriceHotCutoff",           { min: 1, max: 500, decimals: 0 });
-  bindNumSetting(el.settingsRepriceDeadProfit,          "posRepriceDeadProfit",          { min: 0, max: 2, decimals: null });
+  bindPctSetting(el.settingsRepriceDeadProfit,          "posRepriceDeadProfit",          { min: 0, max: 200 });
   bindNumSetting(el.settingsRepriceMaxDropPct,          "posRepriceMaxDropPct",          { min: 0, max: 90, decimals: 0 });
   bindNumSetting(el.settingsRepriceTrackedThreshold,    "posRepriceTrackedThreshold",    { min: 1, max: 500, decimals: 0 });
   bindNumSetting(el.settingsRepriceTrackedShipping,     "posRepriceTrackedShipping",     { min: 0, max: 50, decimals: 2 });
@@ -610,15 +797,22 @@ export function initSettingsUI() {
     const v = Boolean(el.settingsRepriceLiveCheck.checked);
     app.settingsCfg.posRepriceLiveCheck = v;
     saveSettings({ posRepriceLiveCheck: v });
+    hooks.invalidateRepricePreview?.();
   });
 
   el.settingsRepriceCategory?.addEventListener("change", () => {
     const v = el.settingsRepriceCategory.value.trim();
     app.settingsCfg.posRepriceCategory = v;
     saveSettings({ posRepriceCategory: v });
+    hooks.invalidateRepricePreview?.();
   });
 
-  el.settingsRepriceReset?.addEventListener("click", () => {
+  el.settingsRepriceReset?.addEventListener("click", async () => {
+    const ok = await showConfirmModal(
+      `<p>Reset all Inventory Repricing rules (cost %, ROI floors, shipping, velocity cutoff, guardrails, and category filter) back to their defaults?</p>`,
+      { title: "Reset Repricing Rules", proceedLabel: "Reset Defaults", danger: true, focusCancel: true }
+    );
+    if (!ok) return;
     const resetPatch = {
       posRepriceSkipSealed:         SETTINGS_DEFAULTS.posRepriceSkipSealed,
       posRepriceCost:               SETTINGS_DEFAULTS.posRepriceCost,
@@ -639,10 +833,13 @@ export function initSettingsUI() {
     Object.assign(app.settingsCfg, resetPatch);
     saveSettings(resetPatch);
     syncRepriceInputs();
+    hooks.invalidateRepricePreview?.();
+    showToast("Repricing rules reset to defaults.", { variant: "info" });
   });
 
   el.settingsRepriceOpenBtn?.addEventListener("click", () => {
-    closeSettings();
+    state.repriceReturnTo = false;
+    syncReturnRepriceBtn();
     hooks.openRepriceModal?.({ autoRun: true });
   });
 
@@ -780,7 +977,7 @@ async function initShopifySettingsUI(cfg) {
       updateAuthUI(true);
       const days = Math.round((newTokenData.refreshTokenExpiresAt - Date.now()) / 86_400_000);
       setShopifyStatus(`Authorized ✓ (re-auth in ~${days} days)`, "ok");
-      showToast("Shopify connected successfully.", { variant: "ok" });
+      showToast("Shopify connected successfully.", { variant: "success" });
     } catch (err) {
       setShopifyStatus(`Authorization failed: ${err.message}`, "err");
     } finally {
@@ -790,6 +987,11 @@ async function initShopifySettingsUI(cfg) {
 
   // Disconnect button.
   el.settingsShopifyDisconnectBtn?.addEventListener("click", async () => {
+    const ok = await showConfirmModal(
+      `<p>Disconnect this POS from Shopify? Stored OAuth tokens will be cleared and you will need to re-authorize to resume syncing.</p>`,
+      { title: "Disconnect Shopify", proceedLabel: "Disconnect", danger: true, focusCancel: true }
+    );
+    if (!ok) return;
     await shopifyDisconnect();
     updateAuthUI(false);
     setShopifyStatus("Disconnected.");
@@ -853,8 +1055,8 @@ async function initShopifySettingsUI(cfg) {
       const syncedMap = await readShopifySyncedIds(token);
       el.settingsShopifyBackfillSummary.textContent =
         syncedMap.size > 0
-          ? `${syncedMap.size} sale${syncedMap.size === 1 ? "" : "s"} already synced to Shopify (tracked in "Shopify Sync" sheet tab).`
-          : `No sales synced yet. Sync history is stored in the "Shopify Sync" sheet tab.`;
+          ? `${syncedMap.size} order${syncedMap.size === 1 ? "" : "s"} already synced to Shopify (tracked in "Shopify Sync" sheet tab).`
+          : `No orders synced yet. Sync history is stored in the "Shopify Sync" sheet tab.`;
     } catch {
       el.settingsShopifyBackfillSummary.textContent = "Could not read sync status from sheet.";
     }
@@ -913,7 +1115,7 @@ async function initShopifySettingsUI(cfg) {
         async onSynced(orderNumber, shopifyOrderNum, shopifyOrderId) {
           await appendShopifySyncEntry(orderNumber, shopifyOrderNum, token, shopifyOrderId);
         },
-        onProgress({ done, total, synced, failed, skipped, currentId }) {
+        onProgress({ done, total, synced, failed, skipped }) {
           const pct = total > 0 ? Math.round((done / total) * 100) : 0;
           if (el.settingsShopifyBackfillProgress) {
             el.settingsShopifyBackfillProgress.value = pct;
@@ -931,7 +1133,7 @@ async function initShopifySettingsUI(cfg) {
       // 4. Show results.
       const aborted = _backfillAbort.signal.aborted;
       const parts = [
-        `${result.synced} sale${result.synced === 1 ? "" : "s"} synced`,
+        `${result.synced} order${result.synced === 1 ? "" : "s"} synced`,
         result.skipped ? `${result.skipped} already synced (skipped)` : null,
         result.failed  ? `${result.failed} failed`                    : null,
         aborted        ? "— cancelled"                                : null,
@@ -939,14 +1141,14 @@ async function initShopifySettingsUI(cfg) {
 
       setShopifyStatus(parts, result.failed ? "warn" : "ok");
       showToast(`Shopify backfill complete: ${parts}.`,
-        { variant: result.failed ? "warn" : "ok", durationMs: 7000 });
+        { variant: result.failed ? "warn" : "success", durationMs: 7000 });
 
       if (result.errors.length) {
         const lines = result.errors.slice(0, 10)
-          .map(e => `• Sale ${e.id}: ${e.error}`).join("\n");
+          .map(e => `• Order ${e.id}: ${e.error}`).join("\n");
         if (el.settingsShopifyBackfillErrors) {
           el.settingsShopifyBackfillErrors.textContent =
-            `Failed sales:\n${lines}${result.errors.length > 10 ? `\n…and ${result.errors.length - 10} more` : ""}`;
+            `Failed orders:\n${lines}${result.errors.length > 10 ? `\n…and ${result.errors.length - 10} more` : ""}`;
           el.settingsShopifyBackfillErrors.hidden = false;
         }
       }
@@ -972,10 +1174,12 @@ async function initShopifySettingsUI(cfg) {
   });
 
   el.settingsShopifyBackfillResetBtn?.addEventListener("click", async () => {
-    if (!confirm(
-      'Clear the "Shopify Sync" sheet tab? The next backfill will re-push all sheet sales to Shopify.\n\n'
-      + 'Note: this will not delete any orders already created in Shopify.'
-    )) return;
+    const ok = await showConfirmModal(
+      `<p>Clear the <strong>"Shopify Sync"</strong> sheet tab? The next backfill will re-push all sheet orders to Shopify.</p>` +
+      `<p style="color:var(--muted);font-size:12px">Note: this will not delete any orders already created in Shopify.</p>`,
+      { title: "Reset Shopify Sync History", proceedLabel: "Reset Sync History", danger: true, focusCancel: true }
+    );
+    if (!ok) return;
     try {
       const token = await getAuthToken(false);
       if (!token) { setShopifyStatus("Google Sheets not authorized.", "err"); return; }

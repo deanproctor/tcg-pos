@@ -347,6 +347,70 @@ function normalizeOrderIsoDate(orderDateStr) {
  * Order-level shipping, estimated TCG fees, and estimated net payout are written
  * on row 0 of each order so column sums and order counts stay exact.
  */
+/**
+ * Builds a single-row "stub" for a cancelled or refunded order.
+ * Stored in the Online Sales tab so the Summary sheet can count them by date.
+ * Columns D-Q are intentionally blank so they are excluded from all revenue
+ * and fee SUMIFS (which gate on Q!="" for active orders).
+ */
+export function buildCancelledOrderStub(order) {
+  const dateStr = normalizeOrderIsoDate(order.orderDate);
+  return [
+    dateStr,                              // A: Date
+    String(order.orderNumber || ""),      // B: Order #
+    String(order.status      || "Cancelled"), // C: Status  ← used for COUNTIFS
+    "TCGplayer",                          // D: Channel
+    "", "", "", "", "", "",               // E-J
+    "", "", "", "", "", "", "",           // K-Q
+  ];
+}
+
+/**
+ * Builds full product-line rows for a cancelled or refunded order.
+ *
+ * Structurally identical to buildOnlineOrderRows, but with one key difference:
+ * Type (column J, index 9) is intentionally left blank.  Every SUMIFS/SUMPRODUCT
+ * formula in the Summary tab that totals revenue filters by J = "Single" or
+ * J = "Sealed" (or the wildcard J="*" which only matches non-empty strings), so
+ * blank-J rows are naturally excluded from all revenue totals.  The only formula
+ * that could inadvertently pick up M values without a J gate is "30d Online Gross",
+ * which sheetsAnalytics.js now guards with ISERROR(FIND("Canc",C)).
+ *
+ * Falls back to buildCancelledOrderStub when items is empty (API returned nothing
+ * for this order — too old, rate-limited, etc.).
+ */
+export function buildCancelledOrderRows(order, items) {
+  if (!Array.isArray(items) || !items.length) return [buildCancelledOrderStub(order)];
+  const dateStr  = normalizeOrderIsoDate(order.orderDate);
+  const shipAmt  = +(Number(order.shippingAmt) || 0).toFixed(2);
+  const totalAmt = +(Number(order.totalAmt)    || 0).toFixed(2);
+  const estFees  = +((totalAmt * TOTAL_FEE_PERCENTAGE) + TCG_FLAT_FEE).toFixed(2);
+  const estNet   = +(totalAmt - estFees).toFixed(2);
+
+  return items.map((item, idx) => {
+    const lineTotal = +((Number(item.unitPrice) || 0) * (Number(item.qty) || 0)).toFixed(2);
+    return [
+      dateStr,
+      String(order.orderNumber || ""),
+      String(order.status || "Cancelled"),
+      "TCGplayer",
+      String(item.productLine || ""),
+      String(item.rawProductName || item.cardName || ""),
+      String(item.setName || ""),
+      String(item.condition || ""),
+      String(item.foilType || "Normal"),
+      "",                              // J: Type — blank so J-filtered SUMIFS exclude these rows
+      Number(item.qty) || 0,
+      +(Number(item.unitPrice) || 0).toFixed(2),
+      lineTotal,
+      item.skuId || "",
+      idx === 0 ? shipAmt : "",
+      idx === 0 ? estFees : "",
+      idx === 0 ? estNet  : "",
+    ];
+  });
+}
+
 export function buildOnlineOrderRows(order, items) {
   if (!Array.isArray(items) || !items.length) return [];
   const dateStr  = normalizeOrderIsoDate(order.orderDate);
@@ -439,9 +503,26 @@ export async function fetchOnlineOrdersForSync(sellerKey = "", {
     if (rawPageOrders.length < PAGE_SIZE || newUniqueOnPage === 0) break;
   }
 
-  const allActive = allUniqueOrders.filter(o => !/cancel|refund/i.test(o.status));
-  const pending   = allActive.filter(o => !existingOrderNumbers.has(o.orderNumber));
+  const allActive    = allUniqueOrders.filter(o => !/cancel|refund/i.test(o.status));
+  const allCancelled = allUniqueOrders.filter(o =>  /cancel|refund/i.test(o.status));
+  const pending      = allActive.filter(o => !existingOrderNumbers.has(o.orderNumber));
   const skippedExisting = allActive.length - pending.length;
+
+  // Build rows for cancelled/refunded orders not yet in the sheet.
+  // For each one we try to fetch line items from the order-detail API; if that
+  // succeeds we write full product rows (Type column J intentionally blank so they
+  // are excluded from all revenue SUMIFS that filter on J).  If the API returns
+  // nothing (order too old, rate-limited, etc.) we fall back to a stub row.
+  const newCancelledOrders  = allCancelled.filter(o => !existingOrderNumbers.has(o.orderNumber));
+  const cancelledRowArrays  = await Promise.all(
+    newCancelledOrders.map(async ord => {
+      const items = await fetchOrderLineItems(ord.orderNumber, ord.buyerName, { signal });
+      return items.length > 0
+        ? buildCancelledOrderRows(ord, items)
+        : [buildCancelledOrderStub(ord)];
+    })
+  );
+  const cancelledStubs = cancelledRowArrays.flat();
 
   // Sort oldest -> newest so Google Sheet grows chronologically
   pending.sort((a, b) => (Date.parse(a.orderDate) || 0) - (Date.parse(b.orderDate) || 0));
@@ -484,6 +565,7 @@ export async function fetchOnlineOrdersForSync(sellerKey = "", {
     newOrdersCount:    pending.length,
     rows:              allRows,
     totalRowsCount,
+    cancelledStubs,
     authFailed:        false,
     reason:            "",
   };

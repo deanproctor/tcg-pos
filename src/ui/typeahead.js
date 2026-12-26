@@ -282,6 +282,7 @@ export function initCardNameTypeahead() {
     }),
     renderItem: renderCardNameItem,
     getValue:   itemEl => itemEl.dataset.name,
+    onPick:     () => el.manualForm?.requestSubmit(),
     getEmptyHint: () => !el.btnInStockToggle.classList.contains("active")
       ? "Not in local inventory — press Enter to search TCGplayer catalog"
       : null,
@@ -312,6 +313,7 @@ export function initVerifyTypeahead({ getPlId = () => app.productLineId } = {}) 
       }),
       renderItem: renderCardNameItem,
       getValue:   itemEl => itemEl.dataset.name,
+      onPick:     () => el.verifyForm?.requestSubmit(),
       getEmptyHint: () => "Not in local inventory — press Enter to search TCGplayer catalog",
     });
   }

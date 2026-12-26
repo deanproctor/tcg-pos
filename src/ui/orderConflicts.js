@@ -465,29 +465,43 @@ export function resolveOrderItemColor(it, invMatch = null, extraColorByPid = _ex
   return { key: "unclassified", label: "—" };
 }
 
-/** Sorts unshipped order items by `color` (default), `price_color`, `pullsheet`, or `order`. */
+/** Sorts unshipped order items by `order` (default: By Order → Color → Card), `color`, `price_color`, or `pullsheet`. */
 export function sortOrderItems(items, {
-  sortMode        = "color",
+  sortMode        = "order",
   inventory       = app.inventory,
   extraColorByPid = _extraColorByPid,
 } = {}) {
   const list = Array.isArray(items) ? items : [];
-  if (sortMode === "order") return list;
-
   const invGet = sku => (sku && inventory?.get ? inventory.get(String(sku)) : null);
 
-  if (sortMode === "color") {
+  const compareByColorThenCard = (a, b) => {
+    const invA  = invGet(a.skuId);
+    const invB  = invGet(b.skuId);
+    const colA  = resolveOrderItemColor(a, invA, extraColorByPid);
+    const colB  = resolveOrderItemColor(b, invB, extraColorByPid);
+    const rankA = colA.key === "unclassified" ? 999 : (COLOR_SORT_RANK.get(colA.key) ?? 100);
+    const rankB = colB.key === "unclassified" ? 999 : (COLOR_SORT_RANK.get(colB.key) ?? 100);
+    if (rankA !== rankB) return rankA - rankB;
+    if (colA.label !== colB.label) return colA.label.localeCompare(colB.label);
+    return (invA?.cardName || a.cardName || "").localeCompare(invB?.cardName || b.cardName || "");
+  };
+
+  if (sortMode === "order") {
+    const orderIdx = new Map();
+    for (const it of list) {
+      const k = it.orderNumber || "Online";
+      if (!orderIdx.has(k)) orderIdx.set(k, orderIdx.size);
+    }
     return [...list].sort((a, b) => {
-      const invA  = invGet(a.skuId);
-      const invB  = invGet(b.skuId);
-      const colA  = resolveOrderItemColor(a, invA, extraColorByPid);
-      const colB  = resolveOrderItemColor(b, invB, extraColorByPid);
-      const rankA = colA.key === "unclassified" ? 999 : (COLOR_SORT_RANK.get(colA.key) ?? 100);
-      const rankB = colB.key === "unclassified" ? 999 : (COLOR_SORT_RANK.get(colB.key) ?? 100);
-      if (rankA !== rankB) return rankA - rankB;
-      if (colA.label !== colB.label) return colA.label.localeCompare(colB.label);
-      return (invA?.cardName || a.cardName || "").localeCompare(invB?.cardName || b.cardName || "");
+      const idxA = orderIdx.get(a.orderNumber || "Online") ?? 0;
+      const idxB = orderIdx.get(b.orderNumber || "Online") ?? 0;
+      if (idxA !== idxB) return idxA - idxB;
+      return compareByColorThenCard(a, b);
     });
+  }
+
+  if (sortMode === "color") {
+    return [...list].sort(compareByColorThenCard);
   }
 
   if (sortMode === "pullsheet") {
@@ -710,7 +724,7 @@ export function renderOrdersModalBody() {
     return;
   }
 
-  const sortMode    = el.ordersSortSelect?.value || "color";
+  const sortMode    = el.ordersSortSelect?.value || "order";
   const sortedItems = sortOrderItems(filteredItems, { sortMode });
   const isGrouped   = sortMode === "order";
 
@@ -942,7 +956,7 @@ function buildOrdersPrintHtml() {
   if (!baseItems.length) return `<p>No unshipped order items match "${esc(q)}".</p>`;
 
   const stamp       = new Date().toLocaleString();
-  const sortMode    = el.ordersSortSelect?.value || "color";
+  const sortMode    = el.ordersSortSelect?.value || "order";
   const sortedItems = sortOrderItems(baseItems, { sortMode });
   const isGrouped   = sortMode === "order";
 

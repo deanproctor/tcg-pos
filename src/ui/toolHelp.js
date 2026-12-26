@@ -53,7 +53,7 @@ export const TOOL_HELP_CONTENT = {
       "Syncs Ready-to-Ship TCGplayer online orders so counter staff are warned before selling stock already committed to an online buyer, and provides a printable pull sheet.",
     howTo: [
       "Click Refresh Live Orders to fetch the latest unshipped Seller Portal orders.",
-      "Use Color → Card (default), Price ↓ → Color, or Set → Card for a flat shelf-sorted pull sheet with an Order # column, or switch to By Order to group per buyer.",
+      "Use By Order → Color → Card (default) to group per buyer, or switch to Color → Card, Price ↓ → Color, or Set → Card for a flat shelf-sorted pull sheet with an Order # column.",
       "Filter items by card name, set, order #, or buyer using the search box.",
       "Click Print to generate a pull sheet that matches your active sort order.",
     ],

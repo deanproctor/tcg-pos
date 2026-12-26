@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Magickal POS",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu+HeXZYKHT6vNQQhYY/KD2kekCS9CyCLVY02WuS9zz9hZTIFWv5gtk8gmD099R7L0GU+i4WALSZZOFGiJsZPmgSYN49dAH+KHUZq7696Tz0gagh8HhF3d/DgwTdA9o5WjjJTunygtgJxNrTyCn4sQBEPQv10sh1H8ikp6+CEyGreiqHuiKu823gVeg21dZaDd7uGyZ9YJHGV0VluUlXIHYrg9B1k4VdBOwGP3jFzWHe+LySkzFanjPb8h1ZlmVJJHR7fZLo5evB6e6p6quSnEErgKHbyt3MLEk7NcY2OGTpTAxWPLWA25gCA56+jVLqDBZ9xz+LWzSoQtcOk4gCoHQIDAQAB",
   "update_url": "https://github.com/deanproctor/tcg-pos/releases/latest/download/updates.xml",
   "description": "Full-screen POS terminal — reuses live Seller Portal session for Roca Vision scanning and automatic inventory deduction.",

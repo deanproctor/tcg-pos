@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Magickal POS",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnQ3+eQbCseOyGzN1mvQuJDYJZo1luFWlwjaJcoCgpT12MSuHkPcFobJKQvkvU7QI4yF539l9xgaA1NIJBEw3FNtU8Txdn2LlcymnEJAKInsvjLN4VnjqigHyg3kNlwTDx+jvBvJb2t+vcq4jcC5o+RkdRAX7F17Ap2jT0qfT5ijJkPNXg4kcrbagOEoTUTcI/BCgEmGoDHHh6omzLcQgIgAwa+ti43RZPLp//plG5M+GRMqp3BS8wKgsDqK7plHpQ5H5qr0mBSdFcwGBMAV82nRXet/jws6BxYHcEKk8zVQOCaktMnW6rqxppu8JnRCn6qhUMspGO25BjTT4qBnh4QIDAQAB",
   "description": "Full-screen POS terminal — reuses live Seller Portal session for Roca Vision scanning and automatic inventory deduction.",
 

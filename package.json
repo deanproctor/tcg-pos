@@ -1,6 +1,6 @@
 {
   "name": "tcgplayer-invisible-pos",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Full-screen POS terminal for TCGplayer sellers — camera scanning, manual search, and automatic inventory deduction via the live Seller Portal session.",
   "type": "module",

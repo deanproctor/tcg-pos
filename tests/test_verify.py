@@ -206,6 +206,13 @@ class TestVerify(POSFunctionalTestBase):
             run._skip("verify", "Verify selection replaces cart row", "modal did not open")
             self._clear_cart(s)
             return
+        # Search a real catalog card so verify returns selectable matches
+        s.js("""(function(){
+            document.getElementById('verify-set').value = '';
+            document.getElementById('verify-num').value = '';
+            document.getElementById('verify-name').value = 'Lightning Bolt';
+            document.getElementById('verify-form')?.dispatchEvent(new Event('submit', {bubbles:true, cancelable:true}));
+        })()""")
         # Wait for lookup
         t0 = time.time()
         while time.time() - t0 < 10:

@@ -14,6 +14,18 @@ import {
 import { resolvePrice, computeCartTotals, hydrateRowMarketPricing } from "./pricing.js";
 import { getOrderConflict, renderConflictBadge, updateOrdersHeaderPill } from "./orderConflicts.js";
 
+const SHORT_COND_LABELS = {
+  "Near Mint":         "NM",
+  "Lightly Played":    "LP",
+  "Moderately Played": "MP",
+  "Heavily Played":    "HP",
+  "Damaged":           "DMG",
+  "Unopened":          "Sealed",
+};
+function shortCondLabel(c) {
+  return SHORT_COND_LABELS[c] || c;
+}
+
 /** Clear flash class on specific cart rows without tearing down the DOM. */
 export function clearFlashForRowIds(rowIds) {
   const idSet = new Set(rowIds);
@@ -173,7 +185,6 @@ export function renderCart() {
   if (!state.cart.length) {
     if (el.clearCartBtn)   el.clearCartBtn.style.display   = "none";
     if (el.holdCartBtn)    el.holdCartBtn.style.display    = "none";
-    if (el.cartColHeaders) el.cartColHeaders.style.display = "none";
     el.cartList.innerHTML = `<div class="cart-empty-state">
       <div class="cart-empty-icon">${iconSvg("shoppingCart", "ui-icon ui-icon--lg")}</div>
       <div class="cart-empty-title">Cart is empty</div>
@@ -188,8 +199,6 @@ export function renderCart() {
     updateTotals();
     return;
   }
-
-  if (el.cartColHeaders) el.cartColHeaders.style.display = "none";
 
   const pricedRows  = state.cart.map(item => ({ item, p: resolvePrice(item) }));
   const skuTotalQty = new Map();
@@ -224,9 +233,9 @@ export function renderCart() {
 
     const orderConflict = getOrderConflict(item, p);
     const conflictBadge = renderConflictBadge(orderConflict, p.stock, totalSkuQ);
-    const priceCheckBtn = `<button type="button" class="badge-fix-btn" data-action="priceCheck" data-id="${item.rowId}" title="Inspect all conditions &amp; printing prices">${iconSvg("dollar", "ui-icon ui-icon--sm")} Prices</button>`;
+    const priceCheckBtn = `<button type="button" class="badge-fix-btn badge-fix-btn--icon" data-action="priceCheck" data-id="${item.rowId}" title="Inspect all conditions &amp; printing prices" aria-label="Check prices for ${esc(item.name)}">${iconSvg("dollar", "ui-icon ui-icon--sm")}</button>`;
     const fixStockBtn   = p.sku > 0
-      ? `<button type="button" class="badge-fix-btn" data-action="fixStock" data-id="${item.rowId}" title="Edit inventory quantity, condition, or printing (SKU ${p.sku})">${iconSvg("sliders", "ui-icon ui-icon--sm")} Edit</button>`
+      ? `<button type="button" class="badge-fix-btn badge-fix-btn--icon" data-action="fixStock" data-id="${item.rowId}" title="Edit inventory quantity, condition, or printing (SKU ${p.sku})" aria-label="Edit inventory for ${esc(item.name)}">${iconSvg("sliders", "ui-icon ui-icon--sm")}</button>`
       : "";
 
     const priceBadge = p.source === "override"
@@ -277,16 +286,16 @@ export function renderCart() {
           : `<img class="card-img-fallback" data-plid="${rowPlId}" src="${esc(rowImgSrc)}" />`}
         </div>
         <div class="card-info">
-          <div class="card-name" title="${esc(item.name)}">
+          <div class="card-name" title="${esc(item.name)}${p.sku > 0 ? ` · SKU ${p.sku}` : ""}">
             ${renderProductLineBadge(item)}
             <span class="card-name-text">${esc(item.name)}</span>
+            <span class="card-meta-inline">${esc(item.set)}${item.num ? ` #${esc(item.num)}` : ""}</span>
           </div>
-          <div class="card-meta"><span>${esc(item.set)}${item.num ? ` #${esc(item.num)}` : ""}</span><span>SKU: ${p.sku > 0 ? p.sku : "—"}</span></div>
-          ${hasBadges ? `<div class="badge-row">${confBadge}${stockBadge}${conflictBadge}${priceCheckBtn}${fixStockBtn}</div>` : ""}
+          ${hasBadges ? `<div class="badge-row">${confBadge}${stockBadge}${conflictBadge}<span class="cart-row-micro-actions">${priceCheckBtn}${fixStockBtn}</span></div>` : ""}
         </div>
         <div class="cart-remove-col">
           <button class="btn-remove" data-action="remove" data-id="${item.rowId}" title="Remove" aria-label="Remove ${esc(item.name)} from cart">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                  stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
                  style="pointer-events:none">
               <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/>
@@ -296,29 +305,28 @@ export function renderCart() {
           </button>
         </div>
       </div>
-      <div class="cart-row-options">
-        <select data-action="condition" data-id="${item.rowId}" aria-label="Condition for ${esc(item.name)}">
-          ${Object.keys(condOpts).map(c =>
-            `<option value="${esc(c)}"${item.condition === c ? " selected" : ""}>${esc(c)}</option>`).join("")}
-        </select>
-        <select data-action="foilType" data-id="${item.rowId}" aria-label="Printing for ${esc(item.name)}">
-          ${Object.keys(foilOpts).map(f =>
-            `<option value="${esc(f)}"${item.foilType === f ? " selected" : ""}>${esc(f)}</option>`).join("")}
-        </select>
-      </div>
-      <div class="cart-row-pricing">
-        <div class="qty-control">
-          <button data-action="dec" data-id="${item.rowId}" aria-label="Decrease quantity">−</button>
-          <span class="qty-val">${item.qty}</span>
-          <button data-action="inc" data-id="${item.rowId}" aria-label="Increase quantity">+</button>
+      <div class="cart-row-bottom">
+        <div class="cart-row-controls">
+          <select class="cart-pill-select" data-action="condition" data-id="${item.rowId}" title="${esc(item.condition)}" aria-label="Condition for ${esc(item.name)}">
+            ${Object.keys(condOpts).map(c =>
+              `<option value="${esc(c)}"${item.condition === c ? " selected" : ""}>${esc(shortCondLabel(c))}</option>`).join("")}
+          </select>
+          <select class="cart-pill-select" data-action="foilType" data-id="${item.rowId}" title="${esc(item.foilType)}" aria-label="Printing for ${esc(item.name)}">
+            ${Object.keys(foilOpts).map(f =>
+              `<option value="${esc(f)}"${item.foilType === f ? " selected" : ""}>${esc(f)}</option>`).join("")}
+          </select>
+          <div class="qty-control">
+            <button type="button" data-action="dec" data-id="${item.rowId}" aria-label="Decrease quantity">−</button>
+            <button type="button" class="qty-val qty-val--btn" data-action="editQty" data-id="${item.rowId}" title="Click to enter quantity" aria-label="Edit quantity (${item.qty}) for ${esc(item.name)}">${item.qty}</button>
+            <button type="button" data-action="inc" data-id="${item.rowId}" aria-label="Increase quantity">+</button>
+          </div>
         </div>
-        <div class="price-col price-col--unit">
-          ${priceDisplay}
-          ${priceBadge}
-        </div>
-        <div class="price-col price-col--total">
-          <div class="price-main">${fmt(lineTotal)}</div>
-          <div class="price-sub">Line Total</div>
+        <div class="cart-row-price-cluster">
+          <div class="price-col price-col--unit">
+            ${priceDisplay}
+            ${priceBadge}
+          </div>
+          ${item.qty > 1 ? `<span class="cart-line-total" title="Line total">${fmt(lineTotal)}</span>` : ""}
         </div>
       </div>
     </div>`;
@@ -334,6 +342,55 @@ export function initCartEvents() {
   hooks.renderCart   = renderCart;
   hooks.updateTotals = updateTotals;
 
+  const removeCartRowWithUndo = (idx, { restoreQty = null } = {}) => {
+    const removed = state.cart.splice(idx, 1)[0];
+    if (!removed) return;
+    invalidateRowPriceCache(removed.rowId);
+    persistCart();
+    renderCart();
+    hooks.rerenderSearchTray?.();
+    showToast(
+      `Removed <strong>${esc(removed.name)}</strong>`,
+      {
+        variant:     "warn",
+        durationMs:  4500,
+        extraClass:  "undo-toast",
+        isHtml:      true,
+        actionLabel: "Undo",
+        actionClass: "undo-toast-btn",
+        onAction: () => {
+          if (restoreQty != null) removed.qty = restoreQty;
+          state.cart.splice(idx, 0, removed);
+          persistCart();
+          renderCart();
+          hooks.rerenderSearchTray?.();
+        },
+      }
+    );
+  };
+
+  const commitCartQtyInput = inputEl => {
+    if (!inputEl || inputEl.dataset.committed === "1") return;
+    inputEl.dataset.committed = "1";
+    const rowId = Number(inputEl.dataset.id);
+    const idx = state.cart.findIndex(r => r.rowId === rowId);
+    if (idx === -1) { renderCart(); return; }
+    const n = parseInt(inputEl.value, 10);
+    if (Number.isNaN(n) || n < 0) {
+      renderCart();
+      return;
+    }
+    if (n === 0) {
+      const prevQty = state.cart[idx].qty;
+      removeCartRowWithUndo(idx, { restoreQty: prevQty > 0 ? prevQty : 1 });
+      return;
+    }
+    state.cart[idx].qty = Math.min(999, n);
+    persistCart();
+    renderCart();
+    hooks.rerenderSearchTray?.();
+  };
+
   el.cartList.addEventListener("click", e => {
     const tgt = e.target.closest("[data-action]"); if (!tgt) return;
     const { action, id } = tgt.dataset;
@@ -341,33 +398,28 @@ export function initCartEvents() {
     const idx = state.cart.findIndex(r => r.rowId === rowId);
     if (idx === -1) return;
 
+    if (action === "editQty") {
+      const item = state.cart[idx];
+      const input = document.createElement("input");
+      input.type = "number";
+      input.className = "qty-inline-input";
+      input.min = "0";
+      input.max = "999";
+      input.step = "1";
+      input.dataset.action = "qtyInput";
+      input.dataset.id = String(rowId);
+      input.value = String(item.qty);
+      input.setAttribute("aria-label", `Quantity for ${item.name}`);
+      tgt.replaceWith(input);
+      input.focus();
+      input.select();
+      return;
+    }
     if (action === "inc") { state.cart[idx].qty += 1; persistCart(); renderCart(); hooks.rerenderSearchTray?.(); }
     if (action === "dec") {
       state.cart[idx].qty -= 1;
       if (state.cart[idx].qty <= 0) {
-        const removed = state.cart.splice(idx, 1)[0];
-        invalidateRowPriceCache(removed.rowId);
-        persistCart();
-        renderCart();
-        hooks.rerenderSearchTray?.();
-        showToast(
-          `Removed <strong>${esc(removed.name)}</strong>`,
-          {
-            variant:     "warn",
-            durationMs:  4500,
-            extraClass:  "undo-toast",
-            isHtml:      true,
-            actionLabel: "Undo",
-            actionClass: "undo-toast-btn",
-            onAction: () => {
-              removed.qty = 1;
-              state.cart.splice(idx, 0, removed);
-              persistCart();
-              renderCart();
-              hooks.rerenderSearchTray?.();
-            },
-          }
-        );
+        removeCartRowWithUndo(idx, { restoreQty: 1 });
         return;
       }
       persistCart();
@@ -375,28 +427,7 @@ export function initCartEvents() {
       hooks.rerenderSearchTray?.();
     }
     if (action === "remove") {
-      const removed = state.cart.splice(idx, 1)[0];
-      invalidateRowPriceCache(removed.rowId);
-      persistCart();
-      renderCart();
-      hooks.rerenderSearchTray?.();
-      showToast(
-        `Removed <strong>${esc(removed.name)}</strong>`,
-        {
-          variant:     "warn",
-          durationMs:  4500,
-          extraClass:  "undo-toast",
-          isHtml:      true,
-          actionLabel: "Undo",
-          actionClass: "undo-toast-btn",
-          onAction: () => {
-            state.cart.splice(idx, 0, removed);
-            persistCart();
-            renderCart();
-            hooks.rerenderSearchTray?.();
-          },
-        }
-      );
+      removeCartRowWithUndo(idx);
       return;
     }
     if (action === "verify") { hooks.openVerifyModal(rowId); }
@@ -443,6 +474,10 @@ export function initCartEvents() {
 
   el.cartList.addEventListener("change", e => {
     const tgt = e.target.closest("[data-action]"); if (!tgt) return;
+    if (tgt.dataset.action === "qtyInput") {
+      commitCartQtyInput(tgt);
+      return;
+    }
     const item = state.cart.find(r => r.rowId === Number(tgt.dataset.id)); if (!item) return;
     invalidateRowPriceCache(item.rowId);
     if (tgt.dataset.action === "condition") item.condition = tgt.value;
@@ -545,7 +580,25 @@ export function initCartEvents() {
     });
   });
 
+  el.cartList.addEventListener("focusout", e => {
+    const tgt = e.target.closest("[data-action='qtyInput']");
+    if (tgt) commitCartQtyInput(tgt);
+  });
+
   el.cartList.addEventListener("keydown", e => {
+    const qtyInp = e.target.closest("[data-action='qtyInput']");
+    if (qtyInp) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commitCartQtyInput(qtyInp);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        qtyInp.dataset.committed = "1";
+        renderCart();
+      }
+      return;
+    }
     if (e.key !== "Enter") return;
     const tgt = e.target.closest("[data-action='priceOverride']"); if (!tgt) return;
     e.preventDefault();

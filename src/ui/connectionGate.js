@@ -76,8 +76,13 @@ export async function checkSession() {
         el.gateTcgpMsg.className   = "gate-msg";
       }
       updateGateUI();
-      if (wasDisconnected && app.inventory.size === 0 && _gateReady) {
-        hooks.loadInventory();
+      if (wasDisconnected && _gateReady) {
+        hooks.loadInventory({ manual: false, silent: app.inventory.size > 0 });
+        if (!window.__POS_TEST_MODE) {
+          hooks.startInventoryPolling?.();
+          hooks.refreshUnshippedOrders?.({ forceFull: false });
+          hooks.startOrdersPolling?.();
+        }
       }
       return true;
     }

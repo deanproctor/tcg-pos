@@ -206,7 +206,7 @@ export function initSettingsUI() {
   const closeSettings = () => {
     state.repriceReturnTo = false;
     syncReturnRepriceBtn();
-    el.settingsPane?.classList.remove("open", "active", "settings-over-gate");
+    el.settingsPane?.classList.remove("active", "settings-over-gate");
     el.settingsPane?.setAttribute("aria-hidden", "true");
     el.settingsBtn?.setAttribute("aria-expanded", "false");
     if (el.connectionGateModal?.classList.contains("open")) {
@@ -293,7 +293,6 @@ export function initSettingsUI() {
     el.settingsTaxRate.value = v.toFixed(1);
     app.settingsCfg.posTaxRate = v;
     saveSettings({ posTaxRate: v });
-    el.taxInput.value = v.toFixed(1);
     updateTotals();
   });
 

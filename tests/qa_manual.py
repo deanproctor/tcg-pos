@@ -429,10 +429,9 @@ def test_product_line_tabs(s: CDPSession, run: QARunner):
             continue
         s.js(f"document.querySelector('#pl-quick-tabs [data-plid=\"{plid}\"]')?.click()")
         time.sleep(0.5)
-        active_pl = s.js("window.__posTest.state.currentProductLineId")
-        # currentProductLineId may be a number or string
+        active_pl = s.js("document.querySelector('#pl-quick-tabs .pl-quick-tab.active')?.dataset.plid")
         ok = str(active_pl) == str(plid)
-        run._assert("pl_tabs", f"Clicking '{label}' (id={plid}) switches currentProductLineId",
+        run._assert("pl_tabs", f"Clicking '{label}' (id={plid}) activates its quick tab",
                     ok, f"expected={plid!r} got={active_pl!r}")
 
         # Manual-set wrap visibility — showSetCode drives it

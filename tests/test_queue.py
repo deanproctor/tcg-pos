@@ -11,13 +11,18 @@ class TestQueue(POSFunctionalTestBase):
     # ===================================================================
 
     def test_queue__initial_state(self, s, run):
-        """Queue starts at 0/20, Send Batch and Clear buttons are disabled."""
+        """Queue starts at 0/20, Identify Cards and Clear buttons are disabled."""
+        s.js("""(function(){
+            const clr = document.getElementById('clear-queue-btn');
+            if (clr && !clr.disabled) clr.click();
+        })()""")
+        time.sleep(0.1)
         count_txt = s.js("document.getElementById('queue-count')?.textContent || ''")
         send_dis  = s.js("document.getElementById('send-batch-btn')?.disabled")
         clear_dis = s.js("document.getElementById('clear-queue-btn')?.disabled")
         run._assert("queue", "Queue count shows 0/20 initially",
-                    "0" in str(count_txt), f"count='{count_txt}'")
-        run._assert("queue", "Send Batch button disabled when queue is empty",
+                    str(count_txt).strip().startswith("0"), f"count='{count_txt}'")
+        run._assert("queue", "Identify Cards button disabled when queue is empty",
                     send_dis is True, f"disabled={send_dis}")
         run._assert("queue", "Clear Queue button disabled when queue is empty",
                     clear_dis is True, f"disabled={clear_dis}")
@@ -40,9 +45,11 @@ class TestQueue(POSFunctionalTestBase):
                     f"queue length={queue_len}")
         run._assert("queue", "Queue counter reflects 1 frame",
                     "1" in str(count_txt), f"counter='{count_txt}'")
+        s.js("document.getElementById('clear-queue-btn')?.click()")
+        time.sleep(0.1)
 
-    def test_queue__send_batch_enabled_after_capture(self, s, run):
-        """Send Batch and Clear buttons must be enabled once the queue is non-empty."""
+    def test_queue__identify_cards_enabled_after_capture(self, s, run):
+        """Identify Cards and Clear buttons must be enabled once the queue is non-empty."""
         s.js("window.__posTest.state.queue = []; window.__posTest.state.scannerCollapsed = false; window.__posTest.scanProductLineId = 1; document.activeElement?.blur();")
         time.sleep(0.1)
         s.js("""document.body.dispatchEvent(
@@ -50,10 +57,12 @@ class TestQueue(POSFunctionalTestBase):
         time.sleep(0.3)
         send_dis  = s.js("document.getElementById('send-batch-btn')?.disabled")
         clear_dis = s.js("document.getElementById('clear-queue-btn')?.disabled")
-        run._assert("queue", "Send Batch button enabled when queue has frames",
+        run._assert("queue", "Identify Cards button enabled when queue has frames",
                     send_dis is False, f"disabled={send_dis}")
         run._assert("queue", "Clear Queue button enabled when queue has frames",
                     clear_dis is False, f"disabled={clear_dis}")
+        s.js("document.getElementById('clear-queue-btn')?.click()")
+        time.sleep(0.1)
 
     def test_queue__space_blocked_when_input_focused(self, s, run):
         """Space key inside a text input must NOT add a frame to the queue."""
@@ -134,7 +143,7 @@ class TestQueue(POSFunctionalTestBase):
     def test_queue__simulated_send_adds_items_to_cart(self, s, run):
         """
         Sending a simulated batch (no real camera frames) must add items to
-        the cart, clear the queue, and restore the Send Batch button label.
+        the cart, clear the queue, and restore the Identify Cards button label.
         """
         self._clear_cart(s)
         s.js("window.__posTest.state.queue = []; window.__posTest.state.scannerCollapsed = false; window.__posTest.scanProductLineId = 1; document.activeElement?.blur();")
@@ -155,8 +164,7 @@ class TestQueue(POSFunctionalTestBase):
                     f"cart={cart_len}")
         run._assert("queue", "Queue cleared after batch sent",
                     queue_len == 0, f"queue={queue_len}")
-        run._assert("queue", "Send Batch button label restored after batch",
-                    "Scan" in str(btn_label) or "Send" in str(btn_label)
-                    or "Identify" in str(btn_label),
+        run._assert("queue", "Identify Cards button label restored after batch",
+                    "Identify" in str(btn_label),
                     f"btn='{btn_label}'")
         self._clear_cart(s)

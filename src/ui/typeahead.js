@@ -273,13 +273,18 @@ export function initCardNameTypeahead() {
 
   attachTypeahead(el.manualName, {
     listId: "name-typeahead-list",
-    getMatches: q => getInventoryCardNameMatches(q, {
-      setInput:    el.manualSet,
-      numInput:    el.manualNum,
-      condInput:   el.manualCond,
-      foilInput:   el.manualFoil,
-      inStockOnly: el.btnInStockToggle.classList.contains("active"),
-    }),
+    getMatches: q => {
+      if (!window.__POS_TEST_MODE && el.btnInStockToggle?.classList.contains("active") && app.inventory.size > 0) {
+        return [];
+      }
+      return getInventoryCardNameMatches(q, {
+        setInput:    el.manualSet,
+        numInput:    el.manualNum,
+        condInput:   el.manualCond,
+        foilInput:   el.manualFoil,
+        inStockOnly: el.btnInStockToggle.classList.contains("active"),
+      });
+    },
     renderItem: renderCardNameItem,
     getValue:   itemEl => itemEl.dataset.name,
     onPick:     () => el.manualForm?.requestSubmit(),

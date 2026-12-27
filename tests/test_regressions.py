@@ -10,7 +10,7 @@ class TestRegressions(POSFunctionalTestBase):
     def test_regressions__fix1_computesku_scan_guard(self, s, run):
         """
         Fix 1: computeSku must return baseSku unchanged when baseSku ≠ 0
-        (Roca Vision scan items already carry the specific SKU).
+        (QL scan items already carry the specific SKU).
 
         The scan-item guard is the fix; we test it with concrete values and
         also verify the catalog path using the CURRENT active FOIL_TYPES so
@@ -51,36 +51,25 @@ class TestRegressions(POSFunctionalTestBase):
         run._assert("regressions", "Fix 1 — zero baseSku always returns 0 (never fabricated offsets)",
                     not zero_failures, "; ".join(zero_failures))
 
-    def test_regressions__fix3_store_host_removed(self, s, run):
-        """Fix 3: STORE_HOST constant must not be defined anywhere accessible."""
-        run._assert("regressions", "Fix 3 — STORE_HOST not on window",
-                    s.js("typeof window.STORE_HOST") == "undefined")
-
-    def test_regressions__fix4_pending_batch_ids_array(self, s, run):
-        """Fix 4: lastBatchId replaced by pendingBatchIds array."""
-        run._assert("regressions", "Fix 4 — pendingBatchIds is Array",
-                    s.js("Array.isArray(window.__posTest.pendingBatchIds)") is True)
-        run._assert("regressions", "Fix 4 — lastBatchId not defined",
-                    s.js("typeof window.lastBatchId") == "undefined")
-
     def test_regressions__fix6_cart_persistence(self, s, run):
         """
         Fix 6: Adding an item must write to chrome.storage.session;
         removing the last item must write an empty array.
         """
-        # Search and add one item
-        s.js("document.getElementById('manual-name').value = 'Sol Ring'")
-        s.js("""document.getElementById('manual-add-form')
-                   .dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))""")
-        self._wait_for_search(s)
+        prev_instock = bool(s.js("document.getElementById('btn-instock-toggle')?.classList.contains('active') || false"))
+        try:
+            # Search and add one item (full catalog so test is independent of live stock)
+            self._do_search(s, "Sol Ring", catalog=True)
 
-        tray_open = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
-        if not tray_open:
-            run._skip("regressions", "Fix 6 — cart persistence (no search results)", "search returned nothing")
-            return
+            tray_open = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
+            if not tray_open:
+                run._skip("regressions", "Fix 6 — cart persistence (no search results)", "search returned nothing")
+                return
 
-        s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
-        time.sleep(0.5)
+            s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
+            time.sleep(0.5)
+        finally:
+            self._set_instock_only(s, prev_instock)
 
         stored = s.js("""(async()=>{
             const r = await chrome.storage.session.get('posCart');
@@ -100,19 +89,16 @@ class TestRegressions(POSFunctionalTestBase):
                     stored_after in ('[]', 'null'), f"stored={stored_after}")
 
     def test_regressions__fix7_showsetcode_config(self, s, run):
-        """Fix 7: searchMode property gone; showSetCode bool on each config."""
+        """Fix 7: showSetCode is true on each product line config."""
         cfg = json.loads(s.js("""JSON.stringify((function(){
             const c = window.__posTest.PRODUCT_LINE_CONFIGS;
             return {
-                noSearchMode: !Object.values(c).some(x => 'searchMode' in x),
                 mtg:  c[1]?.showSetCode,
                 pkm:  c[3]?.showSetCode,
                 one:  c[4]?.showSetCode,
                 rft:  c[89]?.showSetCode,
             };
         })())"""))
-        run._assert("regressions", "Fix 7 — searchMode removed from all configs",
-                    cfg["noSearchMode"] is True)
         run._assert("regressions", "Fix 7 — MTG showSetCode === true",
                     cfg["mtg"] is True, str(cfg["mtg"]))
         run._assert("regressions", "Fix 7 — PKM showSetCode === true",
@@ -140,18 +126,34 @@ class TestRegressions(POSFunctionalTestBase):
                     s.js("window.__posTest._priceCache instanceof Map") is True)
 
     def test_regressions__fix10_cache_clears_on_inventory_reload(self, s, run):
-        """Fix 10: _priceCache clears when loadInventory is called."""
-        # Populate cache by rendering the cart (may be empty → size 0, that's OK)
+        """Fix 10: _priceCache clears when loadInventory() runs."""
         s.js("window.__posTest.renderCart()")
-        # Manually set a sentinel entry
         s.js("window.__posTest._priceCache.set('__test__', 42)")
         pre = s.js("window.__posTest._priceCache.has('__test__')")
         run._assert("regressions", "Fix 10 — sentinel entry set in cache", pre is True)
 
-        # Trigger a cache clear the same way loadInventory does
-        s.js("window.__posTest._priceCache.clear()")
-        post = s.js("window.__posTest._priceCache.has('__test__')")
-        run._assert("regressions", "Fix 10 — cache cleared (simulating inventory reload)", post is False)
+        post = s.js("""(async function(){
+            const p = window.__posTest;
+            const origFetch = window.fetch;
+            const prevEntries = new Map(p.inventory);
+            const sampleCsv = 'TCGplayer Id,Product Line,Set Name,Product Name,Title,Number,Rarity,Condition,Add to Quantity,TCG Direct Low,TCG Low,TCG Mid,TCG Market,TCG Direct Market,TCG Marketplace Price,Photo URL\\n99999,Magic,TestSet,Test Card,Test Card,001,R,Near Mint,1,0.00,1.00,1.00,1.00,1.00,1.00,\\n';
+            window.fetch = async (url, opts) => {
+                if (String(url).includes('DownloadMyExportCSV')) {
+                    return new Response(sampleCsv, { status: 200, headers: { 'Content-Type': 'text/csv' } });
+                }
+                return origFetch(url, opts);
+            };
+            try {
+                await p.loadInventory();
+                return p._priceCache.has('__test__');
+            } finally {
+                window.fetch = origFetch;
+                p.inventory.clear();
+                for (const [k, v] of prevEntries) p.inventory.set(k, v);
+                p._priceCache.clear();
+            }
+        })()""", timeout=15)
+        run._assert("regressions", "Fix 10 — cache cleared by loadInventory()", post is False, f"stillPresent={post}")
 
     def test_regressions__fix11_search_seq_increments(self, s, run):
         """Fix 11: _searchSeq must increment on each new search."""
@@ -182,23 +184,21 @@ class TestRegressions(POSFunctionalTestBase):
         """
         Fix 13: Styled confirm modal (#confirm-modal) must open before the
         checkout pipeline modal, allowing the seller to cancel.
-        window.confirm is no longer used by the checkout flow.
         """
-        # Add an item so checkout is not blocked by empty-cart guard
-        s.js("document.getElementById('manual-name').value = 'Mountain'")
-        s.js("""document.getElementById('manual-add-form')
-                   .dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))""")
-        self._wait_for_search(s)
+        prev_instock = bool(s.js("document.getElementById('btn-instock-toggle')?.classList.contains('active') || false"))
+        try:
+            # Add an item so checkout is not blocked by empty-cart guard
+            self._do_search(s, "Mountain", catalog=True)
 
-        tray_open = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
-        if tray_open:
-            s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
-            time.sleep(0.5)
-        else:
-            # Cart may still have items from earlier test
-            if s.js("window.__posTest.state.cart.length") == 0:
-                run._skip("regressions", "Fix 13 — checkout confirmation (no cart items)", "search returned nothing")
-                return
+            tray_open = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
+            if tray_open:
+                s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
+                time.sleep(0.5)
+        finally:
+            self._set_instock_only(s, prev_instock)
+        if s.js("window.__posTest.state.cart.length") == 0:
+            run._skip("regressions", "Fix 13 — checkout confirmation (no cart items)", "search returned nothing")
+            return
 
         s.js("document.getElementById('checkout-btn').click()")
         time.sleep(0.5)

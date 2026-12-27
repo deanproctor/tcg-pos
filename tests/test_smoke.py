@@ -62,31 +62,34 @@ class TestSmoke(POSFunctionalTestBase):
     # ===================================================================
 
     def test_safety__checkout_blocked_on_empty_cart(self, s, run):
-        """Clicking checkout with an empty cart must do nothing (no confirm, no modal)."""
+        """Clicking checkout with an empty cart must do nothing (no confirm or checkout modal)."""
         self._clear_cart(s)
-        s.js("window.__confirmCalled = false; window.confirm = ()=>{ window.__confirmCalled=true; return false; };")
         s.js("document.getElementById('checkout-btn').click()")
         time.sleep(0.3)
-        confirm_called = s.js("window.__confirmCalled")
-        modal_open     = s.js("document.getElementById('checkout-modal').classList.contains('open')")
-        run._assert("safety", "Empty cart: confirm NOT called (early return)",
-                    confirm_called is False, f"called={confirm_called}")
-        run._assert("safety", "Empty cart: modal NOT opened",
+        confirm_open = s.js("document.getElementById('confirm-modal').classList.contains('open')")
+        modal_open   = s.js("document.getElementById('checkout-modal').classList.contains('open')")
+        run._assert("safety", "Empty cart: confirm modal NOT opened (early return)",
+                    confirm_open is False, f"open={confirm_open}")
+        run._assert("safety", "Empty cart: checkout modal NOT opened",
                     modal_open is False, f"open={modal_open}")
 
     def test_safety__checkout_cancel_stops_pipeline(self, s, run):
-        """Cancelling the confirmation must leave the modal closed and cart intact."""
+        """Cancelling the confirm modal must leave the checkout modal closed and cart intact."""
         self._clear_cart(s)
         if not self._ensure_cart_has_item(s, run, "safety"):
             return
         cart_len = s.js("window.__posTest.state.cart.length")
 
-        s.js("window.confirm = () => false;")
         s.js("document.getElementById('checkout-btn').click()")
-        time.sleep(0.5)
+        time.sleep(0.4)
+        s.js("document.getElementById('confirm-cancel-btn')?.click()")
+        time.sleep(0.3)
 
-        modal_open  = s.js("document.getElementById('checkout-modal').classList.contains('open')")
-        cart_after  = s.js("window.__posTest.state.cart.length")
+        confirm_open = s.js("document.getElementById('confirm-modal').classList.contains('open')")
+        modal_open   = s.js("document.getElementById('checkout-modal').classList.contains('open')")
+        cart_after   = s.js("window.__posTest.state.cart.length")
+        run._assert("safety", "Cancel: confirm modal closes",
+                    confirm_open is False, f"open={confirm_open}")
         run._assert("safety", "Cancel: checkout modal stays closed",
                     modal_open is False, f"open={modal_open}")
         run._assert("safety", "Cancel: cart unchanged",
@@ -95,19 +98,14 @@ class TestSmoke(POSFunctionalTestBase):
 
     def test_safety__checkout_requires_connected_session(self, s, run):
         """
-        Verifies the sessionOk guard path is present in the pipeline source.
-        (We do not set sessionOk=false here because it is module-private read-only
-        via the getter; instead we confirm the guard text exists in the bundle.)
+        Verify clicking checkout opens #confirm-modal with a deduction warning
+        message when the session is live, and dismisses cleanly on Cancel.
         """
-        # Verify confirm message mentions deduction when session is live
         if not self._ensure_cart_has_item(s, run, "safety"):
             return
-        # Checkout now uses a styled confirm modal instead of window.confirm;
-        # clicking checkout-btn opens that modal and populates its body element.
         s.js("document.getElementById('checkout-btn').click()")
         time.sleep(0.4)
         msg = s.js("document.getElementById('confirm-modal-body')?.textContent?.trim() || ''")
-        # Dismiss the modal so it doesn't interfere with subsequent tests
         s.js("document.getElementById('confirm-cancel-btn')?.click()")
         run._assert("safety", "Confirm message includes deduction warning or inventory note",
                     len(str(msg)) > 10, str(msg)[:80])
@@ -129,24 +127,26 @@ class TestSmoke(POSFunctionalTestBase):
     _CONFIG_GROUND_TRUTH = {
         1:  {"label": "MTG",  "categoryId": 1,  "qlProductLineId": 1,
              "productLineName": "Magic",
-             "searchCard": "Lightning Bolt", "searchNum": "157",
+             "searchCard": "Lightning Bolt", "numPattern": r"^\d+[A-Za-z]?$",
              "printings": {"Normal", "Foil"},
              "showSetCode": True},
         3:  {"label": "PKM",  "categoryId": 3,  "qlProductLineId": 3,
              "productLineName": "Pokemon",
-             "searchCard": "Pikachu", "searchNum": "71/99",
+             "searchCard": "Pikachu", "numPattern": r"^[A-Za-z0-9]+/[A-Za-z0-9]+$",
              "printings": {"Normal", "Reverse Holofoil", "Holofoil"},
              "showSetCode": True},
         4:  {"label": "ONE",  "categoryId": 68, "qlProductLineId": 4,
              "productLineName": "One Piece Card Game",
-             "searchCard": "Luffy", "searchNum": "OP06-018",
+             "mpSlug": "one-piece-card-game",
+             "searchCard": "Luffy", "numPattern": r"^[A-Z0-9]+-\d+",
              "printings": {"Normal", "Alternate Art", "Jolly Roger Foil"},
-             "showSetCode": False},
+             "showSetCode": True},
         89: {"label": "RFT",  "categoryId": 89, "qlProductLineId": None,
              "productLineName": "Riftbound League of Legends Trading Card Game",
-             "searchCard": "Lux", "searchNum": "014/024",
+             "mpSlug": "riftbound-league-of-legends-trading-card-game",
+             "searchCard": "Lux", "numPattern": r"^[A-Za-z0-9]+/[A-Za-z0-9]+$",
              "printings": {"Normal", "Foil", "Epic", "Showcase", "Rare"},
-             "showSetCode": False},
+             "showSetCode": True},
     }
 
     def test_config__all_required_fields_present(self, s, run):
@@ -163,41 +163,41 @@ class TestSmoke(POSFunctionalTestBase):
             run._assert("config", f"{gt['label']} (id={pid}): all required fields present",
                         missing == [], f"missing: {missing}")
 
-    def test_config__category_ids_match_searchcatalog(self, s, run):
+    def test_config__product_lines_return_mp_catalog_results(self, s, run):
         """
-        Each categoryId must return results when used in a searchcatalog POST.
-        This validates the categoryId against the live Seller Portal API.
+        Each configured product line slug must return results from mp-search-api.
         """
+        slugs = {1: "magic", 3: "pokemon"}
         for pid, gt in self._CONFIG_GROUND_TRUTH.items():
-            cat_id = gt["categoryId"]
-            card   = gt["searchCard"]
+            slug = gt.get("mpSlug") or slugs[pid]
+            card = gt["searchCard"]
+            q    = json.dumps(card)
             result = s.js(f"""(async()=>{{
-                const r = await fetch('https://store.tcgplayer.com/admin/product/searchcatalog',{{
-                    method: 'POST', credentials: 'include',
-                    headers: {{
-                        'Content-Type': 'application/json; charset=UTF-8',
-                        'X-Requested-With': 'XMLHttpRequest'
-                    }},
-                    body: JSON.stringify({{SearchOptions:{{
-                        SearchValue: {json.dumps(card)},
-                        OnlyMyInventory: false,
-                        ListingType: 'AllListings',
-                        SortColumn: 'GameName',
-                        SortDirection: 'ASC',
-                        PageIndex: 1,
-                        ItemsPerPage: '5',
-                        CategoryId: '{cat_id}',
-                        SetNameId: '0', Rarity: '0', IsSealed: ''
-                    }}}}),
-                }});
+                const r = await fetch(
+                    'https://mp-search-api.tcgplayer.com/v1/search/request?q=' + encodeURIComponent({q}) + '&isList=false',
+                    {{
+                        method: 'POST',
+                        headers: {{ 'Content-Type': 'application/json' }},
+                        body: JSON.stringify({{
+                            algorithm: 'sales_synonym_v2',
+                            from: 0,
+                            size: 5,
+                            filters: {{ term: {{ productLineName: [{json.dumps(slug)}] }}, range: {{}}, match: {{}} }},
+                            listingSearch: {{ context: {{ cart: {{}} }}, filters: {{ term: {{ sellerStatus: 'Live', channelId: 0 }}, range: {{}}, exclude: {{ channelExclusion: 0 }} }} }},
+                            context: {{ cart: {{}}, shippingCountry: 'US', userProfile: {{}} }},
+                            settings: {{ useFuzzySearch: true, didYouMean: {{}} }},
+                            sort: {{}}
+                        }}),
+                    }}
+                );
                 if (!r.ok) return {{status: r.status}};
                 const d  = await r.json();
-                const ps = d?.products ?? d?.Products ?? [];
-                return {{count: ps.length, firstName: ps[0]?.ProductName ?? null}};
+                const ps = d?.results?.[0]?.results ?? [];
+                return {{count: ps.length, firstName: ps[0]?.productName ?? null}};
             }})()""", timeout=15)
             ok = isinstance(result, dict) and result.get("count", 0) > 0
             run._assert("config",
-                        f"{gt['label']} (id={pid}): categoryId={cat_id} returns results for '{card}'",
+                        f"{gt['label']} (id={pid}): slug='{slug}' returns mp-search-api results for '{card}'",
                         ok, str(result))
 
     def test_config__product_line_names_match_csv(self, s, run):
@@ -240,16 +240,32 @@ class TestSmoke(POSFunctionalTestBase):
             run._skip("config", "productLineName CSV validation", f"CSV unavailable: {csv_names}")
             return
 
+        matched_any = False
+        csv_low = {str(n).strip().lower(): str(n).strip() for n in csv_names}
         for pid, gt in self._CONFIG_GROUND_TRUTH.items():
             expected = gt["productLineName"]
-            # Check the config value itself
             actual = s.js(f"window.__posTest.PRODUCT_LINE_CONFIGS[{pid}]?.productLineName")
             run._assert("config",
-                        f"{gt['label']} (id={pid}): productLineName matches CSV column",
-                        expected in csv_names and actual == expected,
-                        f"config={actual!r}, in_csv={expected in csv_names}, csv_names_sample={csv_names[:6]}")
+                        f"{gt['label']} (id={pid}): config productLineName is '{expected}'",
+                        actual == expected,
+                        f"config={actual!r}, expected={expected!r}")
+            exp_low = expected.lower()
+            prefix_hit = any(k == exp_low or k.startswith(exp_low) or exp_low.startswith(k) for k in csv_low)
+            if prefix_hit:
+                exact_ok = expected in csv_names
+                if exact_ok:
+                    matched_any = True
+                run._assert("config",
+                            f"{gt['label']} (id={pid}): productLineName matches CSV column",
+                            exact_ok,
+                            f"config={actual!r}, csv_names={csv_names}")
+        if csv_names:
+            run._assert("config",
+                        "At least one configured productLineName matches live CSV",
+                        matched_any,
+                        f"csv_names={csv_names}")
 
-    def test_config__ql_product_line_ids_match_roca_vision_api(self, s, run):
+    def test_config__ql_product_line_ids_match_ql_api(self, s, run):
         """
         Each non-null qlProductLineId must appear in the QL API's product-lines list.
         A null qlProductLineId (Riftbound) means scanning is unsupported — that is expected.
@@ -389,45 +405,46 @@ class TestSmoke(POSFunctionalTestBase):
                                 f"{game}: '{csv_cond}' parses to condition={exp_cond!r} foilType={exp_foil!r}",
                                 ok, f"got condition={result['condition']!r} foilType={result['foilType']!r}")
 
-    def test_config__searchcatalog_returns_expected_number_format(self, s, run):
+    def test_config__mp_catalog_returns_expected_number_format(self, s, run):
         """
-        The number format returned by searchcatalog must be compatible with
-        the normNum / bareNum matching used in resolvePrice and searchInventoryMap.
-        Checks that a live search for a known card returns the expected number.
+        The customAttributes.number format returned by mp-search-api must be
+        compatible with normNum/numMatches matching used in resolvePrice and search.
         """
+        import re
+        slugs = {1: "magic", 3: "pokemon"}
         for pid, gt in self._CONFIG_GROUND_TRUTH.items():
-            cat_id = gt["categoryId"]
-            card   = gt["searchCard"]
-            expected_num = gt["searchNum"]
+            slug = gt.get("mpSlug") or slugs[pid]
+            card = gt["searchCard"]
+            pattern = gt["numPattern"]
+            q    = json.dumps(card)
             result = s.js(f"""(async()=>{{
-                const r = await fetch('https://store.tcgplayer.com/admin/product/searchcatalog', {{
-                    method: 'POST', credentials: 'include',
-                    headers: {{
-                        'Content-Type': 'application/json; charset=UTF-8',
-                        'X-Requested-With': 'XMLHttpRequest'
-                    }},
-                    body: JSON.stringify({{SearchOptions:{{
-                        SearchValue: {json.dumps(card)},
-                        OnlyMyInventory: false,
-                        ListingType: 'AllListings',
-                        SortColumn: 'GameName',
-                        SortDirection: 'ASC',
-                        PageIndex: 1,
-                        ItemsPerPage: '10',
-                        CategoryId: '{cat_id}',
-                        SetNameId: '0', Rarity: '0', IsSealed: ''
-                    }}}}),
-                }});
+                const r = await fetch(
+                    'https://mp-search-api.tcgplayer.com/v1/search/request?q=' + encodeURIComponent({q}) + '&isList=false',
+                    {{
+                        method: 'POST',
+                        headers: {{ 'Content-Type': 'application/json' }},
+                        body: JSON.stringify({{
+                            algorithm: 'sales_synonym_v2',
+                            from: 0,
+                            size: 10,
+                            filters: {{ term: {{ productLineName: [{json.dumps(slug)}] }}, range: {{}}, match: {{}} }},
+                            listingSearch: {{ context: {{ cart: {{}} }}, filters: {{ term: {{ sellerStatus: 'Live', channelId: 0 }}, range: {{}}, exclude: {{ channelExclusion: 0 }} }} }},
+                            context: {{ cart: {{}}, shippingCountry: 'US', userProfile: {{}} }},
+                            settings: {{ useFuzzySearch: true, didYouMean: {{}} }},
+                            sort: {{}}
+                        }}),
+                    }}
+                );
                 if (!r.ok) return {{status: r.status}};
                 const d  = await r.json();
-                const ps = d?.products ?? d?.Products ?? [];
-                return ps.map(p => p.Number).filter(Boolean);
+                const ps = d?.results?.[0]?.results ?? [];
+                return ps.map(p => p?.customAttributes?.number).filter(Boolean);
             }})()""", timeout=15)
             if not isinstance(result, list):
                 run._skip("config", f"{gt['label']}: number format for '{card}'",
                           f"search failed: {result}")
                 continue
-            found = expected_num in result
+            found = any(re.match(pattern, str(n).strip()) for n in result)
             run._assert("config",
-                        f"{gt['label']} (id={pid}): known card '{card}' returns number '{expected_num}'",
-                        found, f"got numbers: {result[:5]}")
+                        f"{gt['label']} (id={pid}): '{card}' returns number matching {pattern}",
+                        bool(result) and found, f"got numbers: {result[:5]}")

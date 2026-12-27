@@ -21,11 +21,18 @@ import { resolvePrice, hydrateRowMarketPricing } from "./pricing.js";
 import { renderCart } from "./cart.js";
 import { initSetTypeahead, initCardNameTypeahead } from "./typeahead.js";
 
-let _imageSyncPromise = null;
-let _loadInvPromise   = null;
-let _freshnessTimer   = null;
-let _invLoadError     = false;
-let _cachedSnapTs     = 0;
+const INVENTORY_POLL_INTERVAL_MS        = 10 * 60 * 1000; // 10 min
+const INVENTORY_STALE_CATCHUP_MS        = 5 * 60 * 1000;  // 5 min
+const INVENTORY_AGE_SYNC_MIN_INTERVAL_MS = 60 * 60 * 1000; // 60 min
+
+let _imageSyncPromise   = null;
+let _loadInvPromise     = null;
+let _freshnessTimer     = null;
+let _invPollTimer       = null;
+let _invVisibilityBound = false;
+let _invLoadError       = false;
+let _cachedSnapTs       = 0;
+let _lastAgeSyncAt      = 0;
 
 function formatAgeLabel(ts) {
   if (!ts) return "";
@@ -36,24 +43,25 @@ function formatAgeLabel(ts) {
   return `${hrs}h ago`;
 }
 
-function formatInventoryAgeSuffix(isCached = false) {
+function formatInventoryAgeSuffix(isCached = false, refreshing = false) {
   if (isCached) {
     const age = formatAgeLabel(_cachedSnapTs);
     return age ? ` (cached ${age} · refreshing…)` : " (cached · refreshing…)";
   }
+  if (refreshing) return " · refreshing…";
   if (!app.inventoryLoadedAt) return "";
   return ` · ${formatAgeLabel(app.inventoryLoadedAt)} ⟳`;
 }
 
-export function renderInventoryStatusText({ isCached = false } = {}) {
+export function renderInventoryStatusText({ isCached = false, refreshing = false } = {}) {
   if (!el.inventoryStatus || app.inventory.size === 0) return;
   const inStockSkuCount = app.inventory.inStockSkuCount ?? app.inventory.skuCount ?? app.inventory.size;
   const totalCards      = app.inventory.totalCards ?? 0;
   const mins = app.inventoryLoadedAt ? Math.floor((Date.now() - app.inventoryLoadedAt) / 60_000) : 0;
-  el.inventoryStatus.classList.toggle("inventory-status-btn--stale", !isCached && !_invLoadError && mins >= 45);
+  el.inventoryStatus.classList.toggle("inventory-status-btn--stale", !isCached && !refreshing && !_invLoadError && mins >= 45);
   el.inventoryStatus.textContent =
     `Inventory: ${inStockSkuCount.toLocaleString()} SKUs · ${totalCards.toLocaleString()} cards` +
-    formatInventoryAgeSuffix(isCached);
+    formatInventoryAgeSuffix(isCached, refreshing);
 }
 
 export function initInventoryRefreshUI() {
@@ -650,13 +658,20 @@ function applyParsedInventory(csv, { isCached = false } = {}) {
   return { cacheStats, skuCount, inStockSkuCount, totalCards };
 }
 
-export async function loadInventory({ manual = false } = {}) {
+export async function loadInventory({ manual = false, silent = false } = {}) {
   if (_loadInvPromise) return _loadInvPromise;
+  if (!manual && !app.sessionOk && app.inventory.size > 0) {
+    return { ok: false, skipped: true };
+  }
 
   _loadInvPromise = (async () => {
     let appliedCached = false;
     try {
-      el.inventoryStatus.textContent = "Loading inventory…";
+      if (silent && app.inventory.size > 0) {
+        renderInventoryStatusText({ isCached: false, refreshing: true });
+      } else {
+        el.inventoryStatus.textContent = "Loading inventory…";
+      }
       const liveCsvPromise = downloadLiveExportCSV();
 
       // Stale-while-revalidate on cold start: hydrate from IndexedDB immediately
@@ -683,7 +698,11 @@ export async function loadInventory({ manual = false } = {}) {
           durationMs: 2600,
         });
       }
-      if (!window.__POS_TEST_MODE) {
+      const shouldSyncAge = manual
+        || _lastAgeSyncAt === 0
+        || (Date.now() - _lastAgeSyncAt) >= INVENTORY_AGE_SYNC_MIN_INTERVAL_MS;
+      if (!window.__POS_TEST_MODE && shouldSyncAge) {
+        _lastAgeSyncAt = Date.now();
         syncInventoryAgeFromCsv(csv, { interactive: false }).catch(() => {});
       }
 
@@ -743,4 +762,32 @@ export async function loadInventory({ manual = false } = {}) {
   return _loadInvPromise;
 }
 
-hooks.loadInventory = loadInventory;
+export function refreshInventoryIfStale(maxAgeMs = INVENTORY_STALE_CATCHUP_MS) {
+  if (window.__POS_TEST_MODE || !app.sessionOk || _loadInvPromise || app.isCheckingOut) return;
+  if (!app.inventoryLoadedAt || (Date.now() - app.inventoryLoadedAt) >= maxAgeMs) {
+    loadInventory({ manual: false, silent: true }).catch(() => {});
+  }
+}
+
+export function startInventoryPolling() {
+  if (_invPollTimer) clearInterval(_invPollTimer);
+  _invPollTimer = setInterval(() => {
+    if (app.sessionOk && !app.isCheckingOut && !window.__POS_TEST_MODE) {
+      loadInventory({ manual: false, silent: true }).catch(() => {});
+    }
+  }, INVENTORY_POLL_INTERVAL_MS);
+
+  if (!_invVisibilityBound && !window.__POS_TEST_MODE) {
+    _invVisibilityBound = true;
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) refreshInventoryIfStale(INVENTORY_STALE_CATCHUP_MS);
+    });
+    window.addEventListener("focus", () => {
+      refreshInventoryIfStale(INVENTORY_STALE_CATCHUP_MS);
+    });
+  }
+}
+
+hooks.loadInventory           = loadInventory;
+hooks.startInventoryPolling   = startInventoryPolling;
+hooks.refreshInventoryIfStale = refreshInventoryIfStale;

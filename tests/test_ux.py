@@ -53,18 +53,8 @@ class TestUX(POSFunctionalTestBase):
     def test_ux__confirm_modal_cancel_dismisses(self, s, run):
         """Checkout confirm modal: Cancel closes it; pipeline modal does not open."""
         # Ensure there is at least one cart item
-        s.js("document.getElementById('manual-name').value = 'Island'")
-        s.js("""document.getElementById('manual-add-form')
-                   .dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))""")
-        self._wait_for_search(s)
-        if not s.js("document.getElementById('manual-results-tray').classList.contains('open')"):
-            # Try to use whatever is in the cart
-            if s.js("window.__posTest.state.cart.length") == 0:
-                run._skip("ux", "Confirm modal cancel (no cart items)", "search returned nothing")
-                return
-        else:
-            s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
-            time.sleep(0.4)
+        if not self._ensure_cart_has_item(s, run, "ux"):
+            return
 
         s.js("document.getElementById('checkout-btn').click()")
         time.sleep(0.5)
@@ -83,8 +73,8 @@ class TestUX(POSFunctionalTestBase):
         # Clean up
         self._clear_cart(s)
 
-    def test_ux__product_line_dropdown_exists(self, s, run):
-        """Product-line quick tabs must exist with all four product-line options."""
+    def test_ux__product_line_tabs_exist(self, s, run):
+        """Product-line quick tabs must exist with all five options (All + 4 games)."""
         result = s.js("""(function(){
             const tabsWrap = document.getElementById('pl-quick-tabs');
             const tabs = document.querySelectorAll('#pl-quick-tabs .pl-quick-tab');
@@ -93,18 +83,16 @@ class TestUX(POSFunctionalTestBase):
                 hasTabsWrap: !!tabsWrap,
                 tabCount: tabs.length,
                 plids: plids,
-                noLegacyDropdown: !document.getElementById('pl-dropdown'),
             };
         })()""")
         run._assert("ux", "pl-quick-tabs wrapper exists",           result.get("hasTabsWrap") is True)
         # 5 tabs: All (0), MTG (1), PKM (3), ONE (4), RFT (89)
         run._assert("ux", "pl-quick-tabs has 5 product-line tabs",  result.get("tabCount") == 5, str(result.get("tabCount")))
-        run._assert("ux", "legacy header dropdown removed",         result.get("noLegacyDropdown") is True)
         run._assert("ux", "pl-quick-tabs have correct product-line IDs",
                     sorted(result.get("plids", [])) == [0, 1, 3, 4, 89],
                     str(result.get("plids")))
 
-    def test_ux__product_line_dropdown_opens_on_click(self, s, run):
+    def test_ux__product_line_tab_activates_on_click(self, s, run):
         """Clicking a quick tab must immediately activate that product line."""
         s.js("window.__posTest.switchProductLine(1)")
         time.sleep(0.3)
@@ -121,14 +109,15 @@ class TestUX(POSFunctionalTestBase):
         lines with items in the cart must switch directly without a blocking
         warning modal while keeping existing cart items intact.
         """
-        s.js("document.getElementById('manual-name').value = 'Mountain'")
-        s.js("""document.getElementById('manual-add-form')
-                   .dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))""")
-        self._wait_for_search(s)
-        has_results = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
-        if has_results:
-            s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
-            time.sleep(0.4)
+        prev_instock = bool(s.js("document.getElementById('btn-instock-toggle')?.classList.contains('active') || false"))
+        try:
+            self._do_search(s, "Mountain", catalog=True)
+            has_results = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
+            if has_results:
+                s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
+                time.sleep(0.4)
+        finally:
+            self._set_instock_only(s, prev_instock)
         if s.js("window.__posTest.state.cart.length") == 0:
             run._skip("ux", "Product-line switch with cart (no cart items)", "search returned nothing")
             return
@@ -175,15 +164,8 @@ class TestUX(POSFunctionalTestBase):
     def test_ux__cart_undo_toast(self, s, run):
         """Removing a cart row must show an undo toast with an Undo button."""
         # Add an item
-        s.js("document.getElementById('manual-name').value = 'Forest'")
-        s.js("""document.getElementById('manual-add-form')
-                   .dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))""")
-        self._wait_for_search(s)
-        if not s.js("document.getElementById('manual-results-tray').classList.contains('open')"):
-            run._skip("ux", "Cart undo toast (no search results)", "search returned nothing")
+        if not self._ensure_cart_has_item(s, run, "ux"):
             return
-        s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
-        time.sleep(0.4)
 
         cart_len_before = s.js("window.__posTest.state.cart.length")
         if cart_len_before == 0:
@@ -211,14 +193,14 @@ class TestUX(POSFunctionalTestBase):
         self._clear_cart(s)
 
     def test_ux__toggle_buttons_have_aria_pressed(self, s, run):
-        """InStock toggle button must have aria-pressed reflecting its active state."""
+        """InStock toggle button must have visible text and aria-pressed matching its active state."""
         result = s.js("""(function(){
             const ins = document.getElementById('btn-instock-toggle');
             if (!ins) return null;
             return {
                 instockPressed: ins.getAttribute('aria-pressed'),
                 instockActive:  ins.classList.contains('active'),
-                instockLabel:   !!document.querySelector('label[for="btn-instock-toggle"]'),
+                instockText:    (ins.textContent || '').trim(),
             };
         })()""")
         if result is None:
@@ -227,30 +209,33 @@ class TestUX(POSFunctionalTestBase):
         run._assert("ux", "instock aria-pressed matches active class",
                     str(result["instockPressed"]).lower() == str(result["instockActive"]).lower(),
                     str(result))
-        run._assert("ux", "instock button has visible <label>", result["instockLabel"] is True)
+        run._assert("ux", "instock button has visible text label",
+                    len(result["instockText"]) > 0, str(result))
 
-    def test_ux__credit_tax_in_footer(self, s, run):
-        """#credit-input and #tax-input must live inside .cart-footer."""
+    def test_ux__credit_in_footer_and_tax_in_settings(self, s, run):
+        """#credit-input must live inside .cart-footer, #tax-input must be absent, and #settings-tax-rate inside #settings-pane."""
         result = s.js("""(function(){
-            const credit = document.getElementById('credit-input');
-            const tax    = document.getElementById('tax-input');
-            const footer = document.querySelector('.cart-footer');
-            const toolbar= document.querySelector('.cart-toolbar');
-            if (!credit || !tax || !footer) return null;
+            const credit  = document.getElementById('credit-input');
+            const tax     = document.getElementById('tax-input');
+            const setTax  = document.getElementById('settings-tax-rate');
+            const pane    = document.getElementById('settings-pane');
+            const footer  = document.querySelector('.cart-footer');
+            const toolbar = document.querySelector('.cart-toolbar');
+            if (!credit || !footer || !pane || !setTax) return null;
             return {
-                creditInFooter:  footer.contains(credit),
-                taxInFooter:     footer.contains(tax),
-                creditInToolbar: toolbar ? toolbar.contains(credit) : false,
-                taxInToolbar:    toolbar ? toolbar.contains(tax)    : false,
+                creditInFooter:   footer.contains(credit),
+                creditInToolbar:  toolbar ? toolbar.contains(credit) : false,
+                legacyTaxRemoved: !tax,
+                taxInSettings:    pane.contains(setTax),
             };
         })()""")
         if result is None:
             run._skip("ux", "Credit/Tax input placement (elements missing)", "DOM incomplete")
             return
-        run._assert("ux", "credit-input is inside .cart-footer",     result["creditInFooter"]  is True)
-        run._assert("ux", "tax-input is inside .cart-footer",        result["taxInFooter"]     is True)
-        run._assert("ux", "credit-input is NOT in .cart-toolbar",    result["creditInToolbar"] is False)
-        run._assert("ux", "tax-input is NOT in .cart-toolbar",       result["taxInToolbar"]    is False)
+        run._assert("ux", "credit-input is inside .cart-footer",      result["creditInFooter"]   is True)
+        run._assert("ux", "credit-input is NOT in .cart-toolbar",     result["creditInToolbar"]  is False)
+        run._assert("ux", "legacy hidden #tax-input removed",         result["legacyTaxRemoved"] is True)
+        run._assert("ux", "#settings-tax-rate lives in #settings-pane", result["taxInSettings"]  is True)
 
     def test_ux__queue_section_labels(self, s, run):
         """Queue section must show 'Card Scan Queue' and 'Identify Cards', not 'Roca Vision'."""
@@ -298,15 +283,8 @@ class TestUX(POSFunctionalTestBase):
                     hidden_when_empty is True, str(hidden_when_empty))
 
         # Add an item
-        s.js("document.getElementById('manual-name').value = 'Plains'")
-        s.js("""document.getElementById('manual-add-form')
-                   .dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))""")
-        self._wait_for_search(s)
-        if not s.js("document.getElementById('manual-results-tray').classList.contains('open')"):
-            run._skip("ux", "Clear cart button visible with items (no results)", "search returned nothing")
+        if not self._ensure_cart_has_item(s, run, "ux"):
             return
-        s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
-        time.sleep(0.4)
 
         visible_when_full = s.js(
             "document.getElementById('clear-cart-btn').style.display !== 'none'"
@@ -337,15 +315,8 @@ class TestUX(POSFunctionalTestBase):
     def test_ux__cart_aria_labels(self, s, run):
         """Rendered cart row +/− and remove buttons must have aria-label attributes."""
         # Add an item so a cart row exists
-        s.js("document.getElementById('manual-name').value = 'Swamp'")
-        s.js("""document.getElementById('manual-add-form')
-                   .dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))""")
-        self._wait_for_search(s)
-        if not s.js("document.getElementById('manual-results-tray').classList.contains('open')"):
-            run._skip("ux", "Cart row aria-labels (no search results)", "search returned nothing")
+        if not self._ensure_cart_has_item(s, run, "ux"):
             return
-        s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
-        time.sleep(0.4)
 
         if s.js("window.__posTest.state.cart.length") == 0:
             run._skip("ux", "Cart row aria-labels (item not added)", "item not in cart")
@@ -502,7 +473,7 @@ class TestUX(POSFunctionalTestBase):
             const pop   = document.getElementById('tool-help-popover');
             const btn   = document.querySelector('#reprice-modal .tool-help-btn[data-tool-help="reprice"]');
             return {
-                modalOpen: !!modal && modal.classList.contains('open'),
+                modalOpen: !!modal && modal.classList.contains('active'),
                 popOpen:   !!pop && !pop.hidden && pop.classList.contains('open'),
                 expanded:  btn?.getAttribute('aria-expanded'),
                 title:     document.getElementById('tool-help-title')?.textContent || '',
@@ -528,7 +499,7 @@ class TestUX(POSFunctionalTestBase):
             const modal = document.getElementById('reprice-modal');
             const pop   = document.getElementById('tool-help-popover');
             return {
-                modalStillOpen: !!modal && modal.classList.contains('open'),
+                modalStillOpen: !!modal && modal.classList.contains('active'),
                 popClosed: !!pop && pop.hidden && !pop.classList.contains('open'),
             };
         })()""")

@@ -450,7 +450,7 @@ export function openPruneModal() {
 
 export function closePruneModal() {
   if (!el.pruneModal || _submitting) return;
-  el.pruneModal.classList.remove("open");
+  el.pruneModal.classList.remove("active");
   el.pruneModal.setAttribute("hidden", "");
   if (state.activeView === "inventory") {
     hooks.switchView?.("register");

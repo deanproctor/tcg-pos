@@ -11,7 +11,7 @@ class TestImages(POSFunctionalTestBase):
         """
         Inventory items whose product name contains a parenthesised collector
         number like '(0284)' or a keyword variant like '(Showcase)' must
-        have a real TCGplayer image URL after enrichment, not placehold.co.
+        have a real TCGplayer image URL after enrichment, not an SVG placeholder.
         These are the patterns the two-stage extra-search retry was written to fix.
         """
         inv_size = s.js("window.__posTest.inventory.size")
@@ -40,7 +40,7 @@ class TestImages(POSFunctionalTestBase):
               const PAT = /\(0\d+\)|\(Showcase\)|\(Borderless\)|\(Extended Art\)|\(Surge Foil\)/i;
               return (document.getElementById('manual-results-grid')._results || [])
                 .filter(r => r.fromInventory && PAT.test(r.name) &&
-                             (!r.img || r.img.includes('placehold.co') || r.img.startsWith('data:image/svg+xml')))
+                             (!r.img || r.img.startsWith('data:image/svg+xml')))
                 .map(r => r.name + ' #' + r.num);
             })()
         """)
@@ -103,7 +103,7 @@ class TestImages(POSFunctionalTestBase):
               const mixed = [];
               for (const [num, group] of Object.entries(byNum)) {
                 if (group.length < 2) continue;
-                const isPh    = u => !u || u.includes('placehold.co') || u.startsWith('data:image/svg+xml');
+                const isPh    = u => !u || u.startsWith('data:image/svg+xml');
                 const hasReal = group.some(r => !isPh(r.img));
                 const hasPh   = group.some(r => isPh(r.img));
                 if (hasReal && hasPh) {
@@ -177,7 +177,7 @@ class TestImages(POSFunctionalTestBase):
               // other item at the same number has a real image.  If so, the
               // plain-name item must also be real.
               const failed = [];
-              const isPh = u => !u || u.includes('placehold.co') || u.startsWith('data:image/svg+xml');
+              const isPh = u => !u || u.startsWith('data:image/svg+xml');
               for (const r of inv) {
                 if (/\(/.test(r.name)) continue;          // skip items that already have parens
                 if (!isPh(r.img)) continue;               // already real
@@ -203,24 +203,28 @@ class TestImages(POSFunctionalTestBase):
         img field.  An empty src is worse than a placeholder — it generates a
         broken-image icon and fires no error event for the fallback handler.
         """
-        self._do_search(s, "Lightning Bolt")
-        tray = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
-        if not tray:
-            run._skip("images", "Catalog results never have empty img", "search returned nothing")
-            return
-        empty_img = s.js("""
-            (document.getElementById('manual-results-grid')._results || [])
-            .filter(r => !r.fromInventory && (!r.img || r.img === ''))
-            .map(r => r.name)
-        """)
-        run._assert("images", "No catalog result has an empty img",
-                    empty_img == [], f"empty img: {empty_img}")
+        prev_instock = bool(s.js("document.getElementById('btn-instock-toggle')?.classList.contains('active') || false"))
+        try:
+            self._do_search(s, "Lightning Bolt", catalog=True)
+            tray = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
+            if not tray:
+                run._skip("images", "Catalog results never have empty img", "search returned nothing")
+                return
+            empty_img = s.js("""
+                (document.getElementById('manual-results-grid')._results || [])
+                .filter(r => !r.fromInventory && (!r.img || r.img === ''))
+                .map(r => r.name)
+            """)
+            run._assert("images", "No catalog result has an empty img",
+                        empty_img == [], f"empty img: {empty_img}")
+        finally:
+            self._set_instock_only(s, prev_instock)
 
     def test_images__image_error_handler_replaces_broken_src(self, s, run):
         """
         Injecting a broken img src into a .card-img-fallback element must trigger
         the delegated error handler and replace it with the activeConfig fallback
-        or the generic placehold.co, never leaving src empty.
+        or an inline SVG placeholder, never leaving src empty.
         """
         result = s.js("""
             (function(){
@@ -240,53 +244,52 @@ class TestImages(POSFunctionalTestBase):
             })()
         """, timeout=5)
         run._assert("images", "Error handler replaces broken img src",
-                    result and ("data:image/svg+xml" in str(result) or "placehold.co" in str(result)),
+                    result and "data:image/svg+xml" in str(result),
                     f"src after error='{str(result)[:80]}'")
 
     def test_images__preview_hidden_for_placeholder_images(self, s, run):
         """
-        Hovering over a card-img-fallback that has a placehold.co src must NOT
-        show the card-preview panel.
+        Hovering over a card-img-fallback that has a data:image/svg+xml placeholder
+        src must NOT show the card-preview panel.
         """
         result = s.js("""
-            (function(){
+            (async function(){
               const img = document.createElement('img');
               img.className = 'card-img-fallback';
-              img.src = 'https://placehold.co/96x134/1c212e/94a3b8?text=TST';
+              img.src = 'data:image/svg+xml;charset=UTF-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2296%22%20height%3D%22134%22%3E%3C%2Fsvg%3E';
               document.body.appendChild(img);
 
-              // Fire mouseover on the img
               img.dispatchEvent(new MouseEvent('mouseover', {bubbles:false, clientX:200, clientY:300}));
+              await new Promise(r => setTimeout(r, 250));
               const previewDisplay = document.getElementById('card-preview')?.style.display;
               document.body.removeChild(img);
               return previewDisplay;
             })()
-        """)
-        run._assert("images", "Preview panel stays hidden for placehold.co images",
-                    result in ("none", "", None, "none"),
+        """, timeout=5)
+        run._assert("images", "Preview panel stays hidden for SVG placeholder images",
+                    result in ("none", "", None),
                     f"card-preview display='{result}'")
 
     def test_images__preview_shown_for_real_tcgplayer_image(self, s, run):
         """
         Hovering over a card-img-fallback with a real tcgplayer-cdn URL must
-        make the card-preview panel visible.
+        make the card-preview panel visible after the hover debounce.
         """
         result = s.js("""
-            (function(){
+            (async function(){
               const img = document.createElement('img');
               img.className = 'card-img-fallback';
-              // Use a known working URL format; the preview doesn't need to actually load
               img.src = 'https://tcgplayer-cdn.tcgplayer.com/product/449179_200w.jpg';
               document.body.appendChild(img);
 
               img.dispatchEvent(new MouseEvent('mouseover', {bubbles:false, clientX:400, clientY:300}));
+              await new Promise(r => setTimeout(r, 250));
               const previewDisplay = document.getElementById('card-preview')?.style.display;
-              // Hide it again via mouseout
               img.dispatchEvent(new MouseEvent('mouseout', {bubbles:false}));
               document.body.removeChild(img);
               return previewDisplay;
             })()
-        """)
+        """, timeout=5)
         run._assert("images", "Preview panel shown for real TCGplayer image",
                     result == "block",
                     f"card-preview display='{result}'")

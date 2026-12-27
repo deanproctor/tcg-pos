@@ -349,9 +349,6 @@
 .settings-workspace.active {
   display: flex;
 }
-.settings-workspace.open {
-  transform: none;
-}
 .settings-workspace.settings-over-gate {
   display: flex !important;
   position: fixed;

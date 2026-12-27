@@ -102,16 +102,7 @@ async function fetchEdhrecPage(pageNum, { signal = null } = {}) {
     });
     if (!r.ok) return new Map();
     const text = await r.text();
-    // Temporary diagnostic: log the first 600 chars so we can inspect the wire format.
-    // Remove this once the parser is confirmed working.
-    if (pageNum === 1) {
-      console.debug("[edhrecApi] RSC response sample (first 600 chars):\n", text.slice(0, 600));
-    }
-    const parsed = parseEdhrecRscText(text);
-    if (pageNum === 1) {
-      console.debug(`[edhrecApi] Parser found ${parsed.size} cards on page 1`);
-    }
-    return parsed;
+    return parseEdhrecRscText(text);
   } catch {
     return new Map();
   }
@@ -149,18 +140,25 @@ export async function getEdhrecStapleNames({
   // ── Fetch pages in parallel ────────────────────────────────────────────────
   onProgress?.({ done: 0, total: PAGES_TO_FETCH });
 
-  // Pages 2+ must have sequential ranks continuing from page 1.
-  // Fetch sequentially so we can offset the ranks correctly.
+  // Fetch pages in parallel, then merge in page order so sequential ranks stay intact.
+  let done = 0;
+  const pageMaps = await Promise.all(
+    Array.from({ length: PAGES_TO_FETCH }, (_, i) =>
+      fetchEdhrecPage(i + 1, { signal }).then(pageMap => {
+        done++;
+        onProgress?.({ done, total: PAGES_TO_FETCH });
+        return pageMap;
+      })
+    )
+  );
   const merged = new Map();
-  for (let p = 1; p <= PAGES_TO_FETCH; p++) {
-    const pageMap = await fetchEdhrecPage(p, { signal });
+  for (const pageMap of pageMaps) {
     const pageOffset = merged.size;    // rank on page N continues from previous pages
     for (const [name, { rank, inclusion }] of pageMap) {
       if (!merged.has(name)) {
         merged.set(name, { rank: rank + pageOffset, inclusion });
       }
     }
-    onProgress?.({ done: p, total: PAGES_TO_FETCH });
   }
 
   // ── Persist ────────────────────────────────────────────────────────────────

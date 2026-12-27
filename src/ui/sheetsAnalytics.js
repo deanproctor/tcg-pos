@@ -832,9 +832,11 @@ export async function syncOnlineSalesAndSummary(sellerKey, {
     token
   );
   // Refresh filter row labels without touching the value cells (C1, E1, G1)
-  for (const [col, label] of [["B1", "Start Date"], ["D1", "End Date"], ["F1", "Product Type"]]) {
-    await writeValueRange(spreadsheetId, `${quotedSummaryTab}!${col}`, [[label]], token);
-  }
+  await Promise.all(
+    [["B1", "Start Date"], ["D1", "End Date"], ["F1", "Product Type"]].map(([col, label]) =>
+      writeValueRange(spreadsheetId, `${quotedSummaryTab}!${col}`, [[label]], token)
+    )
+  );
 
   const batchReqs = buildSummaryFormattingAndCharts(
     summaryTabInfo.sheetId,

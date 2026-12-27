@@ -628,7 +628,7 @@ function setRepriceStep(stepEl, mode, label) {
 function closeRepricePreviewModal() {
   if (!el.repriceModal) return;
   if (_velocityAbort) _velocityAbort.abort();
-  el.repriceModal.classList.remove("open");
+  el.repriceModal.classList.remove("active");
   if (state.activeView === "inventory") {
     hooks.switchView?.("register");
   }
@@ -852,7 +852,7 @@ export function initRepriceUI() {
   hooks.invalidateRepricePreview = () => {
     _lastResult = null;
     _excludedSkus.clear();
-    if (el.repriceModal?.classList.contains("open")) {
+    if (el.repriceModal?.classList.contains("active")) {
       renderConfigSummary();
       renderKpis(null);
       renderChangesTable();

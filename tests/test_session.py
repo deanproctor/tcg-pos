@@ -7,7 +7,7 @@ from base import POSFunctionalTestBase
 
 class TestSession(POSFunctionalTestBase):
 
-    def test_session__pill_connected(self, s, run):
+    def test_session__gate_hidden_when_connected(self, s, run):
         """When logged into Seller Portal, sessionOk is true and connection gate stays hidden."""
         sess_ok   = s.js("window.__posTest.sessionOk")
         gate_open = s.js("document.getElementById('connection-gate-modal')?.classList.contains('open') || false")
@@ -15,7 +15,7 @@ class TestSession(POSFunctionalTestBase):
                     sess_ok is True and gate_open is False,
                     f"sessionOk={sess_ok}, gate_open={gate_open}")
 
-    def test_session__sessionok_matches_pill(self, s, run):
+    def test_session__sessionok_matches_gate_state(self, s, run):
         """Connection gate visibility must match sessionOk status."""
         sess_ok   = s.js("window.__posTest.sessionOk")
         gate_open = s.js("document.getElementById('connection-gate-modal')?.classList.contains('open') || false")

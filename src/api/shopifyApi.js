@@ -410,7 +410,6 @@ function buildShopifyOrderPayload(saleRecord, locationId) {
   const { id, ts, credit, tax, total, customerId, items } = saleRecord;
 
   const lineItems = (items || []).map(item => {
-    const lineTotal = +(item.unitPrice * item.qty).toFixed(2);
     return {
       title:    item.name,
       quantity: item.qty,
@@ -708,12 +707,14 @@ export async function syncOnlineOrdersToShopify({
     const order = toSync[i];
     onProgress?.({ done: i, total, synced, failed, skipped, currentId: order.orderNumber });
 
+    // eslint-disable-next-line no-await-in-loop
     const result = await createShopifyOrderFromTcg(order);
 
     if (result.ok) {
       synced++;
       // Pass both the display order number and the numeric ID so the caller
       // can store the ID for future deletes without needing read_orders scope.
+      // eslint-disable-next-line no-await-in-loop
       await onSynced?.(order.orderNumber, result.orderNumber, result.shopifyOrderId);
     } else {
       failed++;
@@ -722,6 +723,7 @@ export async function syncOnlineOrdersToShopify({
     }
 
     if (i < toSync.length - 1 && !signal?.aborted) {
+      // eslint-disable-next-line no-await-in-loop
       await new Promise(resolve => {
         const t = setTimeout(resolve, delayMs);
         signal?.addEventListener("abort", () => { clearTimeout(t); resolve(); }, { once: true });

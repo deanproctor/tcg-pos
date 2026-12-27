@@ -8,18 +8,34 @@ from framework import CDPSession, SEARCH_WAIT_S
 class POSFunctionalTestBase:
     """Shared helper methods used by all test-group classes."""
 
+    @staticmethod
+    def _set_instock_only(s: CDPSession, active: bool) -> bool:
+        """Set #btn-instock-toggle to `active`, returning the previous boolean state."""
+        prev = bool(s.js("document.getElementById('btn-instock-toggle')?.classList.contains('active') || false"))
+        if prev != bool(active):
+            s.js("document.getElementById('btn-instock-toggle')?.click()")
+            time.sleep(0.1)
+        return prev
+
     def _ensure_cart_has_item(self, s, run, group: str) -> bool:
         """Add one item to the cart.  Returns False and skips if search yields nothing."""
         if s.js("window.__posTest.state.cart.length") > 0:
             return True
-        self._do_search(s, "Lightning Bolt")
-        tray = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
-        if not tray:
-            run._skip(group, "__setup__ — ensure cart has item", "no search results")
-            return False
-        s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
-        time.sleep(0.5)
-        return s.js("window.__posTest.state.cart.length") > 0
+        prev_instock = bool(s.js("document.getElementById('btn-instock-toggle')?.classList.contains('active') || false"))
+        try:
+            self._do_search(s, "Lightning Bolt")
+            tray = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
+            if not tray:
+                self._do_search(s, "Lightning Bolt", catalog=True)
+                tray = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
+            if not tray:
+                run._skip(group, "__setup__ — ensure cart has item", "no search results")
+                return False
+            s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
+            time.sleep(0.5)
+            return s.js("window.__posTest.state.cart.length") > 0
+        finally:
+            self._set_instock_only(s, prev_instock)
 
     @staticmethod
     def _api_available(s: CDPSession) -> bool:
@@ -31,20 +47,22 @@ class POSFunctionalTestBase:
         result = s.js("""
             (async () => {
                 try {
-                    const r = await fetch('/admin/product/searchcatalog', {
+                    const r = await fetch('https://mp-search-api.tcgplayer.com/v1/search/request?q=Lightning+Bolt&isList=false', {
                         method: 'POST',
-                        headers: {'Content-Type': 'application/json; charset=UTF-8'},
-                        credentials: 'include',
-                        body: JSON.stringify({SearchOptions:{
-                            SearchValue: 'Lightning Bolt',
-                            OnlyMyInventory: false, ListingType: 'AllListings',
-                            SortColumn: 'GameName', SortDirection: 'ASC',
-                            PageIndex: 1, ItemsPerPage: '1',
-                            CategoryId: '1', SetNameId: '0', Rarity: '0', IsSealed: ''
-                        }})
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({
+                            algorithm: 'sales_synonym_v2',
+                            from: 0,
+                            size: 1,
+                            filters: { term: { productLineName: ['magic'] }, range: {}, match: {} },
+                            listingSearch: { context: { cart: {} }, filters: { term: { sellerStatus: 'Live', channelId: 0 }, range: { quantity: { gte: 1 } }, exclude: { channelExclusion: 0 } } },
+                            context: { cart: {}, shippingCountry: 'US', userProfile: {} },
+                            settings: { useFuzzySearch: true, didYouMean: {} },
+                            sort: {}
+                        })
                     });
                     const d = await r.json();
-                    const prods = d.products || d.Products || [];
+                    const prods = d?.results?.[0]?.results || [];
                     return prods.length > 0;
                 } catch (e) { return false; }
             })()
@@ -52,7 +70,11 @@ class POSFunctionalTestBase:
         return bool(result)
 
     @staticmethod
-    def _do_search(s: CDPSession, name: str = "", num: str = "") -> str:
+    def _do_search(s: CDPSession, name: str = "", num: str = "", catalog: bool = False) -> str:
+        """Submit a search. When `catalog=True`, turns In Stock Only off so the tray keeps catalog results.
+        Callers that need the prior toggle state restored should restore it after inspecting/clicking the tray."""
+        if catalog:
+            POSFunctionalTestBase._set_instock_only(s, False)
         s.js(f"document.getElementById('manual-name').value = {json.dumps(name)}")
         s.js(f"document.getElementById('manual-num').value  = {json.dumps(num)}")
         s.js("""document.getElementById('manual-add-form')
@@ -86,7 +108,7 @@ class POSFunctionalTestBase:
                   const r = document.getElementById('manual-results-grid')?._results;
                   if (!r) return null;
                   return { total: r.length,
-                           ph: r.filter(c => !c.img || c.img.includes('placehold.co') || c.img.startsWith('data:image/svg+xml')).length };
+                           ph: r.filter(c => !c.img || c.img.startsWith('data:image/svg+xml')).length };
                 })()
             """, timeout=30)
             if snap and isinstance(snap.get("total"), int) and snap["total"] > 0:

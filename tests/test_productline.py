@@ -34,7 +34,7 @@ class TestProductLine(POSFunctionalTestBase):
         d = s.js("getComputedStyle(document.getElementById('manual-set-wrap')).display")
         run._assert("productline", "Set code VISIBLE for RFT (id=89)", d != "none", f"display={d}")
 
-    def test_productline__pill_text_updates(self, s, run):
+    def test_productline__active_tab_updates(self, s, run):
         """Active product line tab must reflect the active line."""
         for pid, label in [(1, "MTG"), (3, "PKM"), (4, "ONE"), (1, "MTG")]:
             s.js(f"window.__posTest.switchProductLine({pid})")
@@ -58,7 +58,7 @@ class TestProductLine(POSFunctionalTestBase):
         time.sleep(0.5)
 
     # GROUP: productline (additional — foil selects, placeholders,
-    #                     search filtering, pill cycling)
+    #                     search filtering, tab switching)
     # ===================================================================
 
     def test_productline__foil_select_options_match_config(self, s, run):
@@ -116,7 +116,7 @@ class TestProductLine(POSFunctionalTestBase):
         s.js("window.__posTest.switchProductLine(1)")
         time.sleep(0.5)
 
-    def test_productline__pill_cycles_through_all_lines_in_order(self, s, run):
+    def test_productline__tabs_switch_all_lines_in_order(self, s, run):
         """
         The product-line quick tabs must expose all four product lines and allow
         switching to each one in a single click.
@@ -172,6 +172,12 @@ class TestProductLine(POSFunctionalTestBase):
 
     def test_productline__scanner_status_reports_switch(self, s, run):
         """Switching product line must update the scanner status text."""
+        s.js("""(function(){
+            const clr = document.getElementById('clear-queue-btn');
+            if (clr && !clr.disabled) clr.click();
+        })()""")
+        s.js("window.__posTest.switchProductLine(1)")
+        time.sleep(0.5)
         s.js("window.__posTest.switchProductLine(3)")
         time.sleep(0.8)
         status = s.js("document.getElementById('scanner-status')?.textContent || ''")
@@ -183,13 +189,13 @@ class TestProductLine(POSFunctionalTestBase):
 
     def test_productline__rft_has_no_scan_support(self, s, run):
         """
-        Switching to Riftbound and clicking Send Batch should report that
-        scanning is unsupported, since qlProductLineId is null.
+        Switching to Riftbound should show qlProductLineId is null (scanning
+        unsupported for Riftbound).
         """
         s.js("window.__posTest.switchProductLine(89)")
         time.sleep(0.5)
         ql_id = s.js("window.__posTest.PRODUCT_LINE_CONFIGS[89]?.qlProductLineId")
-        run._assert("productline", "RFT qlProductLineId is null (no Roca Vision support)",
+        run._assert("productline", "RFT qlProductLineId is null (no QL scan support)",
                     ql_id is None, f"qlProductLineId={ql_id}")
         s.js("window.__posTest.switchProductLine(1)")
         time.sleep(0.5)

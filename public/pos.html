@@ -102,10 +102,17 @@
               <span id="buy-tab-count" class="mode-tab-count" style="display:none">0</span>
             </button>
           </div>
-          <button type="button" id="inventory-status" class="inventory-status-btn" title="Click to reload live TCGplayer inventory">Inventory loading…</button>
+          <div class="pl-quick-tabs" id="pl-quick-tabs" role="tablist" aria-label="Quick product line filter">
+            <button type="button" class="pl-quick-tab active" data-plid="0" title="All Products (Alt+0)">All</button>
+            <button type="button" class="pl-quick-tab" data-plid="1" title="Magic: The Gathering (Alt+1)">MTG</button>
+            <button type="button" class="pl-quick-tab" data-plid="3" title="Pokémon (Alt+2)">PKM</button>
+            <button type="button" class="pl-quick-tab" data-plid="4" title="One Piece Card Game (Alt+3)">ONE</button>
+            <button type="button" class="pl-quick-tab" data-plid="89" title="Riftbound (Alt+4)">RFT</button>
+          </div>
         </div>
 
         <div class="register-header-right">
+          <button type="button" id="inventory-status" class="inventory-status-btn" title="Click to reload live TCGplayer inventory">Inventory loading…</button>
           <button type="button" id="price-check-btn" class="pill" title="Quick Price Check across all conditions without affecting cart (Alt+P)">
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="2" x2="12" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
             <span>Price Check</span>
@@ -194,31 +201,13 @@
 
         <!-- Center: Card Search & Results -->
         <section id="search-col" class="search-col" aria-label="Card search and results">
-          <div class="search-toolbar">
-            <div class="search-toolbar-left">
-              <div class="section-title"><span>Card Search</span></div>
-              <div class="pl-quick-tabs" id="pl-quick-tabs" role="tablist" aria-label="Quick product line filter">
-                <button type="button" class="pl-quick-tab active" data-plid="0" title="All Products (Alt+0)">All</button>
-                <button type="button" class="pl-quick-tab" data-plid="1" title="Magic: The Gathering (Alt+1)">MTG</button>
-                <button type="button" class="pl-quick-tab" data-plid="3" title="Pokémon (Alt+2)">PKM</button>
-                <button type="button" class="pl-quick-tab" data-plid="4" title="One Piece Card Game (Alt+3)">ONE</button>
-                <button type="button" class="pl-quick-tab" data-plid="89" title="Riftbound (Alt+4)">RFT</button>
-              </div>
-            </div>
-          </div>
-
-          <div id="buy-mode-banner" class="buy-mode-banner" hidden>
-            <span><strong>BUY MODE</strong> — Clicking cards adds to the Customer Buy List (adds to inventory).</span>
-            <button type="button" id="buy-mode-exit-btn" class="btn-sm">Return to Sell Mode</button>
-          </div>
-
-          <!-- Two-row Search Bar -->
+          <!-- Compact Search Bar -->
           <div class="manual-bar">
             <form id="manual-add-form" class="manual-form-rows">
               <div class="manual-form-row manual-form-row--primary">
                 <div class="field" id="manual-name-wrap">
                   <label for="manual-name">Card Name</label>
-                  <input id="manual-name" type="text" placeholder="Card name or query (/ to focus)" />
+                  <input id="manual-name" type="text" placeholder="Card name, or e.g. LTR 46, bolt mh3, sol ring foil (/)" />
                 </div>
                 <div class="field" id="manual-set-wrap">
                   <label for="manual-set">Set Code</label>
@@ -229,14 +218,12 @@
                   <input id="manual-num" type="text" placeholder="0046" />
                 </div>
                 <button type="submit" class="btn-primary manual-submit-btn">Search</button>
-                <button type="button" id="manual-clear-btn" class="btn-sm manual-clear-btn" title="Clear search fields">Clear</button>
               </div>
 
               <div class="manual-form-row manual-form-row--filters">
                 <span id="manual-filter-mode-hint" class="manual-filter-hint">Filter inventory:</span>
                 <div class="field-toggle-inline">
-                  <label for="btn-instock-toggle" style="font-size:11px;color:var(--muted);white-space:nowrap">In Stock Only</label>
-                  <button type="button" id="btn-instock-toggle" class="btn-token btn-token--sm active" aria-pressed="true" title="Toggle to show only in-stock cards (Alt+I)">In Stock</button>
+                  <button type="button" id="btn-instock-toggle" class="btn-token btn-token--sm active" aria-pressed="true" title="Toggle to show only in-stock cards (Alt+I)">In Stock Only</button>
                 </div>
                 <div id="manual-cond-wrap" class="field-inline">
                   <label for="manual-cond">Cond</label>
@@ -250,20 +237,16 @@
                     <option value="">Any</option>
                   </select>
                 </div>
+                <div id="chip-container" class="chips" hidden></div>
+                <div id="manual-status" class="status-line manual-status-inline">Enter Card Name or Set+# and press Enter.</div>
               </div>
             </form>
-
-            <div class="manual-meta-row">
-              <div id="chip-container" class="chips" hidden></div>
-              <div id="manual-status" class="status-line">Enter Card Name or Set+# and press Enter.</div>
-            </div>
           </div>
 
           <div class="search-results-stage">
             <div id="manual-results-tray" class="manual-results-tray">
               <div class="tray-header">
                 <span id="tray-title">Matching cards — click to add</span>
-                <span class="tray-hint">Click any card to add · Esc hides</span>
                 <select id="tray-sort" title="Sort results">
                   <option value="stock">In Stock ↑</option>
                   <option value="price-asc">Price ↑</option>
@@ -336,8 +319,6 @@
                   No customer linked — credit won't be deducted from a ledger balance.
                 </div>
               </div>
-              <!-- Tax rate is set in Settings; hidden input keeps JS references working -->
-              <input id="tax-input" type="hidden" value="7" />
               <div class="totals">
                 <div class="total-item">
                   <label>Items</label>
@@ -686,7 +667,7 @@
       </div>
 
       <!-- Sub-view A: Reprice Inventory -->
-      <div id="reprice-modal" class="inventory-subview open" role="tabpanel" aria-labelledby="reprice-modal-title">
+      <div id="reprice-modal" class="inventory-subview active" role="tabpanel" aria-labelledby="reprice-modal-title">
         <div class="workspace-header workspace-header--sub">
           <div class="tool-title-group">
             <strong id="reprice-modal-title">Inventory Repricing</strong>

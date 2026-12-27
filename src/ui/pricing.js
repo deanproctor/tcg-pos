@@ -351,7 +351,7 @@ export function computeCartTotals() {
     : subtotal;
   const credit    = roundCents(Math.min(maxCredit, rawCredit));
   const net       = roundCents(subtotal - credit);
-  const taxPct    = Math.min(20, Math.max(0, parseFloat(el.taxInput.value) || 0));
+  const taxPct    = Math.min(20, Math.max(0, Number(app.settingsCfg?.posTaxRate) || 0));
   const tax       = roundCents(net * (taxPct / 100));
   const grand     = roundCents(net + tax);
   return { itemCount, subtotal, credit, net, taxPct, tax, grand };

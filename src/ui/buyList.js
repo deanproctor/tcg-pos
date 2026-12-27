@@ -46,6 +46,18 @@ export function clearBuyFlashForRowIds(rowIds) {
 
 /* ── Shared badge & payout helpers ────────────────────────────────── */
 
+const SHORT_COND_LABELS = {
+  "Near Mint":         "NM",
+  "Lightly Played":    "LP",
+  "Moderately Played": "MP",
+  "Heavily Played":    "HP",
+  "Damaged":           "DMG",
+  "Unopened":          "Sealed",
+};
+function shortCondLabel(c) {
+  return SHORT_COND_LABELS[c] || c;
+}
+
 function getRowBuyPrices(row) {
   const cashRate   = Number(app.settingsCfg?.posBuyCashRate)   || 0.55;
   const creditRate = Number(app.settingsCfg?.posBuyCreditRate) || 0.70;
@@ -133,7 +145,6 @@ function syncModeSignifiers(isBuy) {
   el.mainLayout?.setAttribute("data-mode", isBuy ? "buy" : "sell");
   el.viewRegister?.setAttribute("data-mode", isBuy ? "buy" : "sell");
   el.appShell?.setAttribute("data-mode", isBuy ? "buy" : "sell");
-  if (el.buyModeBanner) el.buyModeBanner.hidden = !isBuy;
   if (el.cartColTitle)  el.cartColTitle.textContent = isBuy ? "Customer Buy List" : "Active Checkout Cart";
   if (el.scannerTargetPill) {
     el.scannerTargetPill.textContent = isBuy ? "→ Buy List" : "→ Sell Cart";
@@ -373,14 +384,14 @@ export function renderBuyList() {
     const tcgUrl      = buildTcgUrl(pid, { condition: row.condition, foilType: row.foilType });
 
     const condOpts = buildConditionOptions(row);
-    const condSel  = `<select data-action="buy-condition" data-id="${row.rowId}" title="Condition" aria-label="Condition for ${esc(row.name)}">
+    const condSel  = `<select class="cart-pill-select" data-action="buy-condition" data-id="${row.rowId}" title="${esc(row.condition)}" aria-label="Condition for ${esc(row.name)}">
       ${Object.keys(condOpts).map(c =>
-        `<option value="${esc(c)}"${row.condition === c ? " selected" : ""}>${esc(c)}</option>`
+        `<option value="${esc(c)}"${row.condition === c ? " selected" : ""}>${esc(shortCondLabel(c))}</option>`
       ).join("")}
     </select>`;
 
     const foilMap  = buildFoilTypes(row.availableVariants || null, row);
-    const foilSel  = `<select data-action="buy-foilType" data-id="${row.rowId}" title="Printing" aria-label="Printing for ${esc(row.name)}">
+    const foilSel  = `<select class="cart-pill-select" data-action="buy-foilType" data-id="${row.rowId}" title="${esc(row.foilType)}" aria-label="Printing for ${esc(row.name)}">
       ${Object.keys(foilMap).map(f =>
         `<option value="${esc(f)}"${row.foilType === f ? " selected" : ""}>${esc(f)}</option>`
       ).join("")}
@@ -398,22 +409,22 @@ export function renderBuyList() {
           ? `<span class="badge-not-listed">Not in inventory</span>`
           : "";
 
-    const priceCheckBtn = `<button type="button" class="badge-fix-btn" data-action="buy-priceCheck" data-id="${row.rowId}" title="Inspect all conditions &amp; printing prices">${iconSvg("dollar", "ui-icon ui-icon--sm")} Prices</button>`;
+    const priceCheckBtn = `<button type="button" class="badge-fix-btn badge-fix-btn--icon" data-action="buy-priceCheck" data-id="${row.rowId}" title="Inspect all conditions &amp; printing prices" aria-label="Check prices for ${esc(row.name)}">${iconSvg("dollar", "ui-icon ui-icon--sm")}</button>`;
 
     const skuLine = p.sku > 0
-      ? `<span class="result-sku">SKU ${p.sku}</span>`
+      ? ""
       : isLoading
-        ? `<span class="muted-text" style="font-size:11px">Loading…</span>`
+        ? `<span class="muted-text" style="font-size:10px">Loading…</span>`
         : `<span class="buy-no-sku" title="No TCGplayer SKU found — will be skipped during inventory upload">No SKU</span>`;
 
     const marketDisplay = hasPrice
-      ? `<div class="price-main">${fmt(market)}</div><div class="price-sub">Market</div>`
-      : `<div class="price-main muted-text">—</div><div class="price-sub">Market</div>`;
+      ? `<div class="price-main">${fmt(market)}</div><div class="price-sub">Mkt</div>`
+      : `<div class="price-main muted-text">—</div><div class="price-sub">Mkt</div>`;
 
     const cashLineNote = row.qty > 1 && (hasPrice || row.cashOverride != null)
-      ? ` · ×${row.qty} = ${fmt(roundCents(cashOffer * row.qty))}` : "";
+      ? ` · ${fmt(roundCents(cashOffer * row.qty))}` : "";
     const creditLineNote = row.qty > 1 && (hasPrice || row.creditOverride != null)
-      ? ` · ×${row.qty} = ${fmt(roundCents(creditOffer * row.qty))}` : "";
+      ? ` · ${fmt(roundCents(creditOffer * row.qty))}` : "";
 
     const cashDisplay = row.cashOverride != null
       ? `<div class="price-override-wrap">
@@ -424,7 +435,7 @@ export function renderBuyList() {
                   aria-label="Cash offer override for ${esc(row.name)}" />
            <button class="price-override-clear" data-action="buy-clearCashOverride" data-id="${row.rowId}"
                    title="Clear cash offer override" aria-label="Clear cash override">×</button>
-         </div><div class="price-sub">Cash (ovr)${cashLineNote}</div>`
+         </div><div class="price-sub">Cash*${cashLineNote}</div>`
       : `<div class="price-main buy-cash-price price-editable" title="Click to override cash offer"
               data-action="buy-startCashOverride" data-id="${row.rowId}">${hasPrice ? fmt(cashOffer) : "—"}<span class="price-edit-hint" aria-hidden="true">${iconSvg("edit", "ui-icon ui-icon--sm")}</span></div><div class="price-sub">Cash${cashLineNote}</div>`;
 
@@ -437,9 +448,9 @@ export function renderBuyList() {
                   aria-label="Credit offer override for ${esc(row.name)}" />
            <button class="price-override-clear" data-action="buy-clearCreditOverride" data-id="${row.rowId}"
                    title="Clear credit offer override" aria-label="Clear credit override">×</button>
-         </div><div class="price-sub">Credit (ovr)${creditLineNote}</div>`
+         </div><div class="price-sub">Cr*${creditLineNote}</div>`
       : `<div class="price-main buy-credit-price price-editable" title="Click to override credit offer"
-              data-action="buy-startCreditOverride" data-id="${row.rowId}">${hasPrice ? fmt(creditOffer) : "—"}<span class="price-edit-hint" aria-hidden="true">${iconSvg("edit", "ui-icon ui-icon--sm")}</span></div><div class="price-sub">Credit${creditLineNote}</div>`;
+              data-action="buy-startCreditOverride" data-id="${row.rowId}">${hasPrice ? fmt(creditOffer) : "—"}<span class="price-edit-hint" aria-hidden="true">${iconSvg("edit", "ui-icon ui-icon--sm")}</span></div><div class="price-sub">Cr${creditLineNote}</div>`;
 
     return `<div class="cart-row buy-row${row.flash ? " flash" : ""}" data-row-id="${row.rowId}">
       <div class="cart-row-top">
@@ -450,19 +461,16 @@ export function renderBuyList() {
           : `<img class="card-img-fallback" data-plid="${rowPlId}" src="${esc(imgSrc)}" alt="" />`}
         </div>
         <div class="card-info">
-          <div class="card-name" title="${esc(row.name)}">
+          <div class="card-name" title="${esc(row.name)}${p.sku > 0 ? ` · SKU ${p.sku}` : ""}">
             ${plBadge}
             <span class="card-name-text">${esc(row.name)}</span>
+            <span class="card-meta-inline">${esc(row.set)}${row.num ? ` #${esc(row.num)}` : ""}</span>
           </div>
-          <div class="card-meta">
-            <span>${esc(row.set)}${row.num ? ` #${esc(row.num)}` : ""}${row.setName ? ` · ${esc(row.setName)}` : ""}</span>
-            ${skuLine}
-          </div>
-          <div class="badge-row">${confBadge}${stockBadge}${priceCheckBtn}</div>
+          <div class="badge-row">${confBadge}${stockBadge}${skuLine}<span class="cart-row-micro-actions">${priceCheckBtn}</span></div>
         </div>
         <div class="cart-remove-col">
           <button class="btn-remove" data-action="buy-remove" data-id="${row.rowId}" title="Remove from buy list" aria-label="Remove ${esc(row.name)} from buy list">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                  stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
                  style="pointer-events:none">
               <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/>
@@ -472,19 +480,21 @@ export function renderBuyList() {
           </button>
         </div>
       </div>
-      <div class="cart-row-options cart-row-options--buy">
-        ${condSel}
-        ${foilSel}
-        <div class="qty-control">
-          <button data-action="buy-dec" data-id="${row.rowId}" aria-label="Decrease quantity">−</button>
-          <span class="qty-val">${row.qty}</span>
-          <button data-action="buy-inc" data-id="${row.rowId}" aria-label="Increase quantity">+</button>
+      <div class="cart-row-bottom cart-row-bottom--buy">
+        <div class="cart-row-controls">
+          ${condSel}
+          ${foilSel}
+          <div class="qty-control">
+            <button type="button" data-action="buy-dec" data-id="${row.rowId}" aria-label="Decrease quantity">−</button>
+            <button type="button" class="qty-val qty-val--btn" data-action="buy-editQty" data-id="${row.rowId}" title="Click to enter quantity" aria-label="Edit quantity (${row.qty}) for ${esc(row.name)}">${row.qty}</button>
+            <button type="button" data-action="buy-inc" data-id="${row.rowId}" aria-label="Increase quantity">+</button>
+          </div>
         </div>
-      </div>
-      <div class="buy-pricing-grid">
-        <div class="price-col price-col--unit">${marketDisplay}</div>
-        <div class="price-col price-col--unit${!isCreditMode ? " buy-price--active" : " buy-price--muted"}">${cashDisplay}</div>
-        <div class="price-col price-col--total${isCreditMode ? " buy-price--active" : " buy-price--muted"}">${creditDisplay}</div>
+        <div class="buy-pricing-inline">
+          <div class="price-col price-col--unit">${marketDisplay}</div>
+          <div class="price-col price-col--unit${!isCreditMode ? " buy-price--active" : " buy-price--muted"}">${cashDisplay}</div>
+          <div class="price-col price-col--total${isCreditMode ? " buy-price--active" : " buy-price--muted"}">${creditDisplay}</div>
+        </div>
       </div>
     </div>`;
   }).join("");
@@ -509,7 +519,50 @@ export function updateBuyTotals() {
 
 /* ── Event delegation (buy list actions) ──────────────────────────── */
 
+function commitBuyQtyInput(inputEl) {
+  if (!inputEl || inputEl.dataset.committed === "1") return;
+  inputEl.dataset.committed = "1";
+  const rowId = Number(inputEl.dataset.id);
+  const row   = state.buyList.find(r => r.rowId === rowId);
+  if (!row) { renderBuyList(); return; }
+  const n = parseInt(inputEl.value, 10);
+  if (Number.isNaN(n) || n < 0) {
+    renderBuyList();
+    return;
+  }
+  if (n === 0) {
+    removeBuyRow(rowId);
+    return;
+  }
+  row.qty = Math.min(999, n);
+  invalidateRowPriceCache(rowId);
+  persistBuyList();
+  renderBuyList();
+  updateBuyTotals();
+  hooks.rerenderSearchTray?.();
+}
+
 function handleBuyListClick(e) {
+  const editQtyBtn = e.target.closest("[data-action='buy-editQty']");
+  if (editQtyBtn) {
+    const rowId = Number(editQtyBtn.dataset.id);
+    const row   = state.buyList.find(r => r.rowId === rowId);
+    if (!row) return;
+    const input = document.createElement("input");
+    input.type = "number";
+    input.className = "qty-inline-input";
+    input.min = "0";
+    input.max = "999";
+    input.step = "1";
+    input.dataset.action = "buy-qtyInput";
+    input.dataset.id = String(rowId);
+    input.value = String(row.qty);
+    input.setAttribute("aria-label", `Quantity for ${row.name}`);
+    editQtyBtn.replaceWith(input);
+    input.focus();
+    input.select();
+    return;
+  }
   const pcBtn = e.target.closest("[data-action='buy-priceCheck']");
   if (pcBtn) {
     const rowId = Number(pcBtn.dataset.id);
@@ -597,6 +650,11 @@ function handleBuyListClick(e) {
 }
 
 function handleBuyListChange(e) {
+  const qtyInp = e.target.closest("[data-action='buy-qtyInput']");
+  if (qtyInp) {
+    commitBuyQtyInput(qtyInp);
+    return;
+  }
   const cashOvr = e.target.closest("[data-action='buy-cashOverride']");
   if (cashOvr) {
     const row = state.buyList.find(r => r.rowId === Number(cashOvr.dataset.id));
@@ -1064,7 +1122,6 @@ export function initBuyListEvents() {
   // Mode toggle buttons
   el.sellModeBtn?.addEventListener("click", exitBuyMode);
   el.buyModeBtn?.addEventListener("click",  enterBuyMode);
-  el.buyModeExitBtn?.addEventListener("click", exitBuyMode);
 
   // Payout toggle & customer picker
   el.buyPayoutCashBtn?.addEventListener("click",   () => setBuyPayout("cash"));
@@ -1083,7 +1140,24 @@ export function initBuyListEvents() {
   // Buy list event delegation
   el.buyList?.addEventListener("click",  handleBuyListClick);
   el.buyList?.addEventListener("change", handleBuyListChange);
+  el.buyList?.addEventListener("focusout", e => {
+    const qtyInp = e.target.closest("[data-action='buy-qtyInput']");
+    if (qtyInp) commitBuyQtyInput(qtyInp);
+  });
   el.buyList?.addEventListener("keydown", e => {
+    const qtyInp = e.target.closest("[data-action='buy-qtyInput']");
+    if (qtyInp) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commitBuyQtyInput(qtyInp);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        qtyInp.dataset.committed = "1";
+        renderBuyList();
+      }
+      return;
+    }
     if (e.key !== "Enter") return;
     const tgt = e.target.closest("[data-action='buy-cashOverride'], [data-action='buy-creditOverride']");
     if (!tgt) return;

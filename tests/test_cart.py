@@ -11,13 +11,17 @@ class TestCart(POSFunctionalTestBase):
         """Clicking a search result must add it to state.cart and re-render."""
         # Clear cart first
         self._clear_cart(s)
-        self._do_search(s, "Sol Ring")
-        tray = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
-        if not tray:
-            run._skip("cart", "Add item to cart", "search returned nothing")
-            return
-        s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
-        time.sleep(0.5)
+        prev_instock = bool(s.js("document.getElementById('btn-instock-toggle')?.classList.contains('active') || false"))
+        try:
+            self._do_search(s, "Sol Ring", catalog=True)
+            tray = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
+            if not tray:
+                run._skip("cart", "Add item to cart", "search returned nothing")
+                return
+            s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
+            time.sleep(0.5)
+        finally:
+            self._set_instock_only(s, prev_instock)
         length = s.js("window.__posTest.state.cart.length")
         run._assert("cart", "Cart item added", length > 0, f"length={length}")
 
@@ -249,42 +253,47 @@ class TestCart(POSFunctionalTestBase):
         self._clear_cart(s)
 
     def test_cart__tax_input_increases_grand_total(self, s, run):
-        """Entering a tax rate must increase the grand total above the subtotal."""
+        """Updating #settings-tax-rate must increase the grand total above the subtotal."""
         self._clear_cart(s)
         if not self._ensure_cart_has_item(s, run, "cart"):
             return
+        orig_tax = s.js("document.getElementById('settings-tax-rate')?.value ?? '0'")
         s.js("""(function(){
             var i = document.getElementById('credit-input');
             i.value = '0.00';
             i.dispatchEvent(new Event('change',{bubbles:true}));
+            var t = document.getElementById('settings-tax-rate');
+            t.value = '0';
+            t.dispatchEvent(new Event('change',{bubbles:true}));
         })()""")
         time.sleep(0.1)
         subtotal = self._get_total_price(s)
         s.js("""(function(){
-            var t = document.getElementById('tax-input');
+            var t = document.getElementById('settings-tax-rate');
             t.value = '10';
-            t.dispatchEvent(new Event('input',{bubbles:true}));
+            t.dispatchEvent(new Event('change',{bubbles:true}));
         })()""")
         time.sleep(0.2)
         grand = self._get_due_price(s)
-        run._assert("cart", "Tax input increases grand total above subtotal",
+        run._assert("cart", "Settings tax rate increases grand total above subtotal",
                     grand > subtotal > 0, f"subtotal=${subtotal:.2f} grand=${grand:.2f}")
         # Reset
-        s.js("""(function(){
-            var t = document.getElementById('tax-input');
-            t.value = '0';
-            t.dispatchEvent(new Event('input',{bubbles:true}));
-        })()""")
+        s.js(f"""(function(){{
+            var t = document.getElementById('settings-tax-rate');
+            t.value = {json.dumps(str(orig_tax))};
+            t.dispatchEvent(new Event('change',{{bubbles:true}}));
+        }})()""")
         time.sleep(0.1)
 
     def test_cart__tax_applied_to_net_not_gross(self, s, run):
         """
         Tax must be computed on (subtotal - credit), not on the gross subtotal.
-        Apply a $1.00 credit and 10% tax; check grand = (subtotal-1)*1.1.
+        Apply a $1.00 credit and 10% tax via #settings-tax-rate; check grand = (subtotal-1)*1.1.
         """
         self._clear_cart(s)
         if not self._ensure_cart_has_item(s, run, "cart"):
             return
+        orig_tax = s.js("document.getElementById('settings-tax-rate')?.value ?? '0'")
         subtotal = self._get_total_price(s)
         if subtotal < 2.0:
             run._skip("cart", "Tax applied to net (not gross)", "item price too low for test")
@@ -293,9 +302,9 @@ class TestCart(POSFunctionalTestBase):
             var c = document.getElementById('credit-input');
             c.value = '1.00';
             c.dispatchEvent(new Event('change',{bubbles:true}));
-            var t = document.getElementById('tax-input');
+            var t = document.getElementById('settings-tax-rate');
             t.value = '10';
-            t.dispatchEvent(new Event('input',{bubbles:true}));
+            t.dispatchEvent(new Event('change',{bubbles:true}));
         })()""")
         time.sleep(0.3)
         grand = self._get_due_price(s)
@@ -305,12 +314,13 @@ class TestCart(POSFunctionalTestBase):
                     abs(grand - expected) < 0.03,
                     f"subtotal={subtotal:.2f} expected≈{expected:.2f} got={grand:.2f}")
         # Reset
-        s.js("""(function(){
+        s.js(f"""(function(){{
             document.getElementById('credit-input').value='0.00';
-            document.getElementById('credit-input').dispatchEvent(new Event('change',{bubbles:true}));
-            document.getElementById('tax-input').value='0';
-            document.getElementById('tax-input').dispatchEvent(new Event('input',{bubbles:true}));
-        })()""")
+            document.getElementById('credit-input').dispatchEvent(new Event('change',{{bubbles:true}}));
+            var t = document.getElementById('settings-tax-rate');
+            t.value = {json.dumps(str(orig_tax))};
+            t.dispatchEvent(new Event('change',{{bubbles:true}}));
+        }})()""")
         time.sleep(0.1)
 
     def test_cart__credit_capped_at_subtotal(self, s, run):
@@ -416,13 +426,17 @@ class TestCart(POSFunctionalTestBase):
         equal to the sum of their individual line totals.
         """
         self._clear_cart(s)
-        # Add two items (same card is fine — just two separate rows)
-        for _ in range(2):
-            self._do_search(s, "Lightning Bolt")
-            tray = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
-            if tray:
-                s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
-                time.sleep(0.3)
+        prev_instock = bool(s.js("document.getElementById('btn-instock-toggle')?.classList.contains('active') || false"))
+        try:
+            # Add two items (same card is fine — just two separate rows)
+            for _ in range(2):
+                self._do_search(s, "Lightning Bolt", catalog=True)
+                tray = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
+                if tray:
+                    s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
+                    time.sleep(0.3)
+        finally:
+            self._set_instock_only(s, prev_instock)
         if s.js("window.__posTest.state.cart.length") < 2:
             run._skip("cart", "Multi-row subtotal equals sum of line totals",
                       "could not add 2 items")

@@ -29,7 +29,7 @@ import {
 } from "./connectionGate.js";
 import { computeSku, resolvePrice, computeCartTotals, hydrateRowMarketPricing } from "./pricing.js";
 import { renderCart, renderHeldCartsBar, updateTotals, initCartEvents, findMatchingCartRow } from "./cart.js";
-import { fetchCatalogResults, initSearchEvents } from "./search.js";
+import { fetchCatalogResults, initSearchEvents, parseSmartSearchQuery } from "./search.js";
 import {
   setScannerCollapsed, updateScannerAvailability, captureFrame,
   renderQueue, initScannerEvents,
@@ -38,14 +38,15 @@ import { initVerifyModal } from "./verifyModal.js";
 import { finishAndClear, initCheckoutEvents } from "./checkout.js";
 import {
   loadInventory, loadScryfallSets, loadCatalogSets,
-  stampInventoryFromProductCache, syncMissingInventoryImages, initInventoryRefreshUI,
+  stampInventoryFromProductCache, syncMissingInventoryImages,
+  initInventoryRefreshUI, startInventoryPolling, refreshInventoryIfStale,
 } from "./inventorySync.js";
 import {
   loadAllSettings, saveSettings, applyFoilMults, initSettingsUI, refreshSettingsMetadataUI,
 } from "./settings.js";
 import {
-  initOrderConflictsUI, refreshUnshippedOrders,
-  startOrdersPolling, closeOrdersModal, getOrderConflict,
+  initOrderConflictsUI, refreshUnshippedOrders, refreshOrdersIfStale,
+  startOrdersPolling, closeOrdersModal, getOrderConflict, renderOrdersModalBody,
 } from "./orderConflicts.js";
 import {
   initPriceCheckUI, openPriceCheckModal, closePriceCheckModal,
@@ -92,7 +93,7 @@ function switchWorkspaceView(viewName, { subTab = null, settingsTab = null, open
   closeToolHelp();
   state.activeView = target;
 
-  // Toggle workspace panels (keeping legacy .open class on desk/admin views for test & JS compatibility)
+  // Toggle workspace panels using .active
   const map = {
     register:  el.viewRegister,
     orders:    el.ordersModal,
@@ -105,9 +106,6 @@ function switchWorkspaceView(viewName, { subTab = null, settingsTab = null, open
     if (!viewEl) continue;
     const active = name === target;
     viewEl.classList.toggle("active", active);
-    if (name !== "register" && name !== "inventory") {
-      viewEl.classList.toggle("open", active);
-    }
     if (name === "settings") {
       const overGate = active && Boolean(el.connectionGateModal?.classList.contains("open"));
       viewEl.classList.toggle("settings-over-gate", overGate);
@@ -158,7 +156,7 @@ function switchInventorySubTab(tab, { openAction = null } = {}) {
   };
   for (const [k, viewEl] of Object.entries(subviews)) {
     const active = k === valid;
-    viewEl?.classList.toggle("open", active);
+    viewEl?.classList.toggle("active", active);
     if (k === "prune" && viewEl) {
       if (active) viewEl.removeAttribute("hidden");
       else viewEl.setAttribute("hidden", "");
@@ -404,14 +402,10 @@ el.plQuickTabs?.addEventListener("click", async e => {
     clearPreviewTimer();
     if (!img) { previewEl.style.display = "none"; return; }
     const cx = e.clientX, cy = e.clientY;
-    if (window.__POS_TEST_MODE) {
+    _previewTimer = setTimeout(() => {
+      _previewTimer = null;
       showPreviewForImg(img, cx, cy);
-    } else {
-      _previewTimer = setTimeout(() => {
-        _previewTimer = null;
-        showPreviewForImg(img, cx, cy);
-      }, 180);
-    }
+    }, 180);
   }, true);
   document.addEventListener("mouseout", e => {
     if (cardImgFromTarget(e.target)) {
@@ -486,10 +480,8 @@ function anyModalOrPaneOpen() {
   if (state.activeView !== "register") return true;
   return [
     "connection-gate-modal", "verify-modal", "checkout-modal", "confirm-modal",
-    "history-modal", "settings-pane", "price-check-modal", "stock-adjust-modal",
-    "orders-modal", "help-modal", "reprice-modal", "reprice-apply-modal",
-    "displays-modal", "store-credit-modal", "customers-modal",
-    "prune-modal", "buy-modal",
+    "price-check-modal", "stock-adjust-modal", "help-modal",
+    "reprice-apply-modal", "store-credit-modal", "buy-modal",
   ].some(id => document.getElementById(id)?.classList.contains("open"));
 }
 
@@ -746,6 +738,11 @@ el.navInventoryBtn?.addEventListener("click", () => {
 
 hooks.onInventoryLoaded = (_opts = {}) => {
   refreshDisplaysIfOpen();
+  hooks.rerenderSearchTray?.();
+  hooks.refreshOpenPriceCheck?.();
+  if (el.ordersModal?.classList.contains("active")) {
+    renderOrdersModalBody();
+  }
 };
 
 el.helpBtn?.addEventListener("click", openHelpModal);
@@ -841,7 +838,6 @@ initHistoryModal(
     el.manualFoil.value = savedFoil;
   }
   el.manualCond.value = app.settingsCfg.posDefaultCond ?? "";
-  el.taxInput.value   = (Number(app.settingsCfg.posTaxRate) || 0).toFixed(1);
 
   renderQueue();
   renderCart();
@@ -852,6 +848,24 @@ initHistoryModal(
   loadScryfallSets();
   loadCatalogSets();
 
+  if (!window.__POS_TEST_MODE) {
+    chrome.runtime?.sendMessage?.({ type: "ENSURE_BACKGROUND_ALARMS" })?.catch?.(() => {});
+    chrome.runtime?.onMessage?.addListener((msg, _sender, respond) => {
+      if (msg?.type === "POS_BACKGROUND_TICK") {
+        if (app.sessionOk) {
+          if (msg.unshippedCount != null && msg.unshippedCount !== (app.unshippedOrders?.orderCount ?? -1)) {
+            refreshUnshippedOrders({ forceFull: false }).catch(() => {});
+          } else {
+            refreshOrdersIfStale(4 * 60 * 1000);
+          }
+          refreshInventoryIfStale(msg.reason === "auto-sync" ? 60_000 : 10 * 60 * 1000);
+        }
+        respond?.({ ok: true });
+      }
+      return false;
+    });
+  }
+
   const [tcgpOk] = await Promise.all([
     checkSession(),
     checkSheetsConnection(),
@@ -861,6 +875,7 @@ initHistoryModal(
   if (tcgpOk) {
     loadInventory();
     if (!window.__POS_TEST_MODE) {
+      startInventoryPolling();
       refreshUnshippedOrders().catch(() => {});
       startOrdersPolling();
     }
@@ -900,12 +915,14 @@ if (window.__POS_TEST_MODE) {
     get sessionOk()                      { return app.sessionOk; },
     get sheetsOk()                       { return app.sheetsOk; },
     get state()                          { return state; },
+    get settingsCfg()                    { return app.settingsCfg; },
     get PRODUCT_LINE_CONFIGS()           { return PRODUCT_LINE_CONFIGS; },
     get parseLiveExportCSV()             { return parseLiveExportCSV; },
     get buildDeductionCSV()              { return buildDeductionCSV; },
     get resolvePrice()                   { return resolvePrice; },
     get computeCartTotals()              { return computeCartTotals; },
     get fetchCatalogResults()            { return fetchCatalogResults; },
+    get parseSmartSearchQuery()          { return parseSmartSearchQuery; },
     get stampInventoryFromProductCache() { return stampInventoryFromProductCache; },
     get syncMissingInventoryImages()     { return syncMissingInventoryImages; },
     get getProductIdCache()              { return getProductIdCache; },

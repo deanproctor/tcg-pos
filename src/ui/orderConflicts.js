@@ -21,13 +21,15 @@ import {
 } from "./posState.js";
 import { resolvePrice } from "./pricing.js";
 
-const POLL_INTERVAL_MS  = 5 * 60 * 1000; // 5 minutes
-const PULLED_STORE_KEY  = "posPulledOrderItems";
+const POLL_INTERVAL_MS        = 5 * 60 * 1000; // 5 minutes
+const ORDERS_STALE_CATCHUP_MS = 2 * 60 * 1000; // 2 minutes
+const PULLED_STORE_KEY        = "posPulledOrderItems";
 
 const COLOR_SORT_RANK = new Map(MTG_COLOR_BUCKETS.map((b, i) => [b.key, i]));
 const COLOR_BUCKET_BY_KEY = new Map(MTG_COLOR_BUCKETS.map(b => [b.key, b]));
 
 let _pollTimer            = null;
+let _visibilityBound      = false;
 let _syncInFlight         = false;
 let _hydrateController    = null;   // AbortController for the in-progress line-item hydration
 let _hydratedCount        = 0;      // orders whose line items have been fetched so far
@@ -136,30 +138,36 @@ function mergeOrderItems(newItems) {
  * updating the reservation index incrementally as each one resolves.
  * Any previously running hydration is cancelled first.
  */
-function startHydration(orders) {
+function startHydration(orders, { initialDone = 0, total = orders.length } = {}) {
   if (_hydrateController) _hydrateController.abort();
+  _hydrateController = null;
+  _hydratedCount     = initialDone;
+  _hydratedTotal     = total;
+
+  if (!orders.length) {
+    if (el.ordersModal?.classList.contains("active")) {
+      _updateHydrationStatusBar();
+    }
+    return;
+  }
+
   _hydrateController = new AbortController();
-  _hydratedCount     = 0;
-  _hydratedTotal     = orders.length;
-
-  if (!orders.length) return;
-
   const { signal } = _hydrateController;
 
   fetchOrderLineItemsAll(orders, {
     signal,
     onItemsFetched: (items, done, _total) => {
       if (signal.aborted) return;
-      _hydratedCount = done;
+      _hydratedCount = initialDone + done;
       mergeOrderItems(items);
       updateOrdersHeaderPill();
       hooks.renderCart();
       hooks.rerenderSearchTray?.();
       // Refresh the modal status bar if it is currently open.
-      if (el.ordersModal?.classList.contains("open")) {
+      if (el.ordersModal?.classList.contains("active")) {
         _updateHydrationStatusBar();
         // Full table re-render only on completion (re-rendering 45× is wasteful).
-        if (done === _hydratedTotal) {
+        if (_hydratedCount === _hydratedTotal) {
           renderOrdersModalBody();
           hydrateOrderItemColors(app.unshippedOrders.items).catch(() => {});
           hydrateOrderItemSetCodes(app.unshippedOrders.items).catch(() => {});
@@ -580,7 +588,7 @@ async function hydrateOrderItemColors(items) {
   }
 
   if (!pendingByPid.size) {
-    if (el.ordersModal?.classList.contains("open")) renderOrdersModalBody();
+    if (el.ordersModal?.classList.contains("active")) renderOrdersModalBody();
     return;
   }
 
@@ -594,7 +602,7 @@ async function hydrateOrderItemColors(items) {
   }));
 
   if (mtgToRecord.length) recordTcgProductColors(mtgToRecord);
-  if (el.ordersModal?.classList.contains("open")) renderOrdersModalBody();
+  if (el.ordersModal?.classList.contains("active")) renderOrdersModalBody();
 }
 
 /**
@@ -632,7 +640,7 @@ async function hydrateOrderItemSetCodes(items) {
       if (!it.number && info.number) it.number  = info.number;
     } catch { /* non-fatal */ }
   }));
-  if (el.ordersModal?.classList.contains("open")) renderOrdersModalBody();
+  if (el.ordersModal?.classList.contains("active")) renderOrdersModalBody();
 }
 
 export function renderOrdersModalBody() {
@@ -829,6 +837,9 @@ export async function openOrdersModal(filterQuery = "") {
   }
   renderOrdersModalBody();
   hooks.switchView?.("orders");
+  if (!window.__POS_TEST_MODE && app.sessionOk) {
+    refreshOrdersIfStale(ORDERS_STALE_CATCHUP_MS);
+  }
   // If hydration is already complete, kick off color/set enrichment immediately.
   // If still running, startHydration's completion callback handles it.
   if (_hydratedCount >= _hydratedTotal && _hydratedTotal > 0) {
@@ -845,7 +856,7 @@ export function closeOrdersModal() {
 
 /* ── Live sync & polling ─────────────────────────────────────────────────── */
 
-export async function refreshUnshippedOrders() {
+export async function refreshUnshippedOrders({ forceFull = false } = {}) {
   if (_syncInFlight || !app.sessionOk) return;
   _syncInFlight = true;
   if (el.ordersRefreshBtn) {
@@ -854,6 +865,10 @@ export async function refreshUnshippedOrders() {
   }
 
   try {
+    const prev = app.unshippedOrders;
+    const hadLivePrev = prev?.source === "live";
+    const prevOrderNums = new Set((prev?.orders || []).map(o => o.orderNumber).filter(Boolean));
+
     let sellerKey = (app.settingsCfg?.posSellerKey || "").trim();
     if (!sellerKey) {
       try {
@@ -867,21 +882,40 @@ export async function refreshUnshippedOrders() {
 
     const res = await fetchUnshippedOnlineOrders(sellerKey);
     if (res.ok) {
-      // Set state with an empty items list; line items are hydrated lazily.
+      const nextOrders = res.orders || [];
+      const nextOrderNums = new Set(nextOrders.map(o => o.orderNumber).filter(Boolean));
+      const ordersChanged = hadLivePrev && (
+        prevOrderNums.size !== nextOrderNums.size
+        || [...nextOrderNums].some(n => !prevOrderNums.has(n))
+      );
+
+      let reusableItems = [];
+      let ordersToHydrate = nextOrders;
+      if (!forceFull && hadLivePrev && Array.isArray(prev?.items)) {
+        reusableItems = prev.items.filter(it => nextOrderNums.has(it.orderNumber));
+        const hydratedOrderNums = new Set(reusableItems.map(it => it.orderNumber));
+        ordersToHydrate = nextOrders.filter(o => !hydratedOrderNums.has(o.orderNumber));
+      }
+
       setOrderState({
-        items:      [],
-        orders:     res.orders || [],
+        items:      reusableItems,
+        orders:     nextOrders,
         orderCount: res.orderCount,
         source:     "live",
         syncedAt:   Date.now(),
         error:      "",
       });
-      // startHydration fires fetchOrderLineItemsAll in the background, updating
-      // the reservation index incrementally without blocking the UI.  Color and
-      // set-code hydration run when all line items have been fetched.
-      startHydration(res.orders || []);
+      // startHydration fetches only missing line items incrementally (or all on
+      // forceFull/cold load) without blocking the UI.
+      startHydration(ordersToHydrate, {
+        initialDone: nextOrders.length - ordersToHydrate.length,
+        total:       nextOrders.length,
+      });
+
+      if (ordersChanged && !app.isCheckingOut && !window.__POS_TEST_MODE) {
+        hooks.loadInventory?.({ manual: false, silent: true })?.catch?.(() => {});
+      }
     } else {
-      const prev = app.unshippedOrders;
       const hasPrev = Boolean(prev?.items?.length || prev?.orders?.length);
       setOrderState({
         items:      hasPrev ? prev.items : [],
@@ -891,6 +925,9 @@ export async function refreshUnshippedOrders() {
         syncedAt:   hasPrev ? (prev.syncedAt || 0) : Date.now(),
         error:      res.reason || "Endpoint not available",
       });
+      if (res.authFailed) {
+        hooks.markSessionExpired?.();
+      }
     }
   } finally {
     _syncInFlight = false;
@@ -898,19 +935,40 @@ export async function refreshUnshippedOrders() {
       el.ordersRefreshBtn.disabled = false;
       el.ordersRefreshBtn.textContent = "Refresh Live Orders";
     }
-    if (el.ordersModal?.classList.contains("open")) {
+    if (el.ordersModal?.classList.contains("active")) {
       renderOrdersModalBody();
     }
+  }
+}
+
+export function refreshOrdersIfStale(maxAgeMs = ORDERS_STALE_CATCHUP_MS) {
+  if (window.__POS_TEST_MODE || !app.sessionOk || _syncInFlight) return;
+  const lastSynced = Number(app.unshippedOrders?.syncedAt) || 0;
+  const needsSync = !lastSynced
+    || app.unshippedOrders?.source !== "live"
+    || (Date.now() - lastSynced) >= maxAgeMs;
+  if (needsSync) {
+    refreshUnshippedOrders({ forceFull: false }).catch(() => {});
   }
 }
 
 export function startOrdersPolling() {
   if (_pollTimer) clearInterval(_pollTimer);
   _pollTimer = setInterval(() => {
-    if (document.visibilityState === "visible" && app.sessionOk && !window.__POS_TEST_MODE) {
-      refreshUnshippedOrders().catch(() => {});
+    if (app.sessionOk && !window.__POS_TEST_MODE) {
+      refreshUnshippedOrders({ forceFull: false }).catch(() => {});
     }
   }, POLL_INTERVAL_MS);
+
+  if (!_visibilityBound && !window.__POS_TEST_MODE) {
+    _visibilityBound = true;
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) refreshOrdersIfStale(ORDERS_STALE_CATCHUP_MS);
+    });
+    window.addEventListener("focus", () => {
+      refreshOrdersIfStale(ORDERS_STALE_CATCHUP_MS);
+    });
+  }
 }
 
 /* ── Print pull sheet ─────────────────────────────────────────────────────── */
@@ -1133,8 +1191,12 @@ export function initOrderConflictsUI() {
   el.ordersPill?.addEventListener("click", () => openOrdersModal());
   el.closeOrdersBtn?.addEventListener("click", closeOrdersModal);
 
+  hooks.refreshUnshippedOrders = refreshUnshippedOrders;
+  hooks.startOrdersPolling     = startOrdersPolling;
+  hooks.refreshOrdersIfStale   = refreshOrdersIfStale;
+
   el.ordersRefreshBtn?.addEventListener("click", () => {
-    refreshUnshippedOrders();
+    refreshUnshippedOrders({ forceFull: true });
   });
 
   el.ordersSearch?.addEventListener("input", renderOrdersModalBody);

@@ -11,6 +11,7 @@
     "lint": "eslint 'src/**/*.js' 'scripts/**/*.js'",
     "lint:fix": "eslint 'src/**/*.js' 'scripts/**/*.js' --fix",
     "test": "python3 tests/run_tests.py",
+    "test:unit": "node --test tests/unit",
     "test:group": "python3 tests/run_tests.py --filter",
     "test:list": "python3 tests/run_tests.py --list",
     "pack": "zip -r tcg-pos-$npm_package_version.zip manifest.json src/ public/ -x '*.DS_Store'",

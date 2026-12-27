@@ -13,10 +13,14 @@ class TestSearch(POSFunctionalTestBase):
             run._skip("search", "Search by name returns results (tray opens)",
                       "TCGplayer catalog API unavailable")
             return
-        status = self._do_search(s, "Lightning Bolt")
-        tray   = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
-        run._assert("search", "Search by name returns results (tray opens)", tray,
-                    f"status='{status}'")
+        prev_instock = bool(s.js("document.getElementById('btn-instock-toggle')?.classList.contains('active') || false"))
+        try:
+            status = self._do_search(s, "Lightning Bolt", catalog=True)
+            tray   = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
+            run._assert("search", "Search by name returns results (tray opens)", tray,
+                        f"status='{status}'")
+        finally:
+            self._set_instock_only(s, prev_instock)
 
     def test_search__no_results_for_nonsense(self, s, run):
         """A nonsense query must report no matches."""
@@ -113,23 +117,25 @@ class TestSearch(POSFunctionalTestBase):
                     f"status='{status}'")
 
     def test_search__tray_stays_open_when_item_added(self, s, run):
-        """Search results must stay pinned open when clicking a result card, with no pin toggle."""
+        """Search results must stay open when clicking a result card."""
         self._clear_cart(s)
-        has_pin_btn = s.js("!!document.getElementById('pin-tray-btn')")
-        run._assert("search", "Pin toggle button removed", has_pin_btn is False, f"has_pin_btn={has_pin_btn}")
-        self._do_search(s, "Lightning Bolt")
-        tray_before = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
-        if not tray_before:
-            run._skip("search", "Tray stays open on item add", "search returned nothing")
-            return
-        s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
-        time.sleep(0.4)
-        tray_after = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
-        cart_len   = s.js("window.__posTest.state.cart.length")
-        run._assert("search", "Tray stays open after adding item", tray_after, f"tray={tray_after}")
-        run._assert("search", "Item added when clicking tray card", cart_len > 0, f"cart={cart_len}")
-        s.js("document.getElementById('close-tray-btn')?.click()")
-        self._clear_cart(s)
+        prev_instock = bool(s.js("document.getElementById('btn-instock-toggle')?.classList.contains('active') || false"))
+        try:
+            self._do_search(s, "Lightning Bolt", catalog=True)
+            tray_before = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
+            if not tray_before:
+                run._skip("search", "Tray stays open on item add", "search returned nothing")
+                return
+            s.js("document.querySelector('#manual-results-grid .result-card')?.click()")
+            time.sleep(0.4)
+            tray_after = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
+            cart_len   = s.js("window.__posTest.state.cart.length")
+            run._assert("search", "Tray stays open after adding item", tray_after, f"tray={tray_after}")
+            run._assert("search", "Item added when clicking tray card", cart_len > 0, f"cart={cart_len}")
+            s.js("document.getElementById('close-tray-btn')?.click()")
+            self._clear_cart(s)
+        finally:
+            self._set_instock_only(s, prev_instock)
 
     def test_search__close_tray_button(self, s, run):
         """The × button on the tray must close it without adding an item."""
@@ -150,31 +156,35 @@ class TestSearch(POSFunctionalTestBase):
         tcgplayerId and marketPrice.  Shapes with missing fields cause silent
         pricing / SKU failures downstream.
         """
-        self._do_search(s, "Mountain")
-        tray = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
-        if not tray:
-            run._skip("search", "Result card data shape", "search returned nothing")
-            return
-        check = s.js("""
-            (function(){
-              const grid = document.getElementById('manual-results-grid');
-              if (!grid || !grid._results || !grid._results.length) return null;
-              const r = grid._results[0];
-              return {
-                hasName:        typeof r.name === 'string' && r.name.length > 0,
-                hasNum:         'num' in r,
-                hasImg:         'img' in r,
-                hasFromInv:     'fromInventory' in r,
-                hasMarketPrice: typeof r.marketPrice === 'number',
-                hasTcgId:       'tcgplayerId' in r,
-              };
-            })()
-        """)
-        if check is None:
-            run._skip("search", "Result card data shape", "_results empty after search")
-            return
-        for field, ok in check.items():
-            run._assert("search", f"Result card has field {field}", ok)
+        prev_instock = bool(s.js("document.getElementById('btn-instock-toggle')?.classList.contains('active') || false"))
+        try:
+            self._do_search(s, "Mountain", catalog=True)
+            tray = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
+            if not tray:
+                run._skip("search", "Result card data shape", "search returned nothing")
+                return
+            check = s.js("""
+                (function(){
+                  const grid = document.getElementById('manual-results-grid');
+                  if (!grid || !grid._results || !grid._results.length) return null;
+                  const r = grid._results[0];
+                  return {
+                    hasName:        typeof r.name === 'string' && r.name.length > 0,
+                    hasNum:         'num' in r,
+                    hasImg:         'img' in r,
+                    hasFromInv:     'fromInventory' in r,
+                    hasMarketPrice: typeof r.marketPrice === 'number',
+                    hasTcgId:       'tcgplayerId' in r,
+                  };
+                })()
+            """)
+            if check is None:
+                run._skip("search", "Result card data shape", "_results empty after search")
+                return
+            for field, ok in check.items():
+                run._assert("search", f"Result card has field {field}", ok)
+        finally:
+            self._set_instock_only(s, prev_instock)
 
     def test_search__in_stock_results_have_in_stock_css_class(self, s, run):
         """
@@ -209,36 +219,47 @@ class TestSearch(POSFunctionalTestBase):
                       "inventory not loaded")
             return
 
-        # Deactivate first
-        active = s.js("document.getElementById('btn-instock-toggle').classList.contains('active')")
-        if active:
+        initial_active = bool(s.js("document.getElementById('btn-instock-toggle').classList.contains('active')"))
+        try:
+            # Deactivate first
+            if initial_active:
+                s.js("document.getElementById('btn-instock-toggle').click()")
+                time.sleep(0.1)
+
+            # Activate toggle
             s.js("document.getElementById('btn-instock-toggle').click()")
             time.sleep(0.1)
+            is_active = s.js("document.getElementById('btn-instock-toggle').classList.contains('active')")
+            run._assert("search", "In-Stock toggle becomes active on click", is_active is True,
+                        f"active={is_active}")
 
-        # Activate toggle
-        s.js("document.getElementById('btn-instock-toggle').click()")
-        time.sleep(0.1)
-        is_active = s.js("document.getElementById('btn-instock-toggle').classList.contains('active')")
-        run._assert("search", "In-Stock toggle becomes active on click", is_active is True,
-                    f"active={is_active}")
-
-        self._do_search(s, "Island")
-        tray = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
-        if not tray:
-            run._skip("search", "In-Stock toggle excludes unlisted results",
-                      "search returned nothing with toggle ON")
-        else:
-            catalog_only = s.js("""
-                (document.getElementById('manual-results-grid')._results || [])
-                .filter(r => !r.fromInventory).length
-            """)
-            run._assert("search", "In-Stock toggle: no pure-catalog results shown",
-                        catalog_only == 0,
-                        f"catalog-only results visible: {catalog_only}")
-
-        # Reset toggle
-        s.js("document.getElementById('btn-instock-toggle').click()")
-        time.sleep(0.1)
+            # Pick an actual in-stock MTG card name when available (fallback to "Island")
+            sample_name = s.js("""(function(){
+                for (const [k, v] of window.__posTest.inventory.entries()) {
+                    if (/^\\d+$/.test(k) && v?.qty > 0 && v?.cardName &&
+                        String(v?.productLine || '').toLowerCase() === 'magic') {
+                        return v.cardName;
+                    }
+                }
+                return 'Island';
+            })()""")
+            s.js("window.__posTest.switchProductLine(1)")
+            time.sleep(0.4)
+            self._do_search(s, str(sample_name or "Island"))
+            tray = s.js("document.getElementById('manual-results-tray').classList.contains('open')")
+            if not tray:
+                run._skip("search", "In-Stock toggle excludes unlisted results",
+                          "search returned nothing with toggle ON")
+            else:
+                catalog_only = s.js("""
+                    (document.getElementById('manual-results-grid')._results || [])
+                    .filter(r => !r.fromInventory).length
+                """)
+                run._assert("search", "In-Stock toggle: no pure-catalog results shown",
+                            catalog_only == 0,
+                            f"catalog-only results visible: {catalog_only}")
+        finally:
+            self._set_instock_only(s, initial_active)
 
     def test_search__instock_results_filtered_to_active_product_line(self, s, run):
         """

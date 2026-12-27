@@ -60,6 +60,17 @@ export default [
     },
   },
 
+  // ── Classic MV3 content scripts (non-module script context) ─────────
+  {
+    files: ["src/content/**/*.js"],
+    languageOptions: {
+      sourceType: "script",
+    },
+    rules: {
+      "strict": ["warn", "function"],
+    },
+  },
+
   // ── Config and tooling scripts (Node context) ───────────────────────
   {
     files: ["eslint.config.js", "scripts/**/*.js"],

@@ -205,7 +205,6 @@
   // ── Runtime state ──────────────────────────────────────────────────────────
   /** @type {Map<string, { note: string, rowIndex: number }>} */
   let notesMap = new Map();
-  let notesLoaded = false;
   let popover = null;
   let tooltip = null;
   let docClickHandler = null;
@@ -244,7 +243,6 @@
     const res = await sendMsg({ type: "GET_ORDER_NOTES" });
     if (res.ok) {
       notesMap = new Map(Object.entries(res.notes || {}));
-      notesLoaded = true;
     }
     // Update all already-processed rows with the latest data.
     document.querySelectorAll(`[${PROCESSED_ATTR}]`).forEach(row => {

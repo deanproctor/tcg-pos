@@ -1704,7 +1704,7 @@ tbody:first-of-type .orders-modal-order-hdr td { border-top: none; }
   min-height: 0;
   overflow: hidden;
 }
-.inventory-subview.open { display: flex; }
+.inventory-subview.active { display: flex; }
 
 /* Override legacy modal-body overflow rules for workspace-converted views */
 #history-modal .workspace-body,

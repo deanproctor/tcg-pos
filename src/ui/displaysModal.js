@@ -441,7 +441,7 @@ async function syncMtgColorsIfNeeded({ force = false } = {}) {
         el.displaysStatus.textContent = "Ordered most expensive to least expensive in live inventory.";
       }
     }
-    if (el.displaysModal?.classList.contains("open")) {
+    if (el.displaysModal?.classList.contains("active")) {
       renderDisplaysBody();
     }
   } catch (err) {
@@ -603,14 +603,14 @@ export async function openDisplaysModal({ productLineName = "", searchQuery = ""
 export function closeDisplaysModal() {
   if (!el.displaysModal) return;
   if (_colorSyncAbort) _colorSyncAbort.abort();
-  el.displaysModal.classList.remove("open");
+  el.displaysModal.classList.remove("active");
   if (state.activeView === "inventory") {
     hooks.switchView?.("register");
   }
 }
 
 export function refreshDisplaysIfOpen() {
-  if (el.displaysModal?.classList.contains("open")) {
+  if (el.displaysModal?.classList.contains("active")) {
     renderDisplaysBody();
   }
 }

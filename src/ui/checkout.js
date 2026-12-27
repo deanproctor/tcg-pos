@@ -179,7 +179,6 @@ export async function runCheckoutPipeline() {
   }
 
   app.isCheckingOut = true;
-  el.checkoutBtn.disabled = true;
 
   try {
     const { itemCount, subtotal, credit, tax, grand } = computeCartTotals();
@@ -234,6 +233,7 @@ export async function runCheckoutPipeline() {
     );
     if (!confirmed) return;
 
+    el.checkoutBtn.disabled = true;
     cancelAutoCloseTimer();
     _saleRecordedForModal = false;
     _checkoutSucceeded    = false;

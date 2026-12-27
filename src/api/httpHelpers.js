@@ -32,9 +32,9 @@ export function placeholderSvgDataUri(label = "TCG") {
   return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
 }
 
-/** True when a URL is missing or is a synthetic placeholder (SVG or legacy placehold.co). */
+/** True when a URL is missing or is a synthetic inline SVG placeholder. */
 export function isPlaceholderImg(url) {
-  return !url || url.startsWith("data:image/svg+xml") || url.includes("placehold.co");
+  return !url || url.startsWith("data:image/svg+xml");
 }
 
 /* ── Abort-aware sleep, rate limiter & retryable fetch ──────────── */

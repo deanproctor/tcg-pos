@@ -4,6 +4,7 @@
 
 import { fetchUnshippedOrderCount } from "./api/ordersApi.js";
 import { downloadLiveExportCSV } from "./api/pricingApi.js";
+import { idbSet, IDB_KEYS } from "./api/idbCache.js";
 import {
   flushPendingSaleQueue, loadSavedSheetConfig, getSheetConfig,
   getAuthToken, sheetsReadTab,
@@ -28,14 +29,35 @@ async function resolveSellerKey() {
   } catch { /* ignore */ }
 
   try {
-    const cookie = await chrome.cookies.get({
+    const storeCookie = await chrome.cookies.get({
       url:  "https://store.tcgplayer.com",
       name: "LastSeller",
     });
-    return String(cookie?.value || "").trim();
+    const val = String(storeCookie?.value || "").trim();
+    if (val) return val;
+  } catch { /* ignore */ }
+
+  try {
+    const portalCookie = await chrome.cookies.get({
+      url:  "https://sellerportal.tcgplayer.com",
+      name: "LastSeller",
+    });
+    return String(portalCookie?.value || "").trim();
   } catch {
     return "";
   }
+}
+
+async function notifyPosTabs(msg) {
+  try {
+    const url = chrome.runtime.getURL("public/pos.html");
+    const tabs = await chrome.tabs?.query?.({ url });
+    if (!Array.isArray(tabs) || !tabs.length) return;
+    await Promise.all(tabs.map(tab => {
+      if (tab?.id == null) return Promise.resolve();
+      return chrome.tabs.sendMessage(tab.id, msg)?.catch?.(() => {});
+    }));
+  } catch { /* ignore */ }
 }
 
 export async function setUnshippedBadge(count) {
@@ -73,11 +95,12 @@ export async function registerBackgroundAlarms() {
 
 async function refreshUnshippedBadgeTask() {
   const sellerKey = await resolveSellerKey();
-  if (!sellerKey) return;
+  if (!sellerKey) return null;
   const res = await fetchUnshippedOrderCount(sellerKey);
   if (res.ok) {
     await setUnshippedBadge(res.count);
   }
+  return res;
 }
 
 async function autoSyncOnlineSalesTask() {
@@ -85,9 +108,17 @@ async function autoSyncOnlineSalesTask() {
   if (sellerKey) {
     await loadSavedSheetConfig();
     try {
+      const shipCfg = await chrome.storage.local.get([
+        "posRepriceShipping",
+        "posRepriceTrackedShipping",
+        "posRepriceTrackedThreshold",
+      ]);
       await syncOnlineSalesAndSummary(sellerKey, {
-        searchRange: "LastThreeMonths",
-        interactive: false,
+        searchRange:      "LastThreeMonths",
+        interactive:      false,
+        stdShipping:      Number(shipCfg?.posRepriceShipping)        || 0.82,
+        trackedShipping:  Number(shipCfg?.posRepriceTrackedShipping) || 10.00,
+        trackedThreshold: Number(shipCfg?.posRepriceTrackedThreshold) || 50,
       });
     } catch (err) {
       console.warn("[POS][Alarm] Background online sales sync skipped/failed:", err?.message || err);
@@ -96,6 +127,7 @@ async function autoSyncOnlineSalesTask() {
 
   try {
     const csv = await downloadLiveExportCSV();
+    idbSet(IDB_KEYS.INVENTORY_CSV, { csv, ts: Date.now() }).catch(() => {});
     await syncInventoryAgeFromCsv(csv, { interactive: false });
   } catch (err) {
     console.warn("[POS][Alarm] Background inventory age sync skipped/failed:", err?.message || err);
@@ -142,8 +174,6 @@ async function autoSyncShopifyOnlineOrders() {
     const pending = orders.filter(o => !syncedMap.has(String(o.orderNumber)));
     if (!pending.length) return;
 
-    console.info(`[Shopify] Syncing ${pending.length} new TCGplayer order(s) to Shopify…`);
-
     const result = await syncOnlineOrdersToShopify({
       orders,
       syncedIds: syncedMap,
@@ -152,10 +182,6 @@ async function autoSyncShopifyOnlineOrders() {
       },
     });
 
-    console.info(
-      `[Shopify] Background sync complete — ` +
-      `${result.synced} synced, ${result.failed} failed, ${result.skipped} skipped.`
-    );
     if (result.errors.length) {
       console.warn("[Shopify] Sync errors:", result.errors);
     }
@@ -169,10 +195,19 @@ export async function handleBackgroundAlarm(alarm) {
   if (alarm.name === ALARM_RETRY_SHEETS) {
     await flushPendingSaleQueue({ interactive: false });
   } else if (alarm.name === ALARM_UNSHIPPED_BADGE) {
-    await refreshUnshippedBadgeTask();
+    const res = await refreshUnshippedBadgeTask();
+    await notifyPosTabs({
+      type:           "POS_BACKGROUND_TICK",
+      reason:         "unshipped-badge",
+      unshippedCount: res?.ok ? res.count : null,
+    });
   } else if (alarm.name === ALARM_AUTO_SYNC_ONLINE) {
     await flushPendingSaleQueue({ interactive: false });
     await autoSyncOnlineSalesTask();
+    await notifyPosTabs({
+      type:   "POS_BACKGROUND_TICK",
+      reason: "auto-sync",
+    });
   }
 }
 
@@ -214,6 +249,13 @@ chrome.runtime.onMessage?.addListener((msg, _sender, respond) => {
     flushPendingSaleQueue({ interactive: false })
       .then(res => respond(res))
       .catch(err => respond({ ok: false, error: err?.message || "" }));
+    return true;
+  }
+
+  if (msg.type === "ENSURE_BACKGROUND_ALARMS") {
+    registerBackgroundAlarms()
+      .then(() => respond({ ok: true }))
+      .catch(() => respond({ ok: false }));
     return true;
   }
 

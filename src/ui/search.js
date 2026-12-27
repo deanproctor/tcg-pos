@@ -23,8 +23,232 @@ import { addCardToCartWithFlash } from "./cart.js";
 import { getOrderConflict, renderConflictBadge } from "./orderConflicts.js";
 
 let _searchAbortCtrl = null;
+let _liveSearchTimer = null;
 let _sellInStockOnly = true;
 let _buyInStockOnly  = false;
+
+const LIVE_SEARCH_DEBOUNCE_MS = 100;
+
+const _COND_SHORTHAND = {
+  nm:  "Near Mint",
+  lp:  "Lightly Played",
+  mp:  "Moderately Played",
+  hp:  "Heavily Played",
+  dmg: "Damaged",
+};
+
+const _FOIL_SHORTHAND = {
+  foil:     "Foil",
+  holo:     "Holofoil",
+  holofoil: "Holofoil",
+  rev:      "Reverse Holofoil",
+  reverse:  "Reverse Holofoil",
+  etched:   "Etched Foil",
+  nf:       "Normal",
+  nonfoil:  "Normal",
+  normal:   "Normal",
+};
+
+const _SET_CODE_STOPWORDS = new Set([
+  "THE", "AND", "FOR", "ALL", "ONE", "TWO", "WAR", "ICE", "BIG", "END", "CON",
+  "ART", "SUN", "RED", "LOW", "OLD", "NEW", "PRO", "SET", "BOX", "DAY", "WAY",
+  "MAN", "MEN", "GOD", "SIN", "AGE", "AIR", "ARC", "ASH", "BAD", "BAN", "BAT",
+  "BAY", "BED", "BIT", "BOW", "BUG", "CAT", "COG", "CRY", "CUP", "CUT", "DAM",
+  "DEN", "DIE", "DIG", "DIM", "DOG", "DRY", "EAR", "EAT", "EGG", "ELF", "ERA",
+  "EVE", "EYE", "FAN", "FAR", "FAT", "FEW", "FIN", "FIT", "FIX", "FLY", "FOE",
+  "FOG", "FOX", "FUN", "FUR", "GAP", "GAS", "GEM", "GET", "GUT", "HAD", "HAS",
+  "HAT", "HER", "HEX", "HID", "HIM", "HIS", "HIT", "HOT", "HOW", "HUE", "ILL",
+  "IMP", "INK", "INN", "ION", "IRE", "IVY", "JAM", "JAR", "JAW", "JET", "JOB",
+  "JOY", "KEY", "KID", "KIN", "KIT", "LAB", "LAW", "LAY", "LEA", "LED", "LEG",
+  "LET", "LID", "LIE", "LIT", "LOG", "LOT", "MAD", "MAP", "MAR", "MAT", "MAX",
+  "MAY", "MET", "MID", "MIX", "MOB", "MOD", "MUD", "NET", "NIL", "NOD", "NOR",
+  "NOT", "NOW", "NUT", "OAK", "OAR", "ODD", "ODE", "OFF", "OFT", "OIL", "OPT",
+  "ORB", "ORE", "OUR", "OUT", "OWE", "OWL", "OWN", "PAD", "PAL", "PAN", "PAR",
+  "PAT", "PAW", "PAY", "PEA", "PEN", "PER", "PET", "PIE", "PIG", "PIN", "PIT",
+  "POD", "POP", "POT", "POW", "PRY", "PUB", "PUT", "RAG", "RAM", "RAN", "RAP",
+  "RAT", "RAW", "RAY", "RIB", "RID", "RIG", "RIM", "RIP", "ROB", "ROD", "ROT",
+  "ROW", "RUB", "RUG", "RUN", "RUT", "SAC", "SAD", "SAG", "SAP", "SAT", "SAW",
+  "SAY", "SEA", "SEE", "SHE", "SHY", "SIP", "SIR", "SIT", "SIX", "SKI", "SKY",
+  "SLY", "SOB", "SOD", "SON", "SOP", "SOW", "SOY", "SPA", "SPY", "STY", "SUB",
+  "SUE", "SUM", "TAB", "TAG", "TAN", "TAP", "TAR", "TAX", "TEA", "TEN", "THY",
+  "TIE", "TIN", "TIP", "TOE", "TOM", "TON", "TOO", "TOP", "TOW", "TOY", "TRY",
+  "TUB", "TUG", "URN", "USE", "VAN", "VAT", "VET", "VEX", "VIA", "VOW", "WAG",
+  "WAN", "WAS", "WAX", "WEB", "WED", "WEE", "WET", "WHO", "WHY", "WIG", "WIN",
+  "WIT", "WOE", "WON", "WOO", "WRY", "YAW", "YEA", "YEN", "YES", "YET", "YOU",
+  "ZAP", "ZEN", "ZIP", "ZOO",
+]);
+
+function collectKnownSetCodes() {
+  const codes = new Set();
+  if (app.setNameByCode?.size) {
+    for (const k of app.setNameByCode.keys()) {
+      if (k) codes.add(String(k).toUpperCase());
+    }
+  }
+  if (app.catalogSetNameByCode?.size) {
+    for (const k of app.catalogSetNameByCode.keys()) {
+      const s = String(k || "");
+      const code = s.includes("|") ? s.split("|")[1] : s;
+      if (code) codes.add(code.toUpperCase());
+    }
+  }
+  if (app.inventory?.nameIndex?.size) {
+    for (const entries of app.inventory.nameIndex.values()) {
+      for (const e of entries) {
+        if (e._setCode) codes.add(String(e._setCode).toUpperCase());
+        if (e._tcgSetCode) codes.add(String(e._tcgSetCode).toUpperCase());
+      }
+    }
+  }
+  return codes;
+}
+
+function hasInventoryNameSubstring(nameIndex, phraseLower) {
+  if (!nameIndex?.size || !phraseLower) return false;
+  for (const nameKey of nameIndex.keys()) {
+    if (nameKey.includes(phraseLower)) return true;
+  }
+  return false;
+}
+
+/**
+ * Parses compact single-box queries such as:
+ *   "LTR 46", "46 LTR", "bolt mh3", "sol ring cmm foil lp", "OP05-112", "pikachu 025/198".
+ * Explicit field values always take precedence over tokens parsed from `rawName`.
+ */
+export function parseSmartSearchQuery(rawName, {
+  setCode            = "",
+  cardNum            = "",
+  condition          = "",
+  foilType           = "",
+  knownSetCodes      = null,
+  inventoryNameIndex = null,
+  availableFoils     = null,
+} = {}) {
+  let outSet  = String(setCode   || "").trim();
+  let outNum  = String(cardNum   || "").trim();
+  let outCond = String(condition || "").trim();
+  let outFoil = String(foilType  || "").trim();
+
+  const raw = String(rawName || "").trim();
+  if (!raw) {
+    return { cardName: "", setCode: outSet, cardNum: outNum, condition: outCond, foilType: outFoil };
+  }
+
+  let tokens = raw.split(/\s+/).filter(Boolean);
+  const foilSet = availableFoils instanceof Set
+    ? availableFoils
+    : Array.isArray(availableFoils)
+      ? new Set(availableFoils)
+      : (availableFoils && typeof availableFoils === "object")
+        ? new Set(Object.keys(availableFoils))
+        : null;
+
+  // 1. Condition shorthand (only if unset and >= 2 tokens so at least 1 token remains)
+  if (!outCond && tokens.length >= 2) {
+    const next = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      const mapped = _COND_SHORTHAND[tok.toLowerCase()];
+      const remainingPossible = next.length + (tokens.length - i - 1);
+      if (!outCond && mapped && remainingPossible >= 1) {
+        outCond = mapped;
+      } else {
+        next.push(tok);
+      }
+    }
+    tokens = next;
+  }
+
+  // 2. Foil / printing shorthand (only if unset and >= 2 tokens so at least 1 token remains)
+  if (!outFoil && tokens.length >= 2) {
+    const next = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      const low = tok.toLowerCase();
+      let mapped = _FOIL_SHORTHAND[low];
+      if (low === "foil" && foilSet && foilSet.has("Holofoil") && !foilSet.has("Foil")) {
+        mapped = "Holofoil";
+      }
+      const remainingPossible = next.length + (tokens.length - i - 1);
+      if (!outFoil && mapped && remainingPossible >= 1) {
+        outFoil = mapped;
+      } else {
+        next.push(tok);
+      }
+    }
+    tokens = next;
+  }
+
+  // 3. Collector number extraction
+  if (!outNum && tokens.length > 0) {
+    const dashIdx = tokens.findIndex(t => /^[A-Za-z]{2,4}\d{0,2}-\d+[A-Za-z]?$/.test(t));
+    if (dashIdx >= 0) {
+      outNum = tokens[dashIdx].toUpperCase();
+      tokens.splice(dashIdx, 1);
+    } else {
+      const slashIdx = tokens.findIndex(t => /^#?\d+\/\d+$/.test(t));
+      if (slashIdx >= 0) {
+        outNum = tokens[slashIdx].replace(/^#/, "");
+        tokens.splice(slashIdx, 1);
+      } else {
+        const hashIdx = tokens.findIndex(t => /^#\d+[A-Za-z]?$/.test(t));
+        if (hashIdx >= 0) {
+          outNum = tokens[hashIdx].slice(1);
+          tokens.splice(hashIdx, 1);
+        } else if (tokens.length === 1 && /^\d{1,4}[A-Za-z]?$/.test(tokens[0])) {
+          outNum = tokens[0];
+          tokens = [];
+        } else if (tokens.length === 2 && knownSetCodes?.size > 0) {
+          const t0Num = /^\d{1,4}[A-Za-z]?$/.test(tokens[0]);
+          const t1Num = /^\d{1,4}[A-Za-z]?$/.test(tokens[1]);
+          const t0Set = knownSetCodes.has(tokens[0].toUpperCase());
+          const t1Set = knownSetCodes.has(tokens[1].toUpperCase());
+          if (t1Num && t0Set && !t0Num) {
+            outNum = tokens[1];
+            tokens.splice(1, 1);
+          } else if (t0Num && t1Set && !t1Num) {
+            outNum = tokens[0];
+            tokens.splice(0, 1);
+          }
+        }
+      }
+    }
+  }
+
+  // 4. Set code extraction
+  if (!outSet && knownSetCodes?.size > 0 && tokens.length > 0) {
+    const isPairedOnlyWithNum = Boolean(outNum) && tokens.length === 1;
+    if (isPairedOnlyWithNum) {
+      const upper = tokens[0].toUpperCase();
+      if (knownSetCodes.has(upper)) {
+        outSet = upper;
+        tokens = [];
+      }
+    } else if (tokens.length >= 2) {
+      const phraseLower = tokens.join(" ").toLowerCase();
+      if (!hasInventoryNameSubstring(inventoryNameIndex, phraseLower)) {
+        const lastUpper  = tokens[tokens.length - 1].toUpperCase();
+        const firstUpper = tokens[0].toUpperCase();
+        if (knownSetCodes.has(lastUpper) && !_SET_CODE_STOPWORDS.has(lastUpper)) {
+          outSet = lastUpper;
+          tokens.pop();
+        } else if (knownSetCodes.has(firstUpper) && !_SET_CODE_STOPWORDS.has(firstUpper)) {
+          outSet = firstUpper;
+          tokens.shift();
+        }
+      }
+    }
+  }
+
+  return {
+    cardName:  tokens.join(" "),
+    setCode:   outSet,
+    cardNum:   outNum,
+    condition: outCond,
+    foilType:  outFoil,
+  };
+}
 
 export const hasRealImg = entry => !isPlaceholderImg(entry?.img);
 
@@ -674,14 +898,128 @@ export function renderTrayResults() {
   }
 }
 
+function runInstantInventorySearch() {
+  if (window.__POS_TEST_MODE) return;
+  if (!el.btnInStockToggle?.classList.contains("active") || app.inventory.size === 0) return;
+
+  const rawName   = el.manualName.value.trim();
+  const rawSet    = el.manualSet.value.trim();
+  const rawNum    = el.manualNum.value.trim();
+  const rawCond   = el.manualCond.value;
+  const rawFoil   = (app.activeConfig.showFoilSelect === false) ? "" : el.manualFoil.value;
+
+  const parsed = parseSmartSearchQuery(rawName, {
+    setCode:            rawSet,
+    cardNum:            rawNum,
+    condition:          rawCond,
+    foilType:           rawFoil,
+    knownSetCodes:      collectKnownSetCodes(),
+    inventoryNameIndex: app.inventory.nameIndex,
+    availableFoils:     app.foilTypes,
+  });
+  const { cardName, setCode, cardNum, condition, foilType } = parsed;
+
+  if (!setCode && !cardNum && !cardName && !condition) {
+    _searchAbortCtrl?.abort();
+    el.manualTray.classList.remove("open");
+    el.manualResultsGrid._results      = [];
+    el.manualResultsGrid._catalogPager = null;
+    if (el.trayFooter) el.trayFooter.style.display = "none";
+    el.manualResultsGrid.innerHTML = "";
+    el.manualResultsGrid.classList.remove("is-loading");
+    el.manualStatus.textContent = "Enter Card Name or Set+# and press Enter.";
+    return;
+  }
+
+  if (cardName.length < 2 && setCode.length < 2 && cardNum.length < 1 && !condition) {
+    return;
+  }
+
+  _searchAbortCtrl?.abort();
+  ++app.searchSeq;
+  const searchPlId = app.productLineId;
+  const upperSet   = setCode.toUpperCase();
+  const useScryfall = searchPlId === 1 || (searchPlId === 0 && Boolean(upperSet && app.setNameByCode.has(upperSet)));
+  const sfSetName  = upperSet
+    ? ((useScryfall ? app.setNameByCode.get(upperSet) : "")
+        || app.catalogSetNameByCode.get(`${searchPlId}|${upperSet}`)
+        || app.catalogSetNameByCode.get(upperSet)
+        || (setCode.length > 6 ? setCode : ""))
+    : "";
+  const plFilter   = app.activeConfig.productLineName || SUPPORTED_PL_NAMES;
+
+  const invRaw = searchInventoryMap(
+    app.inventory, cardNum, cardName, sfSetName,
+    plFilter, condition, foilType, upperSet, false
+  );
+
+  const results = invRaw.map(c => {
+    const isMtg = resolveProductLineIdFromName(c.productLine) === 1 || searchPlId === 1;
+    const resolvedSet = c.set || (isMtg ? (app.setCodeByName.get((c.setName || "").toLowerCase()) || "") : "");
+    const resolvedPlId = getRowProductLineId(c);
+    return {
+      ...c,
+      set: resolvedSet,
+      productLineId: resolvedPlId > 0 ? resolvedPlId : (c.productLineId ?? (searchPlId > 0 ? searchPlId : undefined)),
+    };
+  });
+
+  el.manualResultsGrid._catalogPager = null;
+  if (el.trayFooter) el.trayFooter.style.display = "none";
+  el.manualResultsGrid.classList.remove("is-loading");
+
+  if (!results.length) {
+    el.manualResultsGrid._results = [];
+    el.manualTray.classList.remove("open");
+    el.manualStatus.innerHTML =
+      `No in-stock matches found. <button type="button" class="status-action-btn" id="btn-fallback-catalog">Search full catalog</button>`;
+    document.getElementById("btn-fallback-catalog")?.addEventListener("click", () => {
+      el.btnInStockToggle.classList.remove("active");
+      el.btnInStockToggle.setAttribute("aria-pressed", "false");
+      updateFilterModeHint();
+      handleManualSubmit();
+    });
+    return;
+  }
+
+  el.manualResultsGrid._results   = results;
+  el.manualResultsGrid._foilType  = foilType;
+  el.manualResultsGrid._condition = condition;
+  renderTrayResults();
+  el.manualTray.classList.add("open");
+  el.manualStatus.textContent =
+    `${results.length} in-stock match${results.length === 1 ? "" : "es"} — click to ${state.isBuyMode ? "add to buy list" : "add"}.`;
+}
+
+function scheduleLiveInventorySearch() {
+  if (_liveSearchTimer) { clearTimeout(_liveSearchTimer); _liveSearchTimer = null; }
+  if (window.__POS_TEST_MODE) return;
+  if (!el.btnInStockToggle?.classList.contains("active") || app.inventory.size === 0) return;
+  _liveSearchTimer = setTimeout(() => {
+    _liveSearchTimer = null;
+    runInstantInventorySearch();
+  }, LIVE_SEARCH_DEBOUNCE_MS);
+}
+
 export async function handleManualSubmit(e) {
   if (e) e.preventDefault();
-  const setCode     = el.manualSet.value.trim();
-  const cardNum     = el.manualNum.value.trim();
-  const cardName    = el.manualName.value.trim();
-  const foilType    = (app.activeConfig.showFoilSelect === false) ? "" : el.manualFoil.value;
-  const condition   = el.manualCond.value;
+  if (_liveSearchTimer) { clearTimeout(_liveSearchTimer); _liveSearchTimer = null; }
+  const rawSet      = el.manualSet.value.trim();
+  const rawNum      = el.manualNum.value.trim();
+  const rawName     = el.manualName.value.trim();
+  const rawFoil     = (app.activeConfig.showFoilSelect === false) ? "" : el.manualFoil.value;
+  const rawCond     = el.manualCond.value;
   const inStockOnly = el.btnInStockToggle.classList.contains("active");
+
+  const { cardName, setCode, cardNum, condition, foilType } = parseSmartSearchQuery(rawName, {
+    setCode:            rawSet,
+    cardNum:            rawNum,
+    condition:          rawCond,
+    foilType:           rawFoil,
+    knownSetCodes:      collectKnownSetCodes(),
+    inventoryNameIndex: app.inventory?.nameIndex,
+    availableFoils:     app.foilTypes,
+  });
 
   if (!setCode && !cardNum && !cardName && !(inStockOnly && condition)) {
     el.manualStatus.textContent = "Enter Set Code, Card #, or Name.";
@@ -1061,6 +1399,7 @@ export function initSearchEvents() {
     else renderTrayResults();
   });
   [el.manualName, el.manualSet, el.manualNum].forEach(inp => {
+    inp?.addEventListener("input", scheduleLiveInventorySearch);
     inp?.addEventListener("keydown", e => {
       if (e.key !== "ArrowDown") return;
       const openList = inp.closest(".field")?.querySelector(".set-typeahead-list:not([hidden])");
@@ -1079,6 +1418,7 @@ export function initSearchEvents() {
   el.manualForm.addEventListener("submit", handleManualSubmit);
   el.trayLoadMoreBtn?.addEventListener("click", handleLoadMore);
   const clearSearchAndTray = () => {
+    if (_liveSearchTimer) { clearTimeout(_liveSearchTimer); _liveSearchTimer = null; }
     _searchAbortCtrl?.abort();
     el.manualTray.classList.remove("open");
     el.manualResultsGrid._results      = [];
@@ -1095,7 +1435,6 @@ export function initSearchEvents() {
     focusManualSearch();
   };
   el.closeTrayBtn.addEventListener("click", clearSearchAndTray);
-  el.manualClearBtn?.addEventListener("click", clearSearchAndTray);
   el.manualResultsGrid.addEventListener("click", e => {
     const micro = e.target.closest("[data-card-action]");
     if (micro) {

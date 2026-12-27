@@ -20,7 +20,7 @@ This directory contains two complementary test suites:
 npm run test:unit
 
 # Equivalent direct command
-node --test tests/unit
+node --test tests/unit/*.test.js
 
 # Run a single test file
 node --test tests/unit/repriceEngine.test.js

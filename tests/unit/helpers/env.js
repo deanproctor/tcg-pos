@@ -517,7 +517,11 @@ export function installBrowserEnv({ hidden = false, testMode = false } = {}) {
   globalThis.localStorage = localStorage;
   globalThis.sessionStorage = sessionStorage;
   globalThis.CSS = CSS;
-  globalThis.navigator = windowObj.navigator;
+  Object.defineProperty(globalThis, "navigator", {
+    value: windowObj.navigator,
+    configurable: true,
+    writable: true,
+  });
   globalThis.fetch = (...args) => fetchImpl(...args);
   globalThis.setInterval = windowObj.setInterval;
   globalThis.clearInterval = windowObj.clearInterval;

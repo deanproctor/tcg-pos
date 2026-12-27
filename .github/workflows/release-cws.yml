@@ -1,0 +1,100 @@
+name: Release Extension (CWS)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (defaults to v<manifest.json version>)"
+        required: false
+        type: string
+      publish_to_cws:
+        description: "Auto-publish to Chrome Web Store if CWS_* secrets are configured"
+        required: false
+        type: boolean
+        default: true
+      upload_only:
+        description: "Upload draft to Chrome Web Store without submitting for review"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release-cws:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dev dependencies
+        run: npm install
+
+      - name: Run linter
+        run: npm run lint
+
+      - name: Resolve release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            TAG="${INPUT_TAG}"
+          else
+            VERSION="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("manifest.json","utf8")).version)')"
+            TAG="v${VERSION}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${TAG}"
+
+      - name: Build and verify Chrome Web Store package
+        run: |
+          node scripts/pack-cws.js --tag "${{ steps.meta.outputs.tag }}" --out dist/tcg-pos-cws.zip
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" --generate-notes
+          fi
+          gh release upload "$TAG" dist/tcg-pos-cws.zip --clobber
+
+      - name: Publish to Chrome Web Store (optional)
+        if: ${{ github.event_name == 'push' || inputs.publish_to_cws }}
+        env:
+          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+          UPLOAD_ONLY: ${{ inputs.upload_only || false }}
+        run: |
+          MISSING=()
+          [[ -z "${CWS_PUBLISHER_ID}" ]] && MISSING+=("CWS_PUBLISHER_ID")
+          [[ -z "${CWS_CLIENT_ID}" ]] && MISSING+=("CWS_CLIENT_ID")
+          [[ -z "${CWS_CLIENT_SECRET}" ]] && MISSING+=("CWS_CLIENT_SECRET")
+          [[ -z "${CWS_REFRESH_TOKEN}" ]] && MISSING+=("CWS_REFRESH_TOKEN")
+
+          if [[ ${#MISSING[@]} -gt 0 ]]; then
+            echo "::notice::Skipping Chrome Web Store auto-publish — missing secret(s): ${MISSING[*]}. dist/tcg-pos-cws.zip is attached to the GitHub Release for manual upload."
+            exit 0
+          fi
+
+          ARGS=(--zip dist/tcg-pos-cws.zip)
+          if [[ "${UPLOAD_ONLY}" == "true" ]]; then
+            ARGS+=(--upload-only)
+          fi
+          node scripts/publish-cws.js "${ARGS[@]}"

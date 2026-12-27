@@ -3,14 +3,14 @@
 .SYNOPSIS
   Registers TCGplayer POS in Chrome's ExtensionInstallForcelist policy on Windows.
 .DESCRIPTION
-  Idempotently appends the TCGplayer POS extension ID and GitHub Releases update_url
+  Idempotently appends the TCGplayer POS extension ID and Chrome Web Store update URL
   to HKLM:\SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist without
   overwriting existing policy entries.
 #>
 
 param(
-  [string]$ExtensionId = "ldedpeikkiabmadaedcfhjljmajbdghb",
-  [string]$UpdateUrl   = "https://github.com/deanproctor/tcg-pos/releases/latest/download/updates.xml"
+  [string]$ExtensionId = "glhoikjljdbpjnemacmfimajnfhdnoeg",
+  [string]$UpdateUrl   = "https://clients2.google.com/service/update2/crx"
 )
 
 $ErrorActionPreference = "Stop"
@@ -44,6 +44,5 @@ New-ItemProperty -Path $RegPath -Name "$nextIndex" -Value $Entry -PropertyType S
 Write-Host "Added Chrome policy entry '$nextIndex' -> $Entry"
 Write-Host "Open chrome://policy and click 'Reload policies' to apply."
 Write-Host ""
-Write-Host "NOTE: On standalone (non-domain-joined, non-MDM) Windows PCs, Chrome ignores"
-Write-Host "off-store ExtensionInstallForcelist entries unless Chrome is enrolled in"
-Write-Host "Chrome Enterprise Core (CloudManagementEnrollmentToken) or AD/Entra ID/Intune."
+Write-Host "NOTE: Unmanaged standalone Windows PCs can install directly via the Chrome Web Store"
+Write-Host "Unlisted link without requiring Enterprise policy or Chrome Enterprise Core."

@@ -12,7 +12,7 @@
  *
  * Usage:
  *   npm run pack:cws
- *   node scripts/pack-cws.js --out dist/my-cws-build.zip
+ *   node scripts/pack-cws.js --tag v0.2.0 --out dist/my-cws-build.zip
  */
 
 import fs from "node:fs";
@@ -26,13 +26,15 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
 
 function parseArgs(argv) {
-  const opts = { outPath: path.join(REPO_ROOT, "dist", "tcg-pos-cws.zip") };
+  const opts = { outPath: path.join(REPO_ROOT, "dist", "tcg-pos-cws.zip"), tag: null };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--out" && argv[i + 1]) {
       opts.outPath = path.resolve(argv[++i]);
+    } else if (arg === "--tag" && argv[i + 1]) {
+      opts.tag = argv[++i];
     } else if (arg === "--help" || arg === "-h") {
-      console.log(`Usage: node scripts/pack-cws.js [--out <path.zip>]`);
+      console.log(`Usage: node scripts/pack-cws.js [--tag <vX.Y.Z>] [--out <path.zip>]`);
       process.exit(0);
     } else {
       throw new Error(`Unknown argument: ${arg}`);
@@ -59,6 +61,14 @@ function main() {
     throw new Error(
       `Version mismatch: manifest.json is '${version}' but package.json is '${pkg.version}'.`
     );
+  }
+  if (opts.tag) {
+    const tagVersion = opts.tag.replace(/^v/, "");
+    if (tagVersion !== version) {
+      throw new Error(
+        `Tag '${opts.tag}' does not match manifest.json version '${version}'.`
+      );
+    }
   }
 
   // Build sanitized manifest copy without self-hosted-only keys

@@ -157,7 +157,7 @@ function main() {
       git(["push", "origin", "HEAD", "--tags"], { stdio: "inherit" });
       console.log(`Pushed HEAD and ${tagName} to origin.`);
     } else {
-      console.log("Run 'git push origin master --tags' to publish the CRX release.");
+      console.log("Run 'git push origin master --tags' to trigger the release workflow.");
     }
   } else {
     console.log("Updated version files. Review diff, commit, and tag when ready.");

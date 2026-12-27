@@ -4,8 +4,8 @@
 
 set -euo pipefail
 
-EXT_ID="${1:-ldedpeikkiabmadaedcfhjljmajbdghb}"
-UPDATE_URL="${2:-https://github.com/deanproctor/tcg-pos/releases/latest/download/updates.xml}"
+EXT_ID="${1:-glhoikjljdbpjnemacmfimajnfhdnoeg}"
+UPDATE_URL="${2:-https://clients2.google.com/service/update2/crx}"
 ENTRY="${EXT_ID};${UPDATE_URL}"
 PLIST="/Library/Preferences/com.google.Chrome"
 

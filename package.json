@@ -15,6 +15,7 @@
     "test:list": "python3 tests/run_tests.py --list",
     "pack": "zip -r tcg-pos-$npm_package_version.zip manifest.json src/ public/ -x '*.DS_Store'",
     "pack:crx": "node scripts/pack-crx.js",
+    "pack:cws": "node scripts/pack-cws.js",
     "crx:id": "node scripts/ext-key.js",
     "crx:keygen": "node scripts/ext-key.js --generate",
     "version:patch": "node scripts/bump-version.js patch",

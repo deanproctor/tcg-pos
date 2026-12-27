@@ -119,3 +119,22 @@ sudo ./deploy/macos/install-policy.sh
 1. Open `chrome://policy` and click **Reload policies**. Confirm `ExtensionInstallForcelist` lists `ldedpeikkiabmadaedcfhjljmajbdghb;https://github.com/deanproctor/tcg-pos/releases/latest/download/updates.xml` with status **OK**.
 2. Open `chrome://extensions`, confirm **TCGplayer POS** is installed (marked "Installed by your administrator").
 3. Chrome checks `updates.xml` automatically every ~5 hours. To pull a new release immediately, enable Developer mode on `chrome://extensions` and click **Update**.
+
+---
+
+## 5. Chrome Web Store (Unlisted) Distribution
+
+For standalone/unmanaged workstations (especially Windows PCs without AD/MDM/Chrome Enterprise Core), publishing **Unlisted** on the Chrome Web Store installs with one click and auto-updates natively without enterprise policy or `CRX_REQUIRED_PROOF_MISSING` errors.
+
+1. Build the sanitized CWS archive (strips `manifest.json` `"key"` and `"update_url"`, validates SemVer & `package.json` parity, and self-verifies the ZIP):
+   ```bash
+   npm run pack:cws
+   ```
+   Output: `dist/tcg-pos-cws.zip`
+2. Upload `dist/tcg-pos-cws.zip` at https://chrome.google.com/webstore/devconsole (**Items → + New Item**, or **Package → Upload new package** for updates).
+3. Use the live privacy policy URL:
+   ```
+   https://github.com/deanproctor/tcg-pos/blob/master/PRIVACY.md
+   ```
+4. Under **Distribution → Visibility**, select **Unlisted** and submit for review.
+5. *(First upload only)* Under **Package → View public key**, copy the CWS-assigned public key into your local `manifest.json` `"key"` field if you want local unpacked dev installs to share the same Extension ID as CWS installs, then update the Item ID in Google Cloud Console OAuth and the redirect URI in Shopify.

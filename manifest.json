@@ -6,7 +6,7 @@
   "update_url": "https://github.com/deanproctor/tcg-pos/releases/latest/download/updates.xml",
   "description": "Full-screen POS terminal — reuses live Seller Portal session for Roca Vision scanning and automatic inventory deduction.",
 
-  "permissions": ["storage", "tabs", "scripting", "identity", "cookies", "alarms", "unlimitedStorage"],
+  "permissions": ["storage", "tabs", "identity", "cookies", "alarms", "unlimitedStorage"],
   "oauth2": {
     "client_id": "641022659503-24rh2t24fpi8b6mrguvpglaauuqfehtf.apps.googleusercontent.com",
     "scopes": ["https://www.googleapis.com/auth/spreadsheets"]
@@ -51,6 +51,7 @@
   "web_accessible_resources": [{
     "resources": [
       "public/pos.html",
+      "public/theme-init.js",
       "public/icons/logo.svg",
       "public/css/base.css",
       "public/css/modals.css",
@@ -67,6 +68,10 @@
       "src/ui/displaysModal.js",
       "src/ui/pricing.js",
       "src/ui/cart.js",
+      "src/ui/buyList.js",
+      "src/ui/customersModal.js",
+      "src/ui/storeCreditModal.js",
+      "src/ui/toolHelp.js",
       "src/ui/search.js",
       "src/ui/typeahead.js",
       "src/ui/inventorySync.js",

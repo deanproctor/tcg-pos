@@ -173,6 +173,19 @@ export const TOOL_HELP_CONTENT = {
     ],
     tip: "SKUs reserved in unshipped online orders are automatically excluded so you never prune a sold card.",
   },
+  "batch-remove": {
+    title: "Remove Scan Batch",
+    shortcut: "Alt+M",
+    summary:
+      "Loads a scan batch from TCGplayer Scan & Identify, matches its cards against your live inventory, and deducts or zeroes out selected quantities in one step.",
+    howTo: [
+      "Pick a scan batch from the dropdown (or click Refresh to reload batches from TCGplayer Scan & Identify).",
+      "Choose Deduct Scanned Qty to subtract only the scanned copies, or Zero Out Full Stock to remove all copies of each matched SKU.",
+      "Review the In Stock and Not in Inventory tabs, uncheck any SKUs to keep, and optionally download a CSV backup.",
+      "Click Remove copies from inventory and confirm. Optionally check Delete scan batch afterward to remove the batch once Move to Live succeeds.",
+    ],
+    tip: "SKUs reserved in unshipped online orders are unchecked by default so you don't accidentally remove stock committed to a buyer.",
+  },
 };
 
 let _activeBtn = null;

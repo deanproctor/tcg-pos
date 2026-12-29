@@ -212,6 +212,18 @@ export const SETTINGS_DEFAULTS = {
   },
 };
 
+export const LOCAL_ONLY_SETTINGS_KEYS = Object.freeze([
+  "posSheetId",
+  "posScannerCollapsed",
+  "posShopifyClientSecret",
+]);
+
+export const SHARED_SETTINGS_KEYS = Object.freeze(
+  Object.keys(SETTINGS_DEFAULTS)
+    .filter(k => !LOCAL_ONLY_SETTINGS_KEYS.includes(k))
+    .sort()
+);
+
 export const MAX_QUEUE = 20;
 
 function makeSeedConditions() {
@@ -303,6 +315,8 @@ export const hooks = {
   onSheetsTabsLoaded:       () => {},
   openDisplaysModal:        () => {},
   refreshDisplaysIfOpen:    () => {},
+  openBatchRemoveModal:     () => {},
+  refreshBatchRemoveIfOpen: () => {},
   renderCreditCustomerPill: () => {},
   invalidateCustomersCaches:() => {},
   clearStoreCreditCustomer: () => {},
@@ -362,6 +376,7 @@ export const el = {
   ordersPrintRoot:      $("orders-print-root"),
   ordersPulledCount:    $("orders-pulled-count"),
   ordersResetPulledBtn: $("orders-reset-pulled-btn"),
+  ordersCollapseAllBtn: $("orders-collapse-all-btn"),
   connectionGateModal:  $("connection-gate-modal"),
   gateTcgpCard:         $("gate-tcgp-card"),
   gateTcgpBadge:        $("gate-tcgp-badge"),
@@ -464,6 +479,8 @@ export const el = {
   settingsTestSheets:      $("settings-test-sheets"),
   settingsRefreshTabs:     $("settings-refresh-tabs"),
   settingsSheetsStatus:         $("settings-sheets-status"),
+  settingsSyncSharedBtn:        $("settings-sync-shared-btn"),
+  settingsSharedSyncStatus:     $("settings-shared-sync-status"),
   settingsSyncOnlineSheets:     $("settings-sync-online-sheets"),
   settingsBackfillOnlineSheets: $("settings-backfill-online-sheets"),
   settingsCancelOnlineSheets:   $("settings-cancel-online-sheets"),
@@ -623,6 +640,23 @@ export const el = {
   pruneExportBtn:        $("prune-export-btn"),
   prunePrintBtn:         $("prune-print-btn"),
   prunePrintRoot:        $("prune-print-root"),
+  // Remove Scan Batch sub-view
+  batchRemoveBtn:        $("batch-remove-btn"),
+  batchRemoveModal:      $("batch-remove-modal"),
+  closeBatchRemoveBtn:   $("close-batch-remove-btn"),
+  batchRemoveSelect:     $("batch-remove-select"),
+  batchRemoveRefreshBtn: $("batch-remove-refresh-btn"),
+  batchRemoveModeBar:    $("batch-remove-mode-bar"),
+  batchRemoveFilterBar:  $("batch-remove-filter-bar"),
+  batchRemoveSearch:     $("batch-remove-search"),
+  batchRemoveError:      $("batch-remove-error"),
+  batchRemoveWarning:    $("batch-remove-warning"),
+  batchRemoveSummary:    $("batch-remove-summary"),
+  batchRemoveContent:    $("batch-remove-content"),
+  batchRemoveStatus:     $("batch-remove-status"),
+  batchRemoveDeleteChk:  $("batch-remove-delete-chk"),
+  batchRemoveExportBtn:  $("batch-remove-export-btn"),
+  batchRemoveSubmitBtn:  $("batch-remove-submit-btn"),
   // Manage Customers modal
   customersPill:      $("customers-pill"),
   customersModal:     $("customers-modal"),

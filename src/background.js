@@ -7,6 +7,7 @@ import { downloadLiveExportCSV } from "./api/pricingApi.js";
 import { idbSet, IDB_KEYS } from "./api/idbCache.js";
 import {
   flushPendingSaleQueue, loadSavedSheetConfig, getSheetConfig,
+  syncSheetTabConfigFromSettingsTab,
   getAuthToken, sheetsReadTab,
   readShopifySyncedIds, appendShopifySyncEntry,
   readOrderNotes, upsertOrderNote, deleteOrderNote,
@@ -108,6 +109,8 @@ async function autoSyncOnlineSalesTask() {
   if (sellerKey) {
     await loadSavedSheetConfig();
     try {
+      const token = await getAuthToken(false).catch(() => null);
+      if (token) await syncSheetTabConfigFromSettingsTab(token).catch(() => {});
       const shipCfg = await chrome.storage.local.get([
         "posRepriceShipping",
         "posRepriceTrackedShipping",

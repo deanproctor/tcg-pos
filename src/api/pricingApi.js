@@ -739,10 +739,18 @@ export async function runStockAdjustmentPipeline(adjustments, onStep = () => {})
   }
 
   const payloadRows = [...rows.values()];
-  const uploadResult = await uploadImportRows(stagedPricingUploadId, payloadRows);
-  if (uploadResult?.Success === false || uploadResult?.success === false) {
-    onStep(2, "error", uploadResult);
-    throw new Error("Upload rows failed: " + JSON.stringify(uploadResult));
+  const CHUNK_SIZE = 400;
+  let uploaded = 0;
+  for (let start = 0; start < payloadRows.length; start += CHUNK_SIZE) {
+    const chunk = payloadRows.slice(start, start + CHUNK_SIZE);
+    onStep(2, "running", { uploaded, total: payloadRows.length });
+    // eslint-disable-next-line no-await-in-loop
+    const uploadResult = await uploadImportRows(stagedPricingUploadId, chunk);
+    if (uploadResult?.Success === false || uploadResult?.success === false) {
+      onStep(2, "error", uploadResult);
+      throw new Error("Upload rows failed: " + JSON.stringify(uploadResult));
+    }
+    uploaded += chunk.length;
   }
 
   const finalizeResult = await finalizeImport(stagedPricingUploadId, payloadRows.length);

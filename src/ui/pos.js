@@ -62,6 +62,9 @@ import {
   initPruneUI, openPruneModal,
 } from "./pruneModal.js";
 import {
+  initBatchRemoveUI, openBatchRemoveModal, refreshBatchRemoveIfOpen,
+} from "./batchRemoveModal.js";
+import {
   initToolHelp, isToolHelpOpen, openToolHelp, closeToolHelp, TOOL_HELP_CONTENT,
 } from "./toolHelp.js";
 import { initStoreCreditModal } from "./storeCreditModal.js";
@@ -142,22 +145,24 @@ function switchWorkspaceView(viewName, { subTab = null, settingsTab = null, open
 hooks.switchView = switchWorkspaceView;
 
 function switchInventorySubTab(tab, { openAction = null } = {}) {
-  const valid = ["reprice", "displays", "prune"].includes(tab) ? tab : "reprice";
+  const valid = ["reprice", "displays", "prune", "batch-remove"].includes(tab) ? tab : "reprice";
   state.activeInvTab = valid;
   const subviews = {
-    reprice:  el.repriceModal,
-    displays: el.displaysModal,
-    prune:    el.pruneModal,
+    reprice:        el.repriceModal,
+    displays:       el.displaysModal,
+    prune:          el.pruneModal,
+    "batch-remove": el.batchRemoveModal,
   };
   const btns = {
-    reprice:  el.repriceBtn,
-    displays: el.displaysBtn,
-    prune:    el.pruneBtn,
+    reprice:        el.repriceBtn,
+    displays:       el.displaysBtn,
+    prune:          el.pruneBtn,
+    "batch-remove": el.batchRemoveBtn,
   };
   for (const [k, viewEl] of Object.entries(subviews)) {
     const active = k === valid;
     viewEl?.classList.toggle("active", active);
-    if (k === "prune" && viewEl) {
+    if ((k === "prune" || k === "batch-remove") && viewEl) {
       if (active) viewEl.removeAttribute("hidden");
       else viewEl.setAttribute("hidden", "");
     }
@@ -561,6 +566,14 @@ window.addEventListener("keydown", e => {
       else openPruneModal();
       return;
     }
+    if (e.code === "KeyM") {
+      if (hasOpenModal()) return;
+      e.preventDefault();
+      closeToolHelp();
+      if (state.activeView === "inventory" && state.activeInvTab === "batch-remove") switchWorkspaceView("register");
+      else openBatchRemoveModal();
+      return;
+    }
     if (e.code === "KeyO") {
       toggleViewShortcut("orders", () => el.ordersPill?.click());
       return;
@@ -656,6 +669,7 @@ window.addEventListener("keydown", e => {
       if (el.repriceApplyModal?.classList.contains("open")) { closeRepriceApplyModal(); return; }
       if (state.activeInvTab === "displays") el.closeDisplaysBtn?.click();
       else if (state.activeInvTab === "prune") el.closePruneBtn?.click();
+      else if (state.activeInvTab === "batch-remove") el.closeBatchRemoveBtn?.click();
       else el.closeRepriceBtn?.click();
       return;
     }
@@ -722,6 +736,7 @@ initRepriceUI();
 initDisplaysUI();
 hooks.refreshDisplaysIfOpen = refreshDisplaysIfOpen;
 initPruneUI();
+initBatchRemoveUI();
 initCartEvents();
 initBuyListEvents();
 initInventoryRefreshUI();
@@ -733,11 +748,13 @@ el.navInventoryBtn?.addEventListener("click", () => {
   const tab = state.activeInvTab || "reprice";
   if (tab === "displays") el.displaysBtn?.click();
   else if (tab === "prune") openPruneModal();
+  else if (tab === "batch-remove") openBatchRemoveModal();
   else el.repriceBtn?.click();
 });
 
 hooks.onInventoryLoaded = (_opts = {}) => {
   refreshDisplaysIfOpen();
+  refreshBatchRemoveIfOpen();
   hooks.rerenderSearchTray?.();
   hooks.refreshOpenPriceCheck?.();
   if (el.ordersModal?.classList.contains("active")) {

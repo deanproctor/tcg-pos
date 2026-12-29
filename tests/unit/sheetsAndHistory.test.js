@@ -7,6 +7,8 @@ const env = installBrowserEnv();
 
 const {
   SHEETS_RETRY_QUEUE_KEY,
+  SETTINGS_TAB,
+  setSheetConfig,
   quoteSheetTab,
   saleToRows,
   computeCustomerBalance,
@@ -15,7 +17,16 @@ const {
   enqueueFailedCreditEntry,
   getPendingSaleQueue,
   flushPendingSaleQueue,
+  settingsToSheetRows,
+  sheetRowsToSettings,
+  readSharedSettings,
+  writeSharedSettings,
 } = await import("../../src/ui/sheetsIntegration.js");
+const {
+  SETTINGS_DEFAULTS,
+  LOCAL_ONLY_SETTINGS_KEYS,
+  SHARED_SETTINGS_KEYS,
+} = await import("../../src/ui/posState.js");
 const { buildSummaryGrid, computeSub5CartStats } = await import("../../src/ui/sheetsAnalytics.js");
 const {
   parseSortableTimestamp,
@@ -164,5 +175,159 @@ describe("historyModal & shopifyApi pure helpers", () => {
     assert.equal(orders[0].items.length, 2);
     assert.equal(orders[0].shipping, 1.31);
     assert.equal(orders[0].items[0].printing, "Foil");
+  });
+});
+
+describe("shared settings via Google Sheets", () => {
+  it("excludes local-only keys and round-trips primitives and nested objects cleanly", () => {
+    for (const k of LOCAL_ONLY_SETTINGS_KEYS) {
+      assert.equal(SHARED_SETTINGS_KEYS.includes(k), false, `${k} must stay local-only`);
+    }
+    assert.equal(LOCAL_ONLY_SETTINGS_KEYS.includes("posSheetId"), true);
+    assert.equal(LOCAL_ONLY_SETTINGS_KEYS.includes("posScannerCollapsed"), true);
+    assert.equal(LOCAL_ONLY_SETTINGS_KEYS.includes("posShopifyClientSecret"), true);
+
+    const sample = {
+      ...SETTINGS_DEFAULTS,
+      posSheetId: "SECRET-SHEET-ID",
+      posShopifyClientSecret: "shpss_secret",
+      posTheme: "dark",
+      posTaxRate: 8.25,
+      posRepriceSkipSealed: false,
+      posDefaultFoil: { ...SETTINGS_DEFAULTS.posDefaultFoil, "1": "Foil" },
+      posFoilMults: {
+        ...SETTINGS_DEFAULTS.posFoilMults,
+        "1": { ...SETTINGS_DEFAULTS.posFoilMults["1"], Foil: 1.45 },
+      },
+    };
+    const rows = settingsToSheetRows(sample, {
+      sharedKeys: SHARED_SETTINGS_KEYS,
+      nowIso: "2026-04-15T12:00:00.000Z",
+    });
+
+    assert.deepEqual(rows[0], ["Key", "Value", "Updated At"]);
+    const keysWritten = rows.slice(1).map(r => r[0]);
+    assert.equal(keysWritten.includes("posSheetId"), false);
+    assert.equal(keysWritten.includes("posShopifyClientSecret"), false);
+    assert.equal(keysWritten.includes("posScannerCollapsed"), false);
+
+    // Primitives stay human-readable (no extra JSON quotes around strings)
+    const themeRow = rows.find(r => r[0] === "posTheme");
+    assert.equal(themeRow[1], "dark");
+    const taxRow = rows.find(r => r[0] === "posTaxRate");
+    assert.equal(taxRow[1], 8.25);
+    const skipRow = rows.find(r => r[0] === "posRepriceSkipSealed");
+    assert.equal(skipRow[1], false);
+
+    const parsed = sheetRowsToSettings(rows, SETTINGS_DEFAULTS, SHARED_SETTINGS_KEYS);
+    assert.equal(parsed.settings.posTheme, "dark");
+    assert.equal(parsed.settings.posTaxRate, 8.25);
+    assert.equal(parsed.settings.posRepriceSkipSealed, false);
+    assert.equal(parsed.settings.posDefaultFoil["1"], "Foil");
+    assert.equal(parsed.settings.posFoilMults["1"].Foil, 1.45);
+    assert.equal(parsed.settings.posFoilMults["3"].Holofoil, 1.75);
+    assert.equal(parsed.updatedAtByKey.posTheme, "2026-04-15T12:00:00.000Z");
+  });
+
+  it("coerces manual spreadsheet edits, ignores invalid numbers, and preserves unknown future keys", () => {
+    const rows = [
+      ["Key", "Value", "Updated At"],
+      ["posTaxRate", "8.5", "2026-04-01T00:00:00.000Z"],
+      ["posRepriceSkipSealed", "false", "2026-04-01T00:00:00.000Z"],
+      ["posBuyCashRate", "not-a-number", "2026-04-01T00:00:00.000Z"],
+      ["posSheetId", "should-be-ignored", "2026-04-01T00:00:00.000Z"],
+      ["posFutureSetting", "abc", "2026-04-02T00:00:00.000Z"],
+    ];
+    const parsed = sheetRowsToSettings(rows, SETTINGS_DEFAULTS, SHARED_SETTINGS_KEYS);
+    assert.equal(parsed.settings.posTaxRate, 8.5);
+    assert.equal(parsed.settings.posRepriceSkipSealed, false);
+    assert.equal(Object.prototype.hasOwnProperty.call(parsed.settings, "posBuyCashRate"), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(parsed.settings, "posSheetId"), false);
+    assert.deepEqual(parsed.unknownRows, [
+      ["posSheetId", "should-be-ignored", "2026-04-01T00:00:00.000Z"],
+      ["posFutureSetting", "abc", "2026-04-02T00:00:00.000Z"],
+    ]);
+  });
+
+  it("writeSharedSettings auto-creates the Settings tab on 400 and patch-merges without clobbering remote keys", async () => {
+    const origFetch = globalThis.fetch;
+    let tabExists = false;
+    let storedRows = [];
+    const calls = [];
+
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url);
+      const method = (init.method || "GET").toUpperCase();
+      calls.push({ url: u, method });
+
+      if (method === "POST" && u.includes(":batchUpdate")) {
+        const body = JSON.parse(init.body || "{}");
+        assert.equal(body.requests[0].addSheet.properties.title, SETTINGS_TAB);
+        tabExists = true;
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
+      if (method === "PUT" && u.includes("/values/")) {
+        const body = JSON.parse(init.body || "{}");
+        storedRows = body.values;
+        return new Response(JSON.stringify({ updatedRows: body.values.length }), { status: 200 });
+      }
+      if (method === "GET" && u.includes("/values/")) {
+        if (!tabExists) return new Response("Tab not found", { status: 400 });
+        return new Response(JSON.stringify({ values: storedRows }), { status: 200 });
+      }
+      return new Response("Unexpected request", { status: 500 });
+    };
+
+    try {
+      setSheetConfig("SHEET-SHARED-TEST-1", "In-Store Sales");
+      const missing = await readSharedSettings("tok", {
+        defaults: SETTINGS_DEFAULTS,
+        sharedKeys: SHARED_SETTINGS_KEYS,
+      });
+      assert.equal(missing.exists, false);
+      assert.equal(missing.count, 0);
+
+      // First write creates the tab, writes header, and seeds all shared keys.
+      const seedRes = await writeSharedSettings({}, { ...SETTINGS_DEFAULTS, posTaxRate: 7.5 }, "tok", {
+        defaults: SETTINGS_DEFAULTS,
+        sharedKeys: SHARED_SETTINGS_KEYS,
+        seedAll: true,
+      });
+      assert.equal(seedRes.ok, true);
+      assert.equal(tabExists, true);
+      assert.equal(storedRows[0][0], "Key");
+      assert.equal(storedRows.length, SHARED_SETTINGS_KEYS.length + 1);
+      assert.equal(storedRows.find(r => r[0] === "posTaxRate")[1], 7.5);
+
+      // Simulate another POS modifying posTaxRate + adding a future setting key,
+      // and freeze timestamps to confirm untouched keys retain their Updated At.
+      const oldTs = "2026-01-01T00:00:00.000Z";
+      storedRows = storedRows.map(r => {
+        if (r[0] === "Key") return r;
+        if (r[0] === "posTaxRate") return ["posTaxRate", 9.0, oldTs];
+        return [r[0], r[1], oldTs];
+      });
+      storedRows.push(["posFutureFlag", true, oldTs]);
+
+      const patchRes = await writeSharedSettings(
+        { posBuyCashRate: 0.60 },
+        { ...SETTINGS_DEFAULTS, posTaxRate: 7.5, posBuyCashRate: 0.60 },
+        "tok",
+        { defaults: SETTINGS_DEFAULTS, sharedKeys: SHARED_SETTINGS_KEYS }
+      );
+      assert.equal(patchRes.mergedSettings.posTaxRate, 9.0);
+      assert.equal(patchRes.mergedSettings.posBuyCashRate, 0.60);
+
+      const taxRow = storedRows.find(r => r[0] === "posTaxRate");
+      const buyRow = storedRows.find(r => r[0] === "posBuyCashRate");
+      const futureRow = storedRows.find(r => r[0] === "posFutureFlag");
+      assert.equal(taxRow[1], 9.0);
+      assert.equal(taxRow[2], oldTs);
+      assert.equal(buyRow[1], 0.60);
+      assert.notEqual(buyRow[2], oldTs);
+      assert.deepEqual(futureRow, ["posFutureFlag", true, oldTs]);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

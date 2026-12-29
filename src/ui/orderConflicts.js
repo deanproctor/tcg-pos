@@ -24,6 +24,7 @@ import { resolvePrice } from "./pricing.js";
 const POLL_INTERVAL_MS        = 5 * 60 * 1000; // 5 minutes
 const ORDERS_STALE_CATCHUP_MS = 2 * 60 * 1000; // 2 minutes
 const PULLED_STORE_KEY        = "posPulledOrderItems";
+const COLLAPSED_STORE_KEY     = "posCollapsedOrders";
 
 const COLOR_SORT_RANK = new Map(MTG_COLOR_BUCKETS.map((b, i) => [b.key, i]));
 const COLOR_BUCKET_BY_KEY = new Map(MTG_COLOR_BUCKETS.map(b => [b.key, b]));
@@ -48,6 +49,141 @@ function savePulledSet() {
 }
 function itemPullKey(it) {
   return `${it.orderNumber || ""}|${it.skuId || it.productId || it.cardName || ""}|${it.condition || ""}|${it.foilType || ""}`;
+}
+
+function loadCollapsedSet() {
+  try {
+    const raw = sessionStorage.getItem(COLLAPSED_STORE_KEY);
+    return new Set(raw ? JSON.parse(raw) : []);
+  } catch { return new Set(); }
+}
+const _collapsedOrders = loadCollapsedSet();
+function saveCollapsedSet() {
+  try { sessionStorage.setItem(COLLAPSED_STORE_KEY, JSON.stringify([..._collapsedOrders])); } catch { /* ignore */ }
+}
+
+function getFilteredOrderItems() {
+  const store = app.unshippedOrders;
+  const items = store?.items || [];
+  const q = (el.ordersSearch?.value || "").trim().toLowerCase();
+  if (!q) return items;
+  return items.filter(it => {
+    const hay = `${it.cardName || ""} ${it.rawProductName || ""} ${it.setName || ""} ${it.setCode || ""} ${it.number || ""} ${it.orderNumber || ""} ${it.buyerName || ""} ${it.skuId || ""}`.toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+function formatOrderProgressText(pulledCount, itemCount, totalQty) {
+  const cardLabel = `${totalQty} card${totalQty === 1 ? "" : "s"}`;
+  return itemCount > 0 && pulledCount === itemCount
+    ? `✓ Pulled · ${cardLabel}`
+    : `${pulledCount}/${itemCount} pulled · ${cardLabel}`;
+}
+
+function syncCollapseAllButton(visibleOrderNums = null) {
+  if (!el.ordersCollapseAllBtn) return;
+  const isGrouped = (el.ordersSortSelect?.value || "order") === "order";
+  const orderNums = visibleOrderNums ?? [
+    ...new Set(getFilteredOrderItems().map(it => it.orderNumber || "Online")),
+  ];
+  if (!isGrouped || !orderNums.length) {
+    el.ordersCollapseAllBtn.hidden = true;
+    return;
+  }
+  const allCollapsed = orderNums.every(n => _collapsedOrders.has(n));
+  el.ordersCollapseAllBtn.hidden = false;
+  el.ordersCollapseAllBtn.textContent = allCollapsed ? "Expand All" : "Collapse All";
+}
+
+function syncPulledToolbarCounts(filteredItems = null) {
+  const items = filteredItems ?? getFilteredOrderItems();
+  const pulledN = items.filter(it => _pulledKeys.has(itemPullKey(it))).length;
+  if (el.ordersPulledCount) {
+    el.ordersPulledCount.textContent = items.length ? `${pulledN} / ${items.length} pulled` : "";
+  }
+  if (el.ordersResetPulledBtn) {
+    el.ordersResetPulledBtn.hidden = _pulledKeys.size === 0;
+  }
+  if (el.ordersPrintBtn) {
+    el.ordersPrintBtn.disabled = items.length === 0 || pulledN >= items.length;
+  }
+}
+
+function syncOrderGroupHeader(tbody) {
+  if (!tbody) return;
+  const orderNum = tbody.dataset?.orderGroup || "";
+  const itemChks = [...(tbody.querySelectorAll?.("[data-order-pull-key]") || [])];
+  const itemCount = itemChks.length;
+  const pulledCount = itemChks.filter(c => c.checked).length;
+  const allPulled = itemCount > 0 && pulledCount === itemCount;
+  const somePulled = pulledCount > 0 && pulledCount < itemCount;
+
+  const hdrChk = tbody.querySelector?.("[data-order-pull-all]");
+  if (hdrChk) {
+    hdrChk.checked = allPulled;
+    hdrChk.indeterminate = somePulled;
+  }
+  const hdrRow = tbody.querySelector?.(".orders-modal-order-hdr");
+  hdrRow?.classList?.toggle("orders-modal-order-hdr--pulled", allPulled);
+
+  const progEl = tbody.querySelector?.("[data-order-progress]");
+  if (progEl) {
+    const totalQty = Number(progEl.dataset?.totalQty)
+      || (app.unshippedOrders?.items || [])
+        .filter(it => (it.orderNumber || "Online") === orderNum)
+        .reduce((s, it) => s + (Number(it.qty) || 0), 0);
+    progEl.textContent = formatOrderProgressText(pulledCount, itemCount, totalQty);
+    progEl.classList?.toggle("orders-hdr-progress--done", allPulled);
+  }
+}
+
+/**
+ * Marks or unmarks every item belonging to `orderNumber` as pulled and persists to sessionStorage.
+ * Returns the updated count of matching items.
+ */
+export function toggleOrderPulled(orderNumber, pulled, items = app.unshippedOrders?.items || []) {
+  const target = String(orderNumber || "Online");
+  const matches = (items || []).filter(it => (it.orderNumber || "Online") === target);
+  for (const it of matches) {
+    const key = itemPullKey(it);
+    if (pulled) _pulledKeys.add(key);
+    else _pulledKeys.delete(key);
+  }
+  savePulledSet();
+  if (el.ordersModalList) renderOrdersModalBody();
+  else syncPulledToolbarCounts();
+  return matches.length;
+}
+
+/**
+ * Toggles collapsed state for a single order group and persists to sessionStorage.
+ * Returns the new collapsed boolean.
+ */
+export function toggleOrderCollapsed(orderNumber) {
+  const key = String(orderNumber || "Online");
+  const nextCollapsed = !_collapsedOrders.has(key);
+  if (nextCollapsed) _collapsedOrders.add(key);
+  else _collapsedOrders.delete(key);
+  saveCollapsedSet();
+  if (el.ordersModalList) renderOrdersModalBody();
+  else syncCollapseAllButton();
+  return nextCollapsed;
+}
+
+/**
+ * Collapses or expands every currently visible order group and persists to sessionStorage.
+ */
+export function setAllOrdersCollapsed(collapsed, orderNumbers = null) {
+  const nums = orderNumbers ?? [
+    ...new Set(getFilteredOrderItems().map(it => it.orderNumber || "Online")),
+  ];
+  for (const num of nums) {
+    if (collapsed) _collapsedOrders.add(num);
+    else _collapsedOrders.delete(num);
+  }
+  saveCollapsedSet();
+  if (el.ordersModalList) renderOrdersModalBody();
+  else syncCollapseAllButton(nums);
 }
 
 /* ── Index builders & O(1) conflict lookup ───────────────────────────────── */
@@ -678,6 +814,8 @@ export function renderOrdersModalBody() {
   }
 
   if (!store?.items?.length) {
+    syncCollapseAllButton([]);
+    syncPulledToolbarCounts([]);
     if (store?.orders?.length) {
       body.innerHTML = `
         <div style="font-size:12px;color:var(--muted);margin-bottom:8px">
@@ -712,22 +850,11 @@ export function renderOrdersModalBody() {
   }
 
   const q = (el.ordersSearch?.value || "").trim().toLowerCase();
-  const filteredItems = q
-    ? store.items.filter(it => {
-        const hay = `${it.cardName || ""} ${it.rawProductName || ""} ${it.setName || ""} ${it.setCode || ""} ${it.number || ""} ${it.orderNumber || ""} ${it.buyerName || ""} ${it.skuId || ""}`.toLowerCase();
-        return hay.includes(q);
-      })
-    : store.items;
-
-  if (el.ordersPulledCount) {
-    const pulledN = filteredItems.filter(it => _pulledKeys.has(itemPullKey(it))).length;
-    el.ordersPulledCount.textContent = filteredItems.length ? `${pulledN} / ${filteredItems.length} pulled` : "";
-  }
-  if (el.ordersResetPulledBtn) {
-    el.ordersResetPulledBtn.hidden = _pulledKeys.size === 0;
-  }
+  const filteredItems = getFilteredOrderItems();
+  syncPulledToolbarCounts(filteredItems);
 
   if (!filteredItems.length) {
+    syncCollapseAllButton([]);
     body.innerHTML = `<div class="history-empty">No order items match "${esc(q)}".</div>`;
     return;
   }
@@ -797,17 +924,45 @@ export function renderOrdersModalBody() {
             <th style="text-align:right">Qty</th>
           </tr>
         </thead>
-        ${[...byOrder.values()].map(o => `
-          <tbody>
-            <tr class="orders-modal-order-hdr">
-              <td colspan="8">
-                <a href="https://sellerportal.tcgplayer.com/orders/${esc(encodeURIComponent(o.orderNumber))}" target="_blank" rel="noopener noreferrer" class="orders-card-link">${esc(o.orderNumber)} ↗</a>${o.buyerName ? ` — ${esc(o.buyerName)}` : ""}
+        ${[...byOrder.values()].map(o => {
+          const itemCount   = o.items.length;
+          const totalQty    = o.items.reduce((s, it) => s + (Number(it.qty) || 0), 0);
+          const pulledCount = o.items.filter(it => _pulledKeys.has(itemPullKey(it))).length;
+          const allPulled   = itemCount > 0 && pulledCount === itemCount;
+          const somePulled  = pulledCount > 0 && pulledCount < itemCount;
+          const isCollapsed = _collapsedOrders.has(o.orderNumber);
+          const progText    = formatOrderProgressText(pulledCount, itemCount, totalQty);
+          return `
+          <tbody class="orders-group-tbody${isCollapsed ? " orders-group-tbody--collapsed" : ""}" data-order-group="${esc(o.orderNumber)}">
+            <tr class="orders-modal-order-hdr${allPulled ? " orders-modal-order-hdr--pulled" : ""}" data-order-header="${esc(o.orderNumber)}">
+              <td style="text-align:center;width:28px">
+                <input type="checkbox" data-order-pull-all="${esc(o.orderNumber)}" ${allPulled ? "checked" : ""}${somePulled ? ' data-indeterminate="1"' : ""} aria-label="Mark entire order ${esc(o.orderNumber)} as pulled" title="Mark entire order as pulled" />
+              </td>
+              <td colspan="7">
+                <div class="orders-hdr-bar">
+                  <div class="orders-hdr-main">
+                    <button type="button" class="orders-collapse-btn" data-order-toggle="${esc(o.orderNumber)}" aria-expanded="${String(!isCollapsed)}" aria-label="${isCollapsed ? "Expand" : "Collapse"} order ${esc(o.orderNumber)}" title="${isCollapsed ? "Expand order" : "Collapse order"}">
+                      <span class="orders-collapse-chevron" aria-hidden="true">▾</span>
+                    </button>
+                    <a href="https://sellerportal.tcgplayer.com/orders/${esc(encodeURIComponent(o.orderNumber))}" target="_blank" rel="noopener noreferrer" class="orders-card-link">${esc(o.orderNumber)} ↗</a>${o.buyerName ? ` — ${esc(o.buyerName)}` : ""}
+                  </div>
+                  <div class="orders-hdr-meta">
+                    <span class="orders-hdr-progress${allPulled ? " orders-hdr-progress--done" : ""}" data-order-progress="${esc(o.orderNumber)}" data-total-qty="${totalQty}">${esc(progText)}</span>
+                  </div>
+                </div>
               </td>
             </tr>
             ${o.items.map(makeItemRow).join("")}
-          </tbody>`).join("")}
+          </tbody>`;
+        }).join("")}
       </table>`;
+
+    body.querySelectorAll?.('input[data-order-pull-all][data-indeterminate="1"]').forEach(chk => {
+      chk.indeterminate = true;
+    });
+    syncCollapseAllButton([...byOrder.keys()]);
   } else {
+    syncCollapseAllButton([]);
     body.innerHTML = `
       <table class="pc-table">
         <thead>
@@ -1000,23 +1155,26 @@ const _PRINT_DOT_COLOR = {
   yellow:    "#facc15",
 };
 
-function buildOrdersPrintHtml() {
+export function buildOrdersPrintHtml() {
   const store = app.unshippedOrders;
   if (!store?.items?.length) return "<p>No unshipped orders to print.</p>";
 
   const q = (el.ordersSearch?.value || "").trim().toLowerCase();
-  const baseItems = q
-    ? store.items.filter(it => {
-        const hay = `${it.cardName || ""} ${it.rawProductName || ""} ${it.setName || ""} ${it.setCode || ""} ${it.number || ""} ${it.orderNumber || ""} ${it.buyerName || ""} ${it.skuId || ""}`.toLowerCase();
-        return hay.includes(q);
-      })
-    : store.items;
-  if (!baseItems.length) return `<p>No unshipped order items match "${esc(q)}".</p>`;
+  const filteredItems = getFilteredOrderItems();
+  if (!filteredItems.length) return `<p>No unshipped order items match "${esc(q)}".</p>`;
 
-  const stamp       = new Date().toLocaleString();
-  const sortMode    = el.ordersSortSelect?.value || "order";
-  const sortedItems = sortOrderItems(baseItems, { sortMode });
-  const isGrouped   = sortMode === "order";
+  const unpulledItems = filteredItems.filter(it => !_pulledKeys.has(itemPullKey(it)));
+  const pulledOmitted = filteredItems.length - unpulledItems.length;
+  if (!unpulledItems.length) {
+    return "<p>All matching unshipped order items have been marked as pulled.</p>";
+  }
+
+  const stamp           = new Date().toLocaleString();
+  const sortMode        = el.ordersSortSelect?.value || "order";
+  const sortedItems     = sortOrderItems(unpulledItems, { sortMode });
+  const isGrouped       = sortMode === "order";
+  const printOrderCount = new Set(unpulledItems.map(it => it.orderNumber || "Online")).size;
+  const printUnits      = unpulledItems.reduce((s, it) => s + (Number(it.qty) || 0), 0);
 
   const makeRow = (it, rowNum) => {
     const invMatch = it.skuId ? app.inventory.get(String(it.skuId)) : null;
@@ -1146,12 +1304,15 @@ function buildOrdersPrintHtml() {
     tableContentHtml = `<tbody>${sortedItems.map(it => makeRow(it, ++rowNum)).join("")}</tbody>`;
   }
 
-  const filterNote = q ? ` · Filtered: "${esc(q)}" (${baseItems.length} of ${store.items.length} items)` : "";
+  const filterNote = q ? ` · Filtered: "${esc(q)}" (${filteredItems.length} of ${store.items.length} items)` : "";
+  const pulledNote = pulledOmitted > 0
+    ? ` · ${pulledOmitted} pulled item${pulledOmitted === 1 ? "" : "s"} omitted`
+    : "";
   return `
     <div class="print-header">
       <h2 style="margin:0 0 4px">Magickal POS — Unshipped Online Orders Pull Sheet</h2>
       <div style="font-size:11px;color:#475569">
-        Generated ${esc(stamp)} · ${store.orderCount} order${store.orderCount === 1 ? "" : "s"} · ${store.totalUnits} reserved card${store.totalUnits === 1 ? "" : "s"}${filterNote}
+        Generated ${esc(stamp)} · ${printOrderCount} order${printOrderCount === 1 ? "" : "s"} · ${printUnits} card${printUnits === 1 ? "" : "s"} remaining${pulledNote}${filterNote}
       </div>
     </div>
     <table class="print-table orders-print-table">
@@ -1208,7 +1369,69 @@ export function initOrderConflictsUI() {
     savePulledSet();
     renderOrdersModalBody();
   });
+  el.ordersCollapseAllBtn?.addEventListener("click", () => {
+    const orderNums = [...new Set(getFilteredOrderItems().map(it => it.orderNumber || "Online"))];
+    if (!orderNums.length) return;
+    const allCollapsed = orderNums.every(n => _collapsedOrders.has(n));
+    setAllOrdersCollapsed(!allCollapsed, orderNums);
+  });
+  el.ordersModalList?.addEventListener("click", e => {
+    const toggleBtn = e.target.closest("[data-order-toggle]");
+    let orderNum = toggleBtn?.dataset?.orderToggle || "";
+    let hdrRow = toggleBtn?.closest?.(".orders-modal-order-hdr") || null;
+
+    if (!orderNum) {
+      hdrRow = e.target.closest(".orders-modal-order-hdr");
+      if (!hdrRow) return;
+      if (e.target.closest("input, a, button")) return;
+      orderNum = hdrRow.dataset?.orderHeader || "";
+    }
+    if (!orderNum) return;
+
+    const nextCollapsed = !_collapsedOrders.has(orderNum);
+    if (nextCollapsed) _collapsedOrders.add(orderNum);
+    else _collapsedOrders.delete(orderNum);
+    saveCollapsedSet();
+
+    const tbody = hdrRow?.closest?.("tbody");
+    if (tbody) {
+      tbody.classList.toggle("orders-group-tbody--collapsed", nextCollapsed);
+      const btn = tbody.querySelector?.("[data-order-toggle]");
+      if (btn) {
+        btn.setAttribute("aria-expanded", String(!nextCollapsed));
+        btn.setAttribute("aria-label", `${nextCollapsed ? "Expand" : "Collapse"} order ${orderNum}`);
+        btn.setAttribute("title", nextCollapsed ? "Expand order" : "Collapse order");
+      }
+      syncCollapseAllButton();
+    } else {
+      renderOrdersModalBody();
+    }
+  });
   el.ordersModalList?.addEventListener("change", e => {
+    const allChk = e.target.closest("[data-order-pull-all]");
+    if (allChk) {
+      const orderNum = allChk.dataset.orderPullAll || "Online";
+      const checked = Boolean(allChk.checked);
+      allChk.indeterminate = false;
+      const tbody = allChk.closest("tbody");
+      const itemChks = tbody ? [...(tbody.querySelectorAll?.("[data-order-pull-key]") || [])] : [];
+      if (itemChks.length) {
+        for (const c of itemChks) {
+          c.checked = checked;
+          const k = c.dataset.orderPullKey;
+          if (checked) _pulledKeys.add(k);
+          else _pulledKeys.delete(k);
+          c.closest("tr")?.classList.toggle("orders-row--pulled", checked);
+        }
+        savePulledSet();
+        syncOrderGroupHeader(tbody);
+        syncPulledToolbarCounts();
+      } else {
+        toggleOrderPulled(orderNum, checked);
+      }
+      return;
+    }
+
     const chk = e.target.closest("[data-order-pull-key]");
     if (!chk) return;
     const key = chk.dataset.orderPullKey;
@@ -1216,14 +1439,8 @@ export function initOrderConflictsUI() {
     else _pulledKeys.delete(key);
     savePulledSet();
     chk.closest("tr")?.classList.toggle("orders-row--pulled", chk.checked);
-    const allChks = el.ordersModalList.querySelectorAll("[data-order-pull-key]");
-    const pulledN = [...allChks].filter(c => c.checked).length;
-    if (el.ordersPulledCount) {
-      el.ordersPulledCount.textContent = allChks.length ? `${pulledN} / ${allChks.length} pulled` : "";
-    }
-    if (el.ordersResetPulledBtn) {
-      el.ordersResetPulledBtn.hidden = _pulledKeys.size === 0;
-    }
+    syncOrderGroupHeader(chk.closest("tbody"));
+    syncPulledToolbarCounts();
   });
 
   document.addEventListener("click", e => {

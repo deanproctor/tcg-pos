@@ -727,7 +727,56 @@ pre.csv-preview {
   color: var(--muted);
   letter-spacing: .03em;
   text-transform: uppercase;
+  cursor: pointer;
 }
+.orders-modal-order-hdr td:first-child { cursor: default; }
+.orders-modal-order-hdr--pulled td {
+  background: var(--green-soft);
+  color: var(--green);
+}
+[data-theme="light"] .orders-modal-order-hdr--pulled td { color: #15803d; }
+.orders-hdr-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.orders-hdr-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.orders-collapse-btn {
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+}
+.orders-collapse-btn:hover { background: rgba(148, 163, 184, 0.18); }
+.orders-collapse-chevron {
+  display: inline-block;
+  font-size: 12px;
+  transition: transform 0.14s ease;
+}
+.orders-group-tbody--collapsed .orders-collapse-chevron { transform: rotate(-90deg); }
+.orders-group-tbody--collapsed > tr:not(.orders-modal-order-hdr) { display: none; }
+.orders-hdr-progress {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.orders-hdr-progress--done { color: var(--green); }
+[data-theme="light"] .orders-hdr-progress--done { color: #15803d; }
 tbody:first-of-type .orders-modal-order-hdr td { border-top: none; }
 .orders-row--multi td { background: rgba(251, 191, 36, 0.07); }
 [data-theme="light"] .orders-row--multi td { background: rgba(251, 191, 36, 0.12); }
@@ -1711,16 +1760,53 @@ tbody:first-of-type .orders-modal-order-hdr td { border-top: none; }
 #orders-modal .workspace-body,
 #reprice-modal .workspace-body,
 #displays-modal .workspace-body,
-#prune-modal .workspace-body {
+#prune-modal .workspace-body,
+#batch-remove-modal .workspace-body {
   overflow: hidden;
 }
-#prune-content {
+#prune-content,
+#batch-remove-content {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--panel);
+}
+
+/* ── Remove Scan Batch sub-view ── */
+.batch-remove-select {
+  min-width: 240px;
+  max-width: 400px;
+  height: 31px;
+}
+#batch-remove-mode-bar button.active,
+#batch-remove-filter-bar button.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.batch-conflict-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--amber-soft);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: var(--amber);
+  white-space: nowrap;
+}
+[data-theme="light"] .batch-conflict-badge { color: #92400e; }
+.batch-alt-hint {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.batch-row--unmatched td {
+  opacity: 0.72;
 }
 
 /* ── Orders Pull-Sheet Checked Row ── */

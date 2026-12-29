@@ -46,7 +46,7 @@
         <span class="nav-label">History</span>
       </button>
 
-      <button type="button" id="nav-inventory-btn" class="nav-item" data-nav-view="inventory" title="Inventory Hub — Reprice, Displays, Prune (Alt+R / D / N)">
+      <button type="button" id="nav-inventory-btn" class="nav-item" data-nav-view="inventory" title="Inventory Hub — Reprice, Displays, Prune, Scan Batch (Alt+R / D / N / M)">
         <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
         <span class="nav-label">Inventory</span>
       </button>
@@ -443,6 +443,7 @@
           <input id="orders-search" type="search" placeholder="Filter by card, set, order #, or buyer…" style="flex:1;min-width:160px;height:30px" />
           <span id="orders-pulled-count" class="orders-pulled-count"></span>
           <button type="button" id="orders-reset-pulled-btn" class="btn-sm" hidden>Reset Pulled</button>
+          <button type="button" id="orders-collapse-all-btn" class="btn-sm" hidden title="Collapse or expand all orders">Collapse All</button>
           <button type="button" id="orders-print-btn" class="btn-sm" title="Print pull sheet">
             <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
             <span>Print</span>
@@ -663,6 +664,10 @@
             <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
             <span>Prune</span>
           </button>
+          <button type="button" id="batch-remove-btn" class="inv-tab" role="tab" aria-selected="false" aria-controls="batch-remove-modal" title="Remove Scan Batch from Inventory (Alt+M)">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="13" y2="13"/><line x1="15" y1="15" x2="19" y2="19"/><line x1="19" y1="15" x2="15" y2="19"/></svg>
+            <span>Scan Batch</span>
+          </button>
         </div>
       </div>
 
@@ -841,6 +846,55 @@
           <button type="button" id="prune-export-btn" class="btn-sm" disabled>Download CSV</button>
           <button type="button" id="prune-remove-btn" class="btn-danger-solid btn-sm" disabled>
             Remove 0 SKUs from inventory
+          </button>
+        </div>
+      </div>
+
+      <!-- Sub-view D: Remove Scan Batch -->
+      <div id="batch-remove-modal" class="inventory-subview" role="tabpanel" aria-labelledby="batch-remove-modal-title" hidden>
+        <div class="workspace-header workspace-header--sub">
+          <div class="tool-title-group">
+            <strong id="batch-remove-modal-title">Remove Scan Batch</strong>
+            <button type="button" class="tool-help-btn" data-tool-help="batch-remove" title="About Remove Scan Batch" aria-label="Help: Remove Scan Batch" aria-haspopup="dialog" aria-expanded="false" aria-controls="tool-help-popover">
+              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            </button>
+          </div>
+          <button type="button" id="close-batch-remove-btn" class="btn-sm">← Register (Esc)</button>
+        </div>
+        <div class="workspace-body">
+          <div class="prune-controls-bar">
+            <label class="prune-inline-label">
+              Batch
+              <select id="batch-remove-select" class="batch-remove-select" aria-label="Select TCGplayer scan batch">
+                <option value="">Loading batches…</option>
+              </select>
+            </label>
+            <button type="button" id="batch-remove-refresh-btn" class="btn-sm" title="Refresh scan batches from TCGplayer Scan &amp; Identify">Refresh</button>
+            <div id="batch-remove-mode-bar" class="displays-min-presets" role="group" aria-label="Removal quantity mode">
+              <button type="button" class="btn-sm active" data-batch-mode="scanned" aria-pressed="true">Deduct Scanned Qty</button>
+              <button type="button" class="btn-sm" data-batch-mode="all" aria-pressed="false">Zero Out Full Stock</button>
+            </div>
+            <div id="batch-remove-filter-bar" class="displays-min-presets" role="group" aria-label="Filter batch rows">
+              <button type="button" class="btn-sm active" data-batch-filter="matched" aria-pressed="true">In Stock (0)</button>
+              <button type="button" class="btn-sm" data-batch-filter="unmatched" aria-pressed="false">Not in Inventory (0)</button>
+              <button type="button" class="btn-sm" data-batch-filter="all" aria-pressed="false">All (0)</button>
+            </div>
+            <input id="batch-remove-search" type="search" placeholder="Filter card, set, SKU…" style="flex:1;min-width:150px;height:31px" />
+          </div>
+          <div id="batch-remove-error" class="error-box"></div>
+          <div id="batch-remove-warning" class="warning-box" hidden style="display:none"></div>
+          <p id="batch-remove-summary" style="font-size:12px;color:var(--muted);margin:0"></p>
+          <div id="batch-remove-content"></div>
+        </div>
+        <div class="workspace-footer">
+          <span id="batch-remove-status" style="flex:1;font-size:12px;color:var(--muted)"></span>
+          <label class="alerts-check-label" style="margin-right:8px" title="Permanently delete this scan batch from TCGplayer Scan &amp; Identify after inventory removal succeeds">
+            <input type="checkbox" id="batch-remove-delete-chk" />
+            <span>Delete scan batch afterward</span>
+          </label>
+          <button type="button" id="batch-remove-export-btn" class="btn-sm" disabled>Download CSV</button>
+          <button type="button" id="batch-remove-submit-btn" class="btn-danger-solid btn-sm" disabled>
+            Remove 0 copies from inventory
           </button>
         </div>
       </div>
@@ -1118,6 +1172,17 @@
                 <button id="settings-backfill-online-sheets" type="button" class="btn-sm" title="Fetch and backfill all active online orders from the last 2 years">Backfill 2 Years</button>
                 <button id="settings-cancel-online-sheets" type="button" class="btn-sm" hidden>Cancel</button>
                 <span id="settings-online-sheets-status" class="settings-status"></span>
+              </div>
+            </div>
+
+            <div class="settings-card" id="settings-shared-sync-card">
+              <div class="settings-section-label">Shared POS Settings</div>
+              <p class="settings-panel-desc" style="margin-top:0;margin-bottom:8px">
+                All POS settings (except Spreadsheet ID and Shopify Client Secret) sync automatically via the <strong>Settings</strong> tab in this Google Sheet.
+              </p>
+              <div class="settings-row settings-row--actions">
+                <button id="settings-sync-shared-btn" type="button" class="btn-sm">Sync Settings Now</button>
+                <span id="settings-shared-sync-status" class="settings-status"></span>
               </div>
             </div>
 
@@ -1661,7 +1726,7 @@
     </div>
     <div class="modal-body">
       <p class="help-tool-note">
-        Use the <strong>left navigation rail</strong> to switch between Register, Orders, Customers, History, Inventory Hub (Reprice / Displays / Prune), and Settings. Click any <strong>?</strong> icon for contextual tool help.
+        Use the <strong>left navigation rail</strong> to switch between Register, Orders, Customers, History, Inventory Hub (Reprice / Displays / Prune / Scan Batch), and Settings. Click any <strong>?</strong> icon for contextual tool help.
       </p>
       <div class="help-section">
         <div class="help-section-title">Workspace Navigation</div>
@@ -1670,7 +1735,7 @@
         <div class="help-row"><span>Online Orders workspace</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">O</kbd></span></div>
         <div class="help-row"><span>Customers workspace</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">U</kbd></span></div>
         <div class="help-row"><span>Transaction History workspace</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">H</kbd></span></div>
-        <div class="help-row"><span>Inventory Hub — Reprice / Displays / Prune</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">R</kbd> / <kbd class="help-kbd">D</kbd> / <kbd class="help-kbd">N</kbd></span></div>
+        <div class="help-row"><span>Inventory Hub — Reprice / Displays / Prune / Scan Batch</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">R</kbd> / <kbd class="help-kbd">D</kbd> / <kbd class="help-kbd">N</kbd> / <kbd class="help-kbd">M</kbd></span></div>
         <div class="help-row"><span>Settings workspace</span><span class="help-keys"><kbd class="help-kbd">Alt</kbd>+<kbd class="help-kbd">,</kbd></span></div>
         <div class="help-row"><span>Close modal or return to Register</span><span class="help-keys"><kbd class="help-kbd">Esc</kbd></span></div>
       </div>

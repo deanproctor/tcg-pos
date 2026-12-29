@@ -7,7 +7,7 @@
  * instructions and one-click recovery buttons.
  */
 import { getProductLines } from "../api/qlApi.js";
-import { getAuthToken, refreshAuthToken, testSheetConnection } from "./sheetsIntegration.js";
+import { getAuthToken, refreshAuthToken, testSheetConnection, SETTINGS_TAB } from "./sheetsIntegration.js";
 import { app, el, hooks, trapFocus, showToast } from "./posState.js";
 
 let _gateTrapCleanup   = null;
@@ -118,12 +118,20 @@ export async function checkSheetsConnection() {
       app.settingsCfg.posSheetTab,
       token
     );
-    hooks.onSheetsTabsLoaded?.(sheetId, info.visibleTabs || info.tabs || []);
-    if (!info.tabFound) {
+    const allTabs = info.tabs || [];
+    const visibleTabs = info.visibleTabs || allTabs;
+    const hasSettingsTab = allTabs.includes(SETTINGS_TAB);
+    if (hasSettingsTab && hooks.onSheetsConnected) {
+      await hooks.onSheetsConnected({ sheetId, token, tabs: allTabs, visibleTabs, allowSeed: false });
+    }
+    const targetTab = app.settingsCfg.posSheetTab || "In-Store Sales";
+    const tabFound = allTabs.includes(targetTab);
+    hooks.onSheetsTabsLoaded?.(sheetId, visibleTabs);
+    if (!tabFound) {
       app.sheetsOk = false;
       _sheetsBadgeLabel = "Tab Missing";
       if (el.gateSheetsMsg) {
-        el.gateSheetsMsg.textContent = `Tab "${app.settingsCfg.posSheetTab}" not found — check Settings.`;
+        el.gateSheetsMsg.textContent = `Tab "${targetTab}" not found — check Settings.`;
         el.gateSheetsMsg.className   = "gate-msg gate-msg--err";
       }
       updateGateUI();
@@ -131,6 +139,9 @@ export async function checkSheetsConnection() {
     }
     _sheetsBypassed = false;
     markSheetsConnected();
+    if (!hasSettingsTab && hooks.onSheetsConnected) {
+      hooks.onSheetsConnected({ sheetId, token, tabs: allTabs, visibleTabs, allowSeed: true }).catch(() => {});
+    }
     return true;
   } catch (err) {
     app.sheetsOk = false;

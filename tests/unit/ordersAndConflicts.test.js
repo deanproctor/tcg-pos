@@ -19,6 +19,11 @@ const {
   sortOrderItems,
   refreshUnshippedOrders,
   startOrdersPolling,
+  renderOrdersModalBody,
+  buildOrdersPrintHtml,
+  toggleOrderPulled,
+  toggleOrderCollapsed,
+  setAllOrdersCollapsed,
 } = await import("../../src/ui/orderConflicts.js");
 
 el.ordersRefreshBtn = env.getOrCreateEl("orders-refresh-btn");
@@ -28,6 +33,12 @@ el.ordersModalList = env.getOrCreateEl("orders-modal-list");
 el.ordersModalError = env.getOrCreateEl("orders-modal-error");
 el.ordersBtn = env.getOrCreateEl("orders-btn");
 el.ordersBadge = env.getOrCreateEl("orders-badge");
+el.ordersSortSelect = env.getOrCreateEl("orders-sort-select");
+el.ordersSearch = env.getOrCreateEl("orders-search");
+el.ordersPulledCount = env.getOrCreateEl("orders-pulled-count");
+el.ordersResetPulledBtn = env.getOrCreateEl("orders-reset-pulled-btn");
+el.ordersCollapseAllBtn = env.getOrCreateEl("orders-collapse-all-btn");
+el.ordersPrintBtn = env.getOrCreateEl("orders-print-btn");
 
 const ORDERS_CSV = "\uFEFF" + [
   "Order #,Buyer Name,Order Date,Status,Product Amt,Shipping Amt,Total Amt",
@@ -211,5 +222,118 @@ describe("orderConflicts", () => {
     env.intervals.length = 0;
     startOrdersPolling();
     assert.equal(env.intervals.length, 1);
+  });
+
+  it("supports marking an entire order as pulled and collapsing/expanding orders", () => {
+    el.ordersSortSelect.value = "order";
+    el.ordersSearch.value = "";
+    app.unshippedOrders = {
+      source: "live",
+      orderCount: 2,
+      totalUnits: 4,
+      orders: [
+        { orderNumber: "ORD-A", buyerName: "Alice", orderDate: "2026-04-01", status: "Ready to Ship" },
+        { orderNumber: "ORD-B", buyerName: "Bob", orderDate: "2026-04-02", status: "Ready to Ship" },
+      ],
+      items: [
+        { orderNumber: "ORD-A", buyerName: "Alice", skuId: 11, productId: 101, cardName: "Bolt", qty: 2, condition: "Near Mint", foilType: "Normal" },
+        { orderNumber: "ORD-A", buyerName: "Alice", skuId: 12, productId: 102, cardName: "Shock", qty: 1, condition: "Near Mint", foilType: "Normal" },
+        { orderNumber: "ORD-B", buyerName: "Bob", skuId: 21, productId: 201, cardName: "Island", qty: 1, condition: "Near Mint", foilType: "Normal" },
+      ],
+      bySku: new Map(),
+      byName: new Map(),
+      syncedAt: Date.now(),
+      error: "",
+    };
+
+    renderOrdersModalBody();
+    assert.equal(el.ordersCollapseAllBtn.hidden, false);
+    assert.equal(el.ordersCollapseAllBtn.textContent, "Collapse All");
+    assert.ok(el.ordersModalList.innerHTML.includes('data-order-pull-all="ORD-A"'));
+    assert.ok(el.ordersModalList.innerHTML.includes('data-order-toggle="ORD-A"'));
+    assert.equal(el.ordersPulledCount.textContent, "0 / 3 pulled");
+
+    // Mark entire ORD-A pulled
+    assert.equal(toggleOrderPulled("ORD-A", true), 2);
+    assert.equal(el.ordersPulledCount.textContent, "2 / 3 pulled");
+    assert.equal(el.ordersResetPulledBtn.hidden, false);
+    assert.ok(el.ordersModalList.innerHTML.includes("orders-modal-order-hdr--pulled"));
+    assert.ok(el.ordersModalList.innerHTML.includes("✓ Pulled · 3 cards"));
+    assert.equal(JSON.parse(sessionStorage.getItem("posPulledOrderItems")).length, 2);
+
+    // Collapse ORD-A — state persists in sessionStorage and renders collapsed class
+    assert.equal(toggleOrderCollapsed("ORD-A"), true);
+    assert.ok(el.ordersModalList.innerHTML.includes("orders-group-tbody--collapsed"));
+    assert.ok(el.ordersModalList.innerHTML.includes('aria-expanded="false"'));
+    assert.deepEqual(JSON.parse(sessionStorage.getItem("posCollapsedOrders")), ["ORD-A"]);
+
+    // Unmark ORD-A while still collapsed
+    toggleOrderPulled("ORD-A", false);
+    assert.equal(el.ordersPulledCount.textContent, "0 / 3 pulled");
+    assert.ok(el.ordersModalList.innerHTML.includes("0/2 pulled · 3 cards"));
+
+    // Collapse All / Expand All updates button text and group classes
+    setAllOrdersCollapsed(true);
+    assert.equal(el.ordersCollapseAllBtn.textContent, "Expand All");
+    setAllOrdersCollapsed(false);
+    assert.equal(el.ordersCollapseAllBtn.textContent, "Collapse All");
+    assert.ok(!el.ordersModalList.innerHTML.includes("orders-group-tbody--collapsed"));
+
+    // Flat sort mode hides Collapse All and omits group headers
+    el.ordersSortSelect.value = "color";
+    renderOrdersModalBody();
+    assert.equal(el.ordersCollapseAllBtn.hidden, true);
+    assert.ok(!el.ordersModalList.innerHTML.includes("data-order-pull-all="));
+  });
+
+  it("omits pulled cards and fully-pulled orders from buildOrdersPrintHtml", () => {
+    el.ordersSortSelect.value = "order";
+    el.ordersSearch.value = "";
+    app.unshippedOrders = {
+      source: "live",
+      orderCount: 2,
+      totalUnits: 4,
+      orders: [
+        { orderNumber: "ORD-A", buyerName: "Alice", orderDate: "2026-04-01", status: "Ready to Ship" },
+        { orderNumber: "ORD-B", buyerName: "Bob", orderDate: "2026-04-02", status: "Ready to Ship" },
+      ],
+      items: [
+        { orderNumber: "ORD-A", buyerName: "Alice", skuId: 11, productId: 101, cardName: "Bolt", qty: 2, condition: "Near Mint", foilType: "Normal" },
+        { orderNumber: "ORD-A", buyerName: "Alice", skuId: 12, productId: 102, cardName: "Shock", qty: 1, condition: "Near Mint", foilType: "Normal" },
+        { orderNumber: "ORD-B", buyerName: "Bob", skuId: 21, productId: 201, cardName: "Island", qty: 1, condition: "Near Mint", foilType: "Normal" },
+      ],
+      bySku: new Map(),
+      byName: new Map(),
+      syncedAt: Date.now(),
+      error: "",
+    };
+
+    // Pull entire ORD-A — print sheet should only include ORD-B
+    toggleOrderPulled("ORD-A", true);
+    assert.equal(el.ordersPrintBtn.disabled, false);
+    const groupedHtml = buildOrdersPrintHtml();
+    assert.ok(!groupedHtml.includes("ORD-A"));
+    assert.ok(!groupedHtml.includes("Bolt"));
+    assert.ok(!groupedHtml.includes("Shock"));
+    assert.ok(groupedHtml.includes("ORD-B"));
+    assert.ok(groupedHtml.includes("Island"));
+    assert.ok(groupedHtml.includes("1 order · 1 card remaining"));
+    assert.ok(groupedHtml.includes("2 pulled items omitted"));
+
+    // Flat mode also omits pulled items
+    el.ordersSortSelect.value = "color";
+    const flatHtml = buildOrdersPrintHtml();
+    assert.ok(!flatHtml.includes("ORD-A"));
+    assert.ok(!flatHtml.includes("Bolt"));
+    assert.ok(flatHtml.includes("Island"));
+
+    // Pull remaining order — disables Print and shows all-pulled message
+    toggleOrderPulled("ORD-B", true);
+    assert.equal(el.ordersPrintBtn.disabled, true);
+    assert.ok(buildOrdersPrintHtml().includes("All matching unshipped order items have been marked as pulled."));
+
+    // Unpulling re-enables Print
+    toggleOrderPulled("ORD-B", false);
+    assert.equal(el.ordersPrintBtn.disabled, false);
   });
 });

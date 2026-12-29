@@ -55,6 +55,7 @@ let _creditHeaderEnsured      = false;
 let _customersHeaderEnsured   = false;
 let _buysHeaderEnsured        = false;
 let _orderNotesHeaderEnsured  = false;
+let _settingsTabEnsuredSheetId = "";
 const _numericSheetIdCache = new Map();
 let _flushPromise = null;
 
@@ -118,6 +119,7 @@ export function setSheetConfig(id, tab, { onlineTab, summaryTab, creditTab, cust
   }
   _headerEnsured = false;
   _orderNotesHeaderEnsured = false;
+  _settingsTabEnsuredSheetId = "";
 }
 
 /** Return the current Sheets config (id, tabs, and factory defaults). */
@@ -1462,4 +1464,299 @@ export async function deleteOrderNote(rowIndex, token) {
   );
   if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
   if (!resp.ok) throw new Error(`Sheets batchUpdate HTTP ${resp.status} deleting Order Notes row ${rowIndex}`);
+}
+
+/* ── Shared Settings tab ───────────────────────────────────────────── */
+// Stores shared POS settings in a fixed "Settings" tab so every POS
+// instance pointed at the same Google Sheet shares configuration.
+// Columns: Key | Value | Updated At
+
+export const SETTINGS_TAB = "Settings";
+const SETTINGS_COLS       = ["Key", "Value", "Updated At"];
+
+const BG_SYNC_SETTING_DEFAULTS = Object.freeze({
+  posSheetTab:                SHEET_TAB_DEFAULT,
+  posSheetOnlineTab:          SHEET_ONLINE_TAB_DEFAULT,
+  posSheetSummaryTab:         SHEET_SUMMARY_TAB_DEFAULT,
+  posSheetCreditTab:          CREDIT_TAB_DEFAULT,
+  posSheetCustomersTab:       CUSTOMERS_TAB_DEFAULT,
+  posSheetBuysTab:            BUYS_TAB_DEFAULT,
+  posSellerKey:               "",
+  posRepriceShipping:         0.82,
+  posRepriceTrackedShipping:  10.00,
+  posRepriceTrackedThreshold: 50,
+  posShopifyEnabled:          false,
+  posShopifyShop:             "",
+  posShopifyClientId:         "",
+  posShopifyLocationId:       "",
+});
+
+function isPlainObject(val) {
+  return Boolean(val) && typeof val === "object" && !Array.isArray(val);
+}
+
+/** Serialize a POS setting value for a RAW Google Sheets cell. */
+export function serializeSettingValue(value) {
+  if (value !== null && typeof value === "object") return JSON.stringify(value);
+  if (typeof value === "boolean" || typeof value === "number") return value;
+  return value == null ? "" : String(value);
+}
+
+/**
+ * Coerce a cell value read from the "Settings" tab against its default type.
+ * Supports both POS-written RAW values and manual edits in Google Sheets.
+ */
+export function coerceSettingValue(raw, defaultValue) {
+  if (typeof defaultValue === "boolean") {
+    if (typeof raw === "boolean") return { ok: true, value: raw };
+    const s = String(raw ?? "").trim().toLowerCase();
+    if (s === "true" || s === "1" || s === "yes") return { ok: true, value: true };
+    if (s === "false" || s === "0" || s === "no") return { ok: true, value: false };
+    return { ok: false };
+  }
+  if (typeof defaultValue === "number") {
+    if (typeof raw === "number") {
+      return Number.isFinite(raw) ? { ok: true, value: raw } : { ok: false };
+    }
+    const s = String(raw ?? "").trim();
+    if (!s) return { ok: false };
+    const n = Number(s);
+    return Number.isFinite(n) ? { ok: true, value: n } : { ok: false };
+  }
+  if (isPlainObject(defaultValue)) {
+    let parsed = raw;
+    if (typeof raw === "string") {
+      const s = raw.trim();
+      if (!s) return { ok: false };
+      try { parsed = JSON.parse(s); }
+      catch { return { ok: false }; }
+    }
+    if (!isPlainObject(parsed)) return { ok: false };
+    const isNestedMap = Object.values(defaultValue).some(v => isPlainObject(v));
+    if (isNestedMap) {
+      const merged = {};
+      for (const [plKey, subDef] of Object.entries(defaultValue)) {
+        merged[plKey] = isPlainObject(subDef) ? { ...subDef } : subDef;
+      }
+      for (const [plKey, subObj] of Object.entries(parsed)) {
+        if (!isPlainObject(subObj)) continue;
+        if (!isPlainObject(merged[plKey])) merged[plKey] = {};
+        for (const [printing, mult] of Object.entries(subObj)) {
+          const n = Number(mult);
+          if (Number.isFinite(n) && n > 0) merged[plKey][printing] = n;
+        }
+      }
+      return { ok: true, value: merged };
+    }
+    const merged = { ...defaultValue };
+    for (const [k, v] of Object.entries(parsed)) {
+      merged[k] = v == null ? "" : String(v);
+    }
+    return { ok: true, value: merged };
+  }
+  return { ok: true, value: raw == null ? "" : String(raw) };
+}
+
+/**
+ * Parse raw rows from the "Settings" tab into coerced shared settings.
+ * Keys outside `allowedKeys` are preserved in `unknownRows` for forward
+ * compatibility (unless they look empty).
+ */
+export function sheetRowsToSettings(rows, defaults = {}, allowedKeys = null) {
+  const inputRows = Array.isArray(rows) ? rows : [];
+  const dataRows = inputRows.length && String(inputRows[0]?.[0] ?? "").trim() === "Key"
+    ? inputRows.slice(1)
+    : inputRows;
+
+  const allowedSet = allowedKeys ? new Set(allowedKeys) : new Set(Object.keys(defaults));
+  const settings = {};
+  const updatedAtByKey = {};
+  const unknownRows = [];
+
+  for (const row of dataRows) {
+    const key = String(row?.[0] ?? "").trim();
+    if (!key) continue;
+    const rawVal = row?.[1];
+    const updatedAt = String(row?.[2] ?? "").trim();
+    if (!allowedSet.has(key)) {
+      unknownRows.push([key, rawVal ?? "", updatedAt]);
+      continue;
+    }
+    if (updatedAt) updatedAtByKey[key] = updatedAt;
+    if (!Object.prototype.hasOwnProperty.call(defaults, key)) continue;
+    const coerced = coerceSettingValue(rawVal, defaults[key]);
+    if (coerced.ok) settings[key] = coerced.value;
+  }
+
+  return { settings, updatedAtByKey, unknownRows };
+}
+
+/**
+ * Build the complete 2D array (including header row) for the "Settings" tab.
+ */
+export function settingsToSheetRows(
+  settingsMap,
+  {
+    sharedKeys = [],
+    existingUpdatedAt = {},
+    changedKeys = new Set(),
+    unknownRows = [],
+    nowIso = new Date().toISOString(),
+  } = {}
+) {
+  const keys = [...sharedKeys].sort();
+  const rows = [SETTINGS_COLS];
+  for (const key of keys) {
+    const ts = changedKeys.has(key) || !existingUpdatedAt[key]
+      ? nowIso
+      : existingUpdatedAt[key];
+    rows.push([key, serializeSettingValue(settingsMap?.[key]), ts]);
+  }
+  for (const uRow of unknownRows) {
+    if (!Array.isArray(uRow) || !String(uRow[0] ?? "").trim()) continue;
+    rows.push([String(uRow[0]).trim(), uRow[1] ?? "", String(uRow[2] ?? "").trim()]);
+  }
+  return rows;
+}
+
+async function writeSettingsRange(range, values, token) {
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
+    + `${encodeURIComponent(range)}?valueInputOption=RAW`;
+  const resp = await fetchWithRetry(
+    url,
+    {
+      method:  "PUT",
+      headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+      body:    JSON.stringify({ values }),
+    },
+    { timeoutMs: 15_000, maxRetries: 1 }
+  );
+  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  if (!resp.ok) throw new Error(`Sheets API HTTP ${resp.status} writing "${SETTINGS_TAB}" tab`);
+}
+
+/** Ensure the "Settings" tab exists and has the expected header row. */
+export async function ensureSettingsTab(token) {
+  if (_settingsTabEnsuredSheetId === _sheetId) return;
+
+  const headerRange = `${quoteSheetTab(SETTINGS_TAB)}!A1:C1`;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
+    + encodeURIComponent(headerRange);
+  const resp = await fetchWithRetry(
+    url,
+    { headers: { "Authorization": `Bearer ${token}` }, cache: "no-store" },
+    { timeoutMs: 12_000, maxRetries: 1 }
+  );
+  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  if (resp.status === 400) {
+    await addSheetTab(SETTINGS_TAB, token);
+    await writeSettingsRange(headerRange, [SETTINGS_COLS], token);
+    _settingsTabEnsuredSheetId = _sheetId;
+    return;
+  }
+  if (!resp.ok) throw new Error(`Sheets API HTTP ${resp.status} checking "${SETTINGS_TAB}" tab`);
+  const existing = (await resp.json()).values?.[0] || [];
+  if (String(existing[0] ?? "").trim() !== "Key") {
+    await writeSettingsRange(headerRange, [SETTINGS_COLS], token);
+  }
+  _settingsTabEnsuredSheetId = _sheetId;
+}
+
+/** Read shared settings from the "Settings" tab without creating it. */
+export async function readSharedSettings(token, { defaults = {}, sharedKeys = null } = {}) {
+  const range = `${quoteSheetTab(SETTINGS_TAB)}!A1:C`;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(_sheetId)}/values/`
+    + `${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`;
+  const resp = await fetchWithRetry(
+    url,
+    { headers: { "Authorization": `Bearer ${token}` }, cache: "no-store" },
+    { timeoutMs: 15_000, maxRetries: 1 }
+  );
+  if (resp.status === 401) throw Object.assign(new Error("Unauthorized"), { status: 401 });
+  if (resp.status === 400) {
+    return { exists: false, settings: {}, updatedAtByKey: {}, unknownRows: [], count: 0 };
+  }
+  if (!resp.ok) throw new Error(`Sheets API HTTP ${resp.status} reading "${SETTINGS_TAB}" tab`);
+  const rows = (await resp.json()).values || [];
+  const parsed = sheetRowsToSettings(rows, defaults, sharedKeys);
+  return {
+    exists: true,
+    ...parsed,
+    count: Object.keys(parsed.settings).length,
+  };
+}
+
+/**
+ * Conflict-safe write of shared settings into the "Settings" tab.
+ * Reads existing remote rows first, applies `patch` on top of remote values,
+ * backfills any missing keys from `fullCfg`, preserves unknown future keys,
+ * and writes the full sorted table in a single RAW update.
+ */
+export async function writeSharedSettings(
+  patch = {},
+  fullCfg = {},
+  token,
+  { defaults = {}, sharedKeys = null, seedAll = false } = {}
+) {
+  const keys = Array.isArray(sharedKeys) && sharedKeys.length
+    ? [...sharedKeys].sort()
+    : Object.keys(defaults).sort();
+
+  await ensureSettingsTab(token);
+  const existing = await readSharedSettings(token, { defaults, sharedKeys: keys });
+  const mergedSettings = {};
+  const changedKeys = new Set();
+
+  for (const key of keys) {
+    if (seedAll) {
+      mergedSettings[key] = fullCfg?.[key] !== undefined ? fullCfg[key] : defaults[key];
+      changedKeys.add(key);
+    } else if (patch && Object.prototype.hasOwnProperty.call(patch, key)) {
+      mergedSettings[key] = patch[key];
+      changedKeys.add(key);
+    } else if (Object.prototype.hasOwnProperty.call(existing.settings, key)) {
+      mergedSettings[key] = existing.settings[key];
+    } else {
+      mergedSettings[key] = fullCfg?.[key] !== undefined ? fullCfg[key] : defaults[key];
+      changedKeys.add(key);
+    }
+  }
+
+  const rows = settingsToSheetRows(mergedSettings, {
+    sharedKeys: keys,
+    existingUpdatedAt: existing.updatedAtByKey,
+    changedKeys,
+    unknownRows: existing.unknownRows,
+  });
+  await writeSettingsRange(`${quoteSheetTab(SETTINGS_TAB)}!A1:C${rows.length}`, rows, token);
+  return { ok: true, mergedSettings, rowsWritten: rows.length - 1 };
+}
+
+/**
+ * Lightweight sync helper for background tasks (no DOM dependency):
+ * pulls tab mappings and background-sync settings from the "Settings" tab
+ * into chrome.storage.local and refreshes runtime sheet config.
+ */
+export async function syncSheetTabConfigFromSettingsTab(token) {
+  const allowedKeys = Object.keys(BG_SYNC_SETTING_DEFAULTS);
+  const res = await readSharedSettings(token, {
+    defaults: BG_SYNC_SETTING_DEFAULTS,
+    sharedKeys: allowedKeys,
+  });
+  if (!res.exists || !res.count) return { ok: true, updated: false, count: 0 };
+
+  let updated = false;
+  if (typeof chrome !== "undefined" && chrome?.storage?.local) {
+    const current = await chrome.storage.local.get(allowedKeys);
+    const patch = {};
+    for (const [k, v] of Object.entries(res.settings)) {
+      if (current?.[k] !== v) patch[k] = v;
+    }
+    if (Object.keys(patch).length > 0) {
+      await chrome.storage.local.set(patch);
+      updated = true;
+    }
+  }
+  await loadSavedSheetConfig();
+  return { ok: true, updated, count: res.count };
 }

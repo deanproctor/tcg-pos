@@ -97,7 +97,8 @@
       "src/api/displaysEngine.js",
       "src/api/shopifyApi.js",
       "src/api/edhrecApi.js",
-      "src/ui/pruneModal.js"
+      "src/ui/pruneModal.js",
+      "src/ui/batchRemoveModal.js"
     ],
     "matches": ["chrome-extension://*/*"]
   }]

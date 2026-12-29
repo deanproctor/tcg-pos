@@ -282,6 +282,125 @@ export async function deleteScanBatch(batchId) {
   return qlFetch(`/batch/${batchId}`, { method: "DELETE" });
 }
 
+export async function getScanBatchSummaries({
+  pageIndex = 0, pageSize = 50, search = "",
+  sortBy = "CreatedAt", isAscending = false, filters = [], signal = null,
+} = {}) {
+  const payload = { pageIndex, pageSize, sortBy, isAscending, filters };
+  const q = String(search || "").trim();
+  if (q) payload.search = q;
+
+  const resp = await qlFetch("/search/batch/summaries", {
+    method: "POST",
+    signal,
+    body: JSON.stringify(payload),
+  });
+
+  const raw = resp?.batchSummaries ?? resp?.batchDetails ?? [];
+  const batches = (Array.isArray(raw) ? raw : []).map(b => ({
+    id:                       Number(b.id),
+    externalId:               b.externalId || "",
+    name:                     String(b.name || `Batch #${b.id}`),
+    notes:                    b.notes || "",
+    createdBy:                b.createdBy || "",
+    createdAt:                b.createdAt || b.createdOnUtc || "",
+    productLineAbbreviation:  b.productLineAbbreviation || b.productLine || "",
+    productLineAbbreviations: Array.isArray(b.productLineAbbreviations) ? b.productLineAbbreviations : [],
+    totalItemCount:           Number(b.totalItemCount ?? b.totalItemsCount ?? 0) || 0,
+    totalPrice:               Number(b.totalPrice ?? 0) || 0,
+    averageItemPrice:         Number(b.averageItemPrice ?? 0) || 0,
+    unidentifiedItemsCount:   Number(b.unidentifiedItemsCount ?? 0) || 0,
+  }));
+
+  const paging = resp?.paging ?? {
+    pageIndex,
+    pageSize,
+    hasNextPage: false,
+    totalRecords: batches.length,
+  };
+  const totalRecords = Number(paging?.totalRecords ?? batches.length) || 0;
+  return { batches, paging, totalRecords };
+}
+
+export async function getAllScanBatches({
+  maxPages = 20, pageSize = 100, search = "", signal = null,
+} = {}) {
+  const seen = new Set();
+  const batches = [];
+  let totalRecords = 0;
+
+  for (let pageIndex = 0; pageIndex < maxPages; pageIndex++) {
+    // eslint-disable-next-line no-await-in-loop
+    const res = await getScanBatchSummaries({ pageIndex, pageSize, search, signal });
+    if (res.totalRecords > 0) totalRecords = res.totalRecords;
+    if (!res.batches.length) break;
+
+    for (const b of res.batches) {
+      if (seen.has(b.id)) continue;
+      seen.add(b.id);
+      batches.push(b);
+    }
+
+    if (!res.paging?.hasNextPage) break;
+    if (res.totalRecords > 0 && batches.length >= res.totalRecords) break;
+  }
+
+  return { batches, totalRecords: totalRecords || batches.length };
+}
+
+export async function getAllMatchedBatchItems(batchId, {
+  pageSize = 100, maxPages = 200, signal = null, onProgress = null,
+} = {}) {
+  const seenIds = new Set();
+  const items = [];
+  let totalResults = 0;
+
+  for (let page = 1; page <= maxPages; page++) {
+    // eslint-disable-next-line no-await-in-loop
+    const resp = await qlFetch(`/search/batch/${batchId}/matched-items`, {
+      method: "POST",
+      signal,
+      body: JSON.stringify({
+        page,
+        pageSize,
+        q: "",
+        filters: [],
+        sortColumn: "sequenceId",
+        sortDirection: "asc",
+      }),
+    });
+
+    const rawTotal = Number(resp?.totalResults ?? resp?.meta?.totalCount ?? 0);
+    if (Number.isFinite(rawTotal) && rawTotal > 0) totalResults = rawTotal;
+
+    const results = Array.isArray(resp?.results) ? resp.results : [];
+    if (!results.length) break;
+
+    let addedOnPage = 0;
+    for (const item of results) {
+      const id = item?.batchItemId;
+      if (id != null) {
+        if (seenIds.has(id)) continue;
+        seenIds.add(id);
+      }
+      const activeSku = (Array.isArray(item?.skus) && item?.productCatalogId != null)
+        ? (item.skus.find(s => s.productCatalogId === item.productCatalogId) || null)
+        : null;
+      items.push({ ...item, activeSku });
+      addedOnPage++;
+    }
+
+    onProgress?.({ loaded: items.length, total: totalResults });
+
+    if (addedOnPage === 0) break;
+    if (totalResults > 0 && items.length >= totalResults) break;
+    if (resp?.meta && resp.meta.next == null && results.length < pageSize) break;
+    if (totalResults === 0 && results.length < pageSize) break;
+  }
+
+  return { items, totalResults: totalResults || items.length };
+}
+
 
 /* ═══════════════════════════════════════════════════════════════════
    PER-SKU MARKET PRICING & PRODUCT DETAILS

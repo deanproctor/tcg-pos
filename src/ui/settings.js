@@ -5,10 +5,12 @@
 import {
   setSheetConfig, testSheetConnection, fetchVisibleSheetTabs, getAuthToken,
   getSheetConfig, sheetsReadTab, getPendingSaleQueue, flushPendingSaleQueue,
+  SETTINGS_TAB, readSharedSettings, writeSharedSettings,
 } from "./sheetsIntegration.js";
 import { syncOnlineSalesAndSummary } from "./sheetsAnalytics.js";
 import {
   app, state, el, hooks, PRODUCT_LINE_CONFIGS, SETTINGS_DEFAULTS,
+  LOCAL_ONLY_SETTINGS_KEYS, SHARED_SETTINGS_KEYS,
   foilTypesByPl, getFoilTypesForProductLine, esc, showToast,
 } from "./posState.js";
 import { renderCart, updateTotals } from "./cart.js";
@@ -26,7 +28,293 @@ import {
 
 let _settingsUIInited    = false;
 let _rebuildMultsUiFn    = null;
+let _syncUiInputsFn      = null;
 let _savedPillTimer      = null;
+
+const _LOCAL_ONLY_SET    = new Set(LOCAL_ONLY_SETTINGS_KEYS);
+const _SHARED_KEY_SET    = new Set(SHARED_SETTINGS_KEYS);
+const REMOTE_PUSH_DEBOUNCE_MS = 700;
+
+let _syncedSheetId       = "";
+let _lastSharedSyncAt    = 0;
+let _remotePushTimer     = null;
+let _pendingRemotePatch  = {};
+let _remoteSyncInFlight  = null;
+
+function setSharedSyncStatus(msg, variant = "") {
+  if (!el.settingsSharedSyncStatus) return;
+  el.settingsSharedSyncStatus.textContent = msg;
+  el.settingsSharedSyncStatus.className =
+    "settings-status" + (variant ? ` settings-status--${variant}` : "");
+}
+
+function cloneSettingValue(val) {
+  if (!val || typeof val !== "object" || Array.isArray(val)) return val;
+  const out = {};
+  for (const [k, v] of Object.entries(val)) {
+    out[k] = (v && typeof v === "object" && !Array.isArray(v)) ? { ...v } : v;
+  }
+  return out;
+}
+
+function applySharedSettingsToRuntime(remoteSettings, { persistLocal = true } = {}) {
+  if (!remoteSettings || typeof remoteSettings !== "object") return false;
+  const localPatch = {};
+  let foilMultsChanged = false;
+  let sheetTabsChanged = false;
+  let shopifyChanged = false;
+  let appliedAny = false;
+
+  for (const key of SHARED_SETTINGS_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(remoteSettings, key)) continue;
+    let nextVal = remoteSettings[key];
+    if (key === "posFoilMults") {
+      const merged = {};
+      for (const [plKey, subDef] of Object.entries(SETTINGS_DEFAULTS.posFoilMults)) {
+        merged[plKey] = { ...subDef };
+      }
+      for (const [plKey, subObj] of Object.entries(nextVal || {})) {
+        if (!subObj || typeof subObj !== "object") continue;
+        merged[plKey] = { ...(merged[plKey] || {}), ...subObj };
+      }
+      nextVal = merged;
+      if (JSON.stringify(app.settingsCfg.posFoilMults) !== JSON.stringify(nextVal)) {
+        foilMultsChanged = true;
+      }
+    } else if (key === "posDefaultFoil") {
+      nextVal = { ...SETTINGS_DEFAULTS.posDefaultFoil, ...(nextVal || {}) };
+    }
+    if (key === "posSheetTab" || key === "posSheetOnlineTab" || key === "posSheetSummaryTab" ||
+        key === "posSheetCreditTab" || key === "posSheetCustomersTab" || key === "posSheetBuysTab") {
+      if (app.settingsCfg[key] !== nextVal) sheetTabsChanged = true;
+    }
+    if (key === "posShopifyShop" || key === "posShopifyClientId" || key === "posShopifyLocationId") {
+      if (app.settingsCfg[key] !== nextVal) shopifyChanged = true;
+    }
+    app.settingsCfg[key] = nextVal;
+    localPatch[key] = cloneSettingValue(nextVal);
+    appliedAny = true;
+  }
+
+  if (!appliedAny) return false;
+
+  if (persistLocal) {
+    try { chrome.storage.local.set(localPatch).catch(() => {}); } catch { /* storage unavailable */ }
+  }
+
+  if (foilMultsChanged) {
+    applyFoilMults(app.settingsCfg.posFoilMults);
+    if (app.activeConfig?.printingConfig) {
+      for (const [printing, pcfg] of Object.entries(app.activeConfig.printingConfig)) {
+        if (app.foilTypes[printing]) app.foilTypes[printing].mult = pcfg.mult;
+      }
+    }
+    app.priceCache.clear();
+  }
+
+  if (sheetTabsChanged) {
+    setSheetConfig(app.settingsCfg.posSheetId, app.settingsCfg.posSheetTab, {
+      onlineTab:    app.settingsCfg.posSheetOnlineTab,
+      summaryTab:   app.settingsCfg.posSheetSummaryTab,
+      creditTab:    app.settingsCfg.posSheetCreditTab,
+      customersTab: app.settingsCfg.posSheetCustomersTab,
+      buysTab:      app.settingsCfg.posSheetBuysTab,
+    });
+  }
+
+  if (shopifyChanged) {
+    setShopifyRuntimeConfig({
+      shop:         app.settingsCfg.posShopifyShop         || "",
+      clientId:     app.settingsCfg.posShopifyClientId     || "",
+      clientSecret: app.settingsCfg.posShopifyClientSecret || "",
+      locationId:   app.settingsCfg.posShopifyLocationId   || "",
+    });
+  }
+
+  if (el.manualCond && app.settingsCfg.posDefaultCond !== undefined) {
+    const condVal = app.settingsCfg.posDefaultCond ?? "";
+    if ([...el.manualCond.options].some(o => o.value === condVal)) {
+      el.manualCond.value = condVal;
+    }
+  }
+  if (el.manualFoil && app.activeConfig?.showFoilSelect !== false) {
+    const foilVal = (app.settingsCfg.posDefaultFoil || {})[String(app.productLineId)] ?? "";
+    if ([...el.manualFoil.options].some(o => o.value === foilVal)) {
+      el.manualFoil.value = foilVal;
+    }
+  }
+
+  if (_settingsUIInited) _syncUiInputsFn?.();
+  updateTotals();
+  if (foilMultsChanged) renderCart();
+  hooks.renderBuyList?.();
+  hooks.updateBuyTotals?.();
+  hooks.invalidateRepricePreview?.();
+  return true;
+}
+
+async function flushPendingSettingsPush({ interactive = false } = {}) {
+  if (_remotePushTimer) {
+    clearTimeout(_remotePushTimer);
+    _remotePushTimer = null;
+  }
+  if (window.__POS_TEST_MODE) return { ok: false, skipped: true };
+  const sheetId = String(app.settingsCfg.posSheetId || "").trim();
+  const keys = Object.keys(_pendingRemotePatch);
+  if (!sheetId || !keys.length) return { ok: true, skipped: true };
+  if (_syncedSheetId !== sheetId) return { ok: false, notSynced: true };
+
+  const patch = { ..._pendingRemotePatch };
+  _pendingRemotePatch = {};
+
+  let token;
+  try {
+    token = await getAuthToken(interactive);
+  } catch {
+    _pendingRemotePatch = { ...patch, ..._pendingRemotePatch };
+    setSharedSyncStatus("Saved locally (Sheets offline)", "warn");
+    return { ok: false, noAuth: true };
+  }
+
+  try {
+    setSheetConfig(sheetId, app.settingsCfg.posSheetTab, {
+      onlineTab:    app.settingsCfg.posSheetOnlineTab,
+      summaryTab:   app.settingsCfg.posSheetSummaryTab,
+      creditTab:    app.settingsCfg.posSheetCreditTab,
+      customersTab: app.settingsCfg.posSheetCustomersTab,
+      buysTab:      app.settingsCfg.posSheetBuysTab,
+    });
+    const res = await writeSharedSettings(patch, app.settingsCfg, token, {
+      defaults: SETTINGS_DEFAULTS,
+      sharedKeys: SHARED_SETTINGS_KEYS,
+    });
+    // Preserve any newer edits made while the write was in flight.
+    const nextMerged = { ...res.mergedSettings };
+    for (const k of Object.keys(_pendingRemotePatch)) delete nextMerged[k];
+    applySharedSettingsToRuntime(nextMerged, { persistLocal: true });
+    _lastSharedSyncAt = Date.now();
+    setSharedSyncStatus(`✓ Synced to "${SETTINGS_TAB}" tab`, "ok");
+    return { ok: true, rowsWritten: res.rowsWritten };
+  } catch (err) {
+    _pendingRemotePatch = { ...patch, ..._pendingRemotePatch };
+    setSharedSyncStatus(`Sync failed (saved locally): ${err.message}`, "err");
+    return { ok: false, error: err.message };
+  }
+}
+
+function scheduleRemoteSettingsPush(partial) {
+  if (window.__POS_TEST_MODE || !app.sheetsOk) return;
+  const sheetId = String(app.settingsCfg.posSheetId || "").trim();
+  if (!sheetId || _syncedSheetId !== sheetId) return;
+
+  let hasShared = false;
+  for (const [k, v] of Object.entries(partial || {})) {
+    if (_LOCAL_ONLY_SET.has(k) || !_SHARED_KEY_SET.has(k)) continue;
+    _pendingRemotePatch[k] = cloneSettingValue(v);
+    hasShared = true;
+  }
+  if (!hasShared) return;
+
+  if (_remotePushTimer) clearTimeout(_remotePushTimer);
+  setSharedSyncStatus("Syncing changes…");
+  _remotePushTimer = setTimeout(() => {
+    _remotePushTimer = null;
+    flushPendingSettingsPush().catch(() => {});
+  }, REMOTE_PUSH_DEBOUNCE_MS);
+}
+
+/**
+ * Pull shared POS settings from the Google Sheet's "Settings" tab.
+ * Seeds the tab with current local settings when empty and `seedIfEmpty` is true.
+ */
+export async function syncSharedSettingsFromSheets({
+  interactive = false,
+  seedIfEmpty = true,
+  token = null,
+  tabs = null,
+  showStatus = false,
+} = {}) {
+  if (window.__POS_TEST_MODE) return { ok: true, skipped: true };
+  const sheetId = String(app.settingsCfg.posSheetId || "").trim();
+  if (!sheetId) return { ok: false, noSheetId: true };
+
+  if (!interactive && _remoteSyncInFlight) return _remoteSyncInFlight;
+
+  const run = (async () => {
+    let authToken = token;
+    if (!authToken) {
+      try { authToken = await getAuthToken(interactive); }
+      catch {
+        if (showStatus) setSharedSyncStatus("Sheets not authorized — using local cache", "warn");
+        return { ok: false, noAuth: true };
+      }
+    }
+
+    setSheetConfig(sheetId, app.settingsCfg.posSheetTab, {
+      onlineTab:    app.settingsCfg.posSheetOnlineTab,
+      summaryTab:   app.settingsCfg.posSheetSummaryTab,
+      creditTab:    app.settingsCfg.posSheetCreditTab,
+      customersTab: app.settingsCfg.posSheetCustomersTab,
+      buysTab:      app.settingsCfg.posSheetBuysTab,
+    });
+
+    if (Array.isArray(tabs) && !tabs.includes(SETTINGS_TAB)) {
+      if (!seedIfEmpty) return { ok: true, exists: false, seeded: false, loaded: 0 };
+      const res = await writeSharedSettings({}, app.settingsCfg, authToken, {
+        defaults: SETTINGS_DEFAULTS,
+        sharedKeys: SHARED_SETTINGS_KEYS,
+        seedAll: true,
+      });
+      _syncedSheetId = sheetId;
+      _lastSharedSyncAt = Date.now();
+      if (showStatus) setSharedSyncStatus(`✓ Created "${SETTINGS_TAB}" tab with current settings`, "ok");
+      return { ok: true, exists: true, seeded: true, loaded: 0, rowsWritten: res.rowsWritten };
+    }
+
+    const res = await readSharedSettings(authToken, {
+      defaults: SETTINGS_DEFAULTS,
+      sharedKeys: SHARED_SETTINGS_KEYS,
+    });
+
+    if (res.count === 0) {
+      if (!seedIfEmpty) return { ok: true, exists: res.exists, seeded: false, loaded: 0 };
+      const writeRes = await writeSharedSettings({}, app.settingsCfg, authToken, {
+        defaults: SETTINGS_DEFAULTS,
+        sharedKeys: SHARED_SETTINGS_KEYS,
+        seedAll: true,
+      });
+      _syncedSheetId = sheetId;
+      _lastSharedSyncAt = Date.now();
+      if (showStatus) setSharedSyncStatus(`✓ Created "${SETTINGS_TAB}" tab with current settings`, "ok");
+      return { ok: true, exists: true, seeded: true, loaded: 0, rowsWritten: writeRes.rowsWritten };
+    }
+
+    applySharedSettingsToRuntime(res.settings, { persistLocal: true });
+    _syncedSheetId = sheetId;
+    _lastSharedSyncAt = Date.now();
+
+    const missingKeys = SHARED_SETTINGS_KEYS.filter(
+      k => !Object.prototype.hasOwnProperty.call(res.settings, k)
+    );
+    if (missingKeys.length > 0 && seedIfEmpty) {
+      writeSharedSettings({}, app.settingsCfg, authToken, {
+        defaults: SETTINGS_DEFAULTS,
+        sharedKeys: SHARED_SETTINGS_KEYS,
+      }).catch(() => {});
+    }
+
+    if (showStatus) setSharedSyncStatus(`✓ Synced from "${SETTINGS_TAB}" tab`, "ok");
+    return { ok: true, exists: true, seeded: false, loaded: res.count };
+  })().catch(err => {
+    if (showStatus) setSharedSyncStatus(`Sync error: ${err.message}`, "err");
+    return { ok: false, error: err?.message || String(err) };
+  }).finally(() => {
+    if (_remoteSyncInFlight === run) _remoteSyncInFlight = null;
+  });
+
+  if (!interactive) _remoteSyncInFlight = run;
+  return run;
+}
 
 function flashSettingsSaved() {
   const pill = el.settingsSavedPill;
@@ -51,7 +339,7 @@ export async function loadAllSettings() {
     }
     if (cfg.posSheetTab === "Sheet1") {
       cfg.posSheetTab = SETTINGS_DEFAULTS.posSheetTab;
-      saveSettings({ posSheetTab: cfg.posSheetTab });
+      saveSettings({ posSheetTab: cfg.posSheetTab }, { skipRemoteSync: true });
     }
     cfg.posFoilMults   = { ...SETTINGS_DEFAULTS.posFoilMults,   ...(stored.posFoilMults   || {}) };
     cfg.posDefaultFoil = { ...SETTINGS_DEFAULTS.posDefaultFoil, ...(stored.posDefaultFoil || {}) };
@@ -59,9 +347,10 @@ export async function loadAllSettings() {
   } catch { return { ...SETTINGS_DEFAULTS }; }
 }
 
-export function saveSettings(partial) {
+export function saveSettings(partial, { skipRemoteSync = false } = {}) {
   try { chrome.storage.local.set(partial).catch(() => {}); } catch { /* storage unavailable */ }
   if (_settingsUIInited) flashSettingsSaved();
+  if (!skipRemoteSync) scheduleRemoteSettingsPush(partial);
 }
 
 export function applyFoilMults(mults) {
@@ -168,7 +457,7 @@ export function initSettingsUI() {
   _rebuildMultsUiFn = buildMultsUI;
   buildMultsUI();
 
-  function applyTheme(theme) {
+  function applyTheme(theme, { persist = true } = {}) {
     if (theme === "light") document.documentElement.setAttribute("data-theme", "light");
     else                   document.documentElement.removeAttribute("data-theme");
     el.themeDarkBtn.classList.toggle("active", theme !== "light");
@@ -177,15 +466,23 @@ export function initSettingsUI() {
     el.themeLightBtn.setAttribute("aria-pressed", String(theme === "light"));
     app.settingsCfg.posTheme = theme;
     try { localStorage.setItem("posTheme", theme); } catch { /* storage unavailable */ }
-    saveSettings({ posTheme: theme });
+    if (persist) saveSettings({ posTheme: theme });
   }
-  applyTheme(cfg.posTheme);
+  applyTheme(cfg.posTheme, { persist: false });
   el.themeDarkBtn.addEventListener("click",  () => applyTheme("dark"));
   el.themeLightBtn.addEventListener("click", () => applyTheme("light"));
 
   const syncReturnRepriceBtn = () => {
     if (el.settingsReturnRepriceBtn) {
       el.settingsReturnRepriceBtn.hidden = !state.repriceReturnTo;
+    }
+  };
+
+  const maybeRefreshSharedSettingsInBackground = () => {
+    if (app.sheetsOk && !window.__POS_TEST_MODE &&
+        !Object.keys(_pendingRemotePatch).length &&
+        Date.now() - _lastSharedSyncAt > 30_000) {
+      syncSharedSettingsFromSheets({ interactive: false, seedIfEmpty: false }).catch(() => {});
     }
   };
 
@@ -199,6 +496,7 @@ export function initSettingsUI() {
       }
       refreshSheetsQueueUI();
     }
+    maybeRefreshSharedSettingsInBackground();
     syncReturnRepriceBtn();
     hooks.switchView?.("settings");
     el.closeSettingsBtn?.focus();
@@ -356,17 +654,17 @@ export function initSettingsUI() {
     if (currentValue) selectEl.value = currentValue;
   };
 
-  const populateSheetTabSelects = visibleTabs => {
+  const populateSheetTabSelects = (visibleTabs, { fromCfg = false } = {}) => {
     if (Array.isArray(visibleTabs) && visibleTabs.length) {
       _knownVisibleTabs = visibleTabs;
     }
-    const tabsToUse  = Array.isArray(visibleTabs) && visibleTabs.length ? visibleTabs : _knownVisibleTabs;
-    const inStoreVal = el.settingsSheetTab?.value || app.settingsCfg.posSheetTab || SETTINGS_DEFAULTS.posSheetTab;
-    const onlineVal  = el.settingsSheetOnlineTab?.value || app.settingsCfg.posSheetOnlineTab || SETTINGS_DEFAULTS.posSheetOnlineTab;
-    const summaryVal = el.settingsSheetSummaryTab?.value || app.settingsCfg.posSheetSummaryTab || SETTINGS_DEFAULTS.posSheetSummaryTab;
-    const creditVal    = el.settingsSheetCreditTab?.value    || app.settingsCfg.posSheetCreditTab    || SETTINGS_DEFAULTS.posSheetCreditTab;
-    const customersVal = el.settingsSheetCustomersTab?.value || app.settingsCfg.posSheetCustomersTab || SETTINGS_DEFAULTS.posSheetCustomersTab;
-    const buysVal      = el.settingsSheetBuysTab?.value      || app.settingsCfg.posSheetBuysTab      || SETTINGS_DEFAULTS.posSheetBuysTab;
+    const tabsToUse    = Array.isArray(visibleTabs) && visibleTabs.length ? visibleTabs : _knownVisibleTabs;
+    const inStoreVal   = (fromCfg ? app.settingsCfg.posSheetTab          : el.settingsSheetTab?.value)          || app.settingsCfg.posSheetTab          || SETTINGS_DEFAULTS.posSheetTab;
+    const onlineVal    = (fromCfg ? app.settingsCfg.posSheetOnlineTab    : el.settingsSheetOnlineTab?.value)    || app.settingsCfg.posSheetOnlineTab    || SETTINGS_DEFAULTS.posSheetOnlineTab;
+    const summaryVal   = (fromCfg ? app.settingsCfg.posSheetSummaryTab   : el.settingsSheetSummaryTab?.value)   || app.settingsCfg.posSheetSummaryTab   || SETTINGS_DEFAULTS.posSheetSummaryTab;
+    const creditVal    = (fromCfg ? app.settingsCfg.posSheetCreditTab    : el.settingsSheetCreditTab?.value)    || app.settingsCfg.posSheetCreditTab    || SETTINGS_DEFAULTS.posSheetCreditTab;
+    const customersVal = (fromCfg ? app.settingsCfg.posSheetCustomersTab : el.settingsSheetCustomersTab?.value) || app.settingsCfg.posSheetCustomersTab || SETTINGS_DEFAULTS.posSheetCustomersTab;
+    const buysVal      = (fromCfg ? app.settingsCfg.posSheetBuysTab      : el.settingsSheetBuysTab?.value)      || app.settingsCfg.posSheetBuysTab      || SETTINGS_DEFAULTS.posSheetBuysTab;
 
     populateSelectWithTabs(el.settingsSheetTab,           tabsToUse, inStoreVal,    "not in sheet");
     populateSelectWithTabs(el.settingsSheetOnlineTab,     tabsToUse, onlineVal,     "will be created");
@@ -382,7 +680,16 @@ export function initSettingsUI() {
   hooks.onSheetsTabsLoaded = (sheetId, visibleTabs) => {
     if (sheetId && sheetId !== (el.settingsSheetId?.value.trim() || app.settingsCfg.posSheetId)) return;
     _loadedSheetTabsId = sheetId || el.settingsSheetId?.value.trim() || "";
-    populateSheetTabSelects(visibleTabs);
+    populateSheetTabSelects(visibleTabs, { fromCfg: true });
+  };
+
+  hooks.onSheetsConnected = async ({ sheetId, token, tabs, visibleTabs, allowSeed }) => {
+    if (sheetId && sheetId !== String(app.settingsCfg.posSheetId || "").trim()) return;
+    await syncSharedSettingsFromSheets({ token, tabs, seedIfEmpty: allowSeed, showStatus: true });
+    if (Array.isArray(visibleTabs) && visibleTabs.length) {
+      _loadedSheetTabsId = sheetId;
+      populateSheetTabSelects(visibleTabs, { fromCfg: true });
+    }
   };
 
   async function loadVisibleSheetTabs({ interactive = false, updateStatus = false } = {}) {
@@ -415,16 +722,40 @@ export function initSettingsUI() {
     }
   }
 
-  const saveSheetConfig = () => {
-    const id         = el.settingsSheetId.value.trim();
-    const tab        = el.settingsSheetTab?.value || SETTINGS_DEFAULTS.posSheetTab;
-    const onlineTab  = el.settingsSheetOnlineTab?.value || SETTINGS_DEFAULTS.posSheetOnlineTab;
-    const summaryTab = el.settingsSheetSummaryTab?.value || SETTINGS_DEFAULTS.posSheetSummaryTab;
+  const saveSheetIdChange = ({ triggerCheck = true } = {}) => {
+    const prevId = String(app.settingsCfg.posSheetId || "").trim();
+    const nextId = el.settingsSheetId.value.trim();
+    if (nextId === prevId) return false;
+    if (_remotePushTimer) {
+      clearTimeout(_remotePushTimer);
+      _remotePushTimer = null;
+    }
+    _pendingRemotePatch = {};
+    _syncedSheetId = "";
+    _lastSharedSyncAt = 0;
+    _loadedSheetTabsId = "";
+    app.settingsCfg.posSheetId = nextId;
+    saveSettings({ posSheetId: nextId }, { skipRemoteSync: true });
+    setSheetConfig(nextId, app.settingsCfg.posSheetTab, {
+      onlineTab:    app.settingsCfg.posSheetOnlineTab,
+      summaryTab:   app.settingsCfg.posSheetSummaryTab,
+      creditTab:    app.settingsCfg.posSheetCreditTab,
+      customersTab: app.settingsCfg.posSheetCustomersTab,
+      buysTab:      app.settingsCfg.posSheetBuysTab,
+    });
+    if (triggerCheck) hooks.checkSheetsConnection();
+    return true;
+  };
+
+  const saveSheetTabsConfig = () => {
+    const id           = el.settingsSheetId.value.trim();
+    const tab          = el.settingsSheetTab?.value || SETTINGS_DEFAULTS.posSheetTab;
+    const onlineTab    = el.settingsSheetOnlineTab?.value || SETTINGS_DEFAULTS.posSheetOnlineTab;
+    const summaryTab   = el.settingsSheetSummaryTab?.value || SETTINGS_DEFAULTS.posSheetSummaryTab;
     const creditTab    = el.settingsSheetCreditTab?.value    || SETTINGS_DEFAULTS.posSheetCreditTab;
     const customersTab = el.settingsSheetCustomersTab?.value || SETTINGS_DEFAULTS.posSheetCustomersTab;
     const buysTab      = el.settingsSheetBuysTab?.value      || SETTINGS_DEFAULTS.posSheetBuysTab;
 
-    app.settingsCfg.posSheetId           = id;
     app.settingsCfg.posSheetTab          = tab;
     app.settingsCfg.posSheetOnlineTab    = onlineTab;
     app.settingsCfg.posSheetSummaryTab   = summaryTab;
@@ -432,7 +763,6 @@ export function initSettingsUI() {
     app.settingsCfg.posSheetCustomersTab = customersTab;
     app.settingsCfg.posSheetBuysTab      = buysTab;
     saveSettings({
-      posSheetId:           id,
       posSheetTab:          tab,
       posSheetOnlineTab:    onlineTab,
       posSheetSummaryTab:   summaryTab,
@@ -445,29 +775,29 @@ export function initSettingsUI() {
     if (!app.sheetsOk) hooks.checkSheetsConnection();
   };
 
+  const saveSheetConfig = () => {
+    const changedId = saveSheetIdChange({ triggerCheck: false });
+    if (!changedId) saveSheetTabsConfig();
+    else hooks.checkSheetsConnection();
+  };
+
   el.settingsSheetId.addEventListener("blur", () => {
-    const prevId = app.settingsCfg.posSheetId;
-    saveSheetConfig();
-    const nextId = el.settingsSheetId.value.trim();
-    if (nextId && nextId !== prevId) {
-      _loadedSheetTabsId = "";
-      loadVisibleSheetTabs({ interactive: false }).catch(() => {});
-    }
+    saveSheetIdChange({ triggerCheck: true });
   });
-  el.settingsSheetTab?.addEventListener("change", saveSheetConfig);
-  el.settingsSheetOnlineTab?.addEventListener("change", saveSheetConfig);
-  el.settingsSheetSummaryTab?.addEventListener("change", saveSheetConfig);
-  el.settingsSheetCreditTab?.addEventListener("change", saveSheetConfig);
-  el.settingsSheetCustomersTab?.addEventListener("change", saveSheetConfig);
-  el.settingsSheetBuysTab?.addEventListener("change", saveSheetConfig);
+  el.settingsSheetTab?.addEventListener("change", saveSheetTabsConfig);
+  el.settingsSheetOnlineTab?.addEventListener("change", saveSheetTabsConfig);
+  el.settingsSheetSummaryTab?.addEventListener("change", saveSheetTabsConfig);
+  el.settingsSheetCreditTab?.addEventListener("change", saveSheetTabsConfig);
+  el.settingsSheetCustomersTab?.addEventListener("change", saveSheetTabsConfig);
+  el.settingsSheetBuysTab?.addEventListener("change", saveSheetTabsConfig);
 
   el.settingsRefreshTabs?.addEventListener("click", () => {
-    saveSheetConfig();
+    saveSheetIdChange({ triggerCheck: false });
     loadVisibleSheetTabs({ interactive: true, updateStatus: true });
   });
 
   el.settingsTestSheets.addEventListener("click", async () => {
-    saveSheetConfig();
+    saveSheetIdChange({ triggerCheck: false });
     el.settingsSheetsStatus.textContent = "Testing…";
     el.settingsSheetsStatus.className   = "settings-status";
     el.settingsTestSheets.disabled = true;
@@ -475,20 +805,31 @@ export function initSettingsUI() {
       let token;
       try { token = await getAuthToken(false); }
       catch { token = await getAuthToken(true); }
+      const targetId = el.settingsSheetId.value.trim();
       const info  = await testSheetConnection(
-        el.settingsSheetId.value.trim(),
+        targetId,
         el.settingsSheetTab?.value || SETTINGS_DEFAULTS.posSheetTab,
         token
       );
-      _loadedSheetTabsId = el.settingsSheetId.value.trim();
-      populateSheetTabSelects(info.visibleTabs || info.tabs);
-      if (info.tabFound) {
-        el.settingsSheetsStatus.textContent = `✓ "${info.title}" (${(info.visibleTabs || info.tabs).length} tabs)`;
+      const allTabs = info.tabs || [];
+      const visibleTabs = info.visibleTabs || allTabs;
+      const hasSettingsTab = allTabs.includes(SETTINGS_TAB);
+      if (hasSettingsTab) {
+        await syncSharedSettingsFromSheets({ token, tabs: allTabs, seedIfEmpty: false, showStatus: true });
+      }
+      _loadedSheetTabsId = targetId;
+      populateSheetTabSelects(visibleTabs, { fromCfg: true });
+      const activeTab = app.settingsCfg.posSheetTab || SETTINGS_DEFAULTS.posSheetTab;
+      if (allTabs.includes(activeTab)) {
+        el.settingsSheetsStatus.textContent = `✓ "${info.title}" (${visibleTabs.length} tabs)`;
         el.settingsSheetsStatus.className   = "settings-status settings-status--ok";
         checkSheetTabCollision();
         hooks.markSheetsConnected();
+        if (!hasSettingsTab) {
+          syncSharedSettingsFromSheets({ token, tabs: allTabs, seedIfEmpty: true, showStatus: true }).catch(() => {});
+        }
       } else {
-        const tabs = (info.visibleTabs || info.tabs).slice(0, 3).join(", ");
+        const tabs = visibleTabs.slice(0, 3).join(", ");
         el.settingsSheetsStatus.textContent = `Sheet found but tab not in [${tabs}]`;
         el.settingsSheetsStatus.className   = "settings-status settings-status--err";
       }
@@ -499,6 +840,31 @@ export function initSettingsUI() {
       el.settingsSheetsStatus.className   = "settings-status settings-status--err";
     } finally {
       el.settingsTestSheets.disabled = false;
+    }
+  });
+
+  el.settingsSyncSharedBtn?.addEventListener("click", async () => {
+    el.settingsSyncSharedBtn.disabled = true;
+    setSharedSyncStatus("Syncing settings…");
+    try {
+      const hasPending = Object.keys(_pendingRemotePatch).length > 0;
+      const res = hasPending
+        ? await flushPendingSettingsPush({ interactive: true })
+        : await syncSharedSettingsFromSheets({ interactive: true, seedIfEmpty: true, showStatus: true });
+      if (res?.ok) {
+        const msg = hasPending
+          ? `Shared settings pushed to "${SETTINGS_TAB}" tab.`
+          : res.seeded
+            ? `Created "${SETTINGS_TAB}" tab with current settings.`
+            : `Shared settings loaded from "${SETTINGS_TAB}" tab.`;
+        showToast(msg, { variant: "success" });
+      } else if (res?.noAuth) {
+        setSharedSyncStatus("Google Sheets authorization required.", "err");
+      } else if (res?.noSheetId) {
+        setSharedSyncStatus("Enter a Spreadsheet ID first.", "err");
+      }
+    } finally {
+      el.settingsSyncSharedBtn.disabled = false;
     }
   });
 
@@ -841,6 +1207,27 @@ export function initSettingsUI() {
     syncReturnRepriceBtn();
     hooks.openRepriceModal?.({ autoRun: true });
   });
+
+  _syncUiInputsFn = () => {
+    const c = app.settingsCfg;
+    applyTheme(c.posTheme, { persist: false });
+    el.settingsSheetId.value      = c.posSheetId || "";
+    el.settingsTaxRate.value      = (Number(c.posTaxRate) || 0).toFixed(1);
+    el.settingsDefaultPL.value    = String(c.posDefaultPL);
+    el.settingsHistPageSize.value = String(c.posHistPageSize || 10);
+    el.settingsSellerKey.value    = c.posSellerKey || "";
+    el.settingsDefaultCond.value  = c.posDefaultCond || "";
+    updateSettingsFoilOptions(Number(el.settingsDefaultPL.value));
+    if (el.settingsBuyCashRate)   el.settingsBuyCashRate.value   = String(Math.round((Number(c.posBuyCashRate)   || 0.55) * 100));
+    if (el.settingsBuyCreditRate) el.settingsBuyCreditRate.value = String(Math.round((Number(c.posBuyCreditRate) || 0.70) * 100));
+    populateSheetTabSelects(null, { fromCfg: true });
+    buildMultsUI();
+    syncRepriceInputs();
+    if (el.settingsShopifyEnabled)    el.settingsShopifyEnabled.checked   = Boolean(c.posShopifyEnabled);
+    if (el.settingsShopifyShop)       el.settingsShopifyShop.value        = c.posShopifyShop || "";
+    if (el.settingsShopifyClientId)   el.settingsShopifyClientId.value    = c.posShopifyClientId || "";
+    if (el.settingsShopifyLocationId) el.settingsShopifyLocationId.value  = c.posShopifyLocationId || "";
+  };
 
   /* ── Shopify settings ──────────────────────────────────────────── */
   initShopifySettingsUI(cfg);
